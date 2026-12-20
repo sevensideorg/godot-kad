@@ -35,6 +35,7 @@ var grab := Vector2.ZERO
 var candidate := Vector2.ZERO
 var drag_revision := 0
 var axis := -1
+var routing
 var proposed := {}
 var overlap := {}
 var bodies := {}
@@ -165,6 +166,9 @@ func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		pointer_changed.emit(world(event.position))
+		if not panning and tool in routing.MODES and not board.is_empty():
+			routing.pointer(event)
+			return
 		if panning:
 			pan += event.relative
 		elif measuring:
@@ -189,6 +193,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		panning = false
+		if tool in routing.MODES:
+			routing.pointer(event)
+			return
 		if event.button_index != MOUSE_BUTTON_LEFT:
 			return
 		if measuring:
@@ -224,6 +231,10 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
+		return
+	if tool in routing.MODES:
+		grab_focus()
+		routing.pointer(event)
 		return
 	if board.is_empty() or event.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -336,9 +347,10 @@ func _draw() -> void:
 			continue
 		var loc := screen(mm(via.position))
 		draw_circle(loc,float(via.size)*k/2e6,Color("dfb86a"))
-		draw_circle(loc,float(via.size)*k/4e6,Color("172729"))
+		draw_circle(loc,float(via.drill)*k/2e6,Color("172729"))
 	if not layers.Footprints:
 		draw_ruler()
+		routing.draw_overlay()
 		return
 	var delta := Vector2.ZERO
 	if dragging != "":
@@ -370,6 +382,7 @@ func _draw() -> void:
 			draw_colored_polygon([pos+direction*96,pos+direction*78+direction.orthogonal()*6,pos+direction*78-direction.orthogonal()*6],c)
 		draw_rect(Rect2(pos-Vector2(5,5),Vector2(10,10)),Color("70a4ea"))
 	draw_ruler()
+	routing.draw_overlay()
 
 func draw_part(fp: Dictionary, point: Vector2) -> void:
 	var k := factor()

@@ -1,4 +1,4 @@
-#include "arrange.hpp"
+#include "routing_checks.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -116,9 +116,14 @@ struct Session {
 					}
 				}
 			}
-			if (raw != board->render(state.at("saved"))) {
-				require(raw == board->render(state.at("placements")), "board changed outside recovered session", 4);
+			if (!state.contains("copper")) {
+				state["copper"] = Json::object();
+				state["savedCopper"] = Json::object();
+			}
+			if (raw != board->render(state.at("saved"), state.at("savedCopper"))) {
+				require(raw == board->render(state.at("placements"), state.at("copper")), "board changed outside recovered session", 4);
 				state["saved"] = state.at("placements");
+				state["savedCopper"] = state.at("copper");
 			}
 		} else {
 			board = std::make_unique<Board>(raw);
@@ -127,11 +132,20 @@ struct Session {
 				initial[fp["id"].get<string>()] = pose(fp);
 			}
 			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "placements", initial },
-				{ "history", Json::array() }, { "cursor", 0 }, { "applied", Json::object() } };
+				{ "copper", Json::object() }, { "savedCopper", Json::object() }, { "history", Json::array() }, { "cursor", 0 }, { "applied", Json::object() } };
 		}
 	}
 	int revision() const { return state.at("revision").get<int>(); }
-	bool dirty() const { return state.at("saved") != state.at("placements"); }
+	bool dirty() const { return state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
+
+	void write_change(Json &next, const Json &c, bool undo = false) const {
+		string id = c.at("id");
+		if (c.contains("afterCopper")) {
+			board->copper.put(next["copper"], id, c.at(undo ? "beforeCopper" : "afterCopper"));
+		} else {
+			next["placements"][id] = c.at(undo ? "beforePose" : "afterPose");
+		}
+	}
 
 	void publish(Json next) {
 		const auto bytes = next.dump();
@@ -154,6 +168,8 @@ struct Session {
 		for (auto &fp : data["footprints"]) {
 			fp = materialize(fp, state.at("placements").at(fp.at("id").get<string>()));
 		}
+		board->copper.inspect(data, state.at("copper"));
+		data["padCenters"] = routing::anchors(data.at("footprints"));
 		data["dirty"] = dirty();
 		data["history"] = history();
 		data["boardId"] = key;
@@ -177,6 +193,13 @@ struct Session {
 				auto ref = op.at("id").get<string>();
 				require(!affected.contains(ref), "duplicate target", 2);
 				affected[ref] = true;
+				if (Copper::accepts(op.at("op"))) {
+					auto change = board->copper.change(op, state.at("copper"));
+					if (change.at("beforeCopper") != change.at("afterCopper")) {
+						changes.push_back(std::move(change));
+					}
+					continue;
+				}
 				auto &fp = board->original(ref);
 				const auto &before = state.at("placements").at(ref);
 				Json after = transform_pose(op, before, state.at("placements"), fp);
@@ -188,7 +211,13 @@ struct Session {
 			}
 		}
 		require(!changes.empty(), "empty transaction", 2);
-		return { { "plan", plan }, { "changes", changes }, { "warnings", placement_warnings(*board, state.at("placements"), changes) }, { "checks", { "id", "placementLock", "supportedSubset", "coordinateRange" } }, { "fullDrc", false } };
+		Json checks = { "id", "lock", "supportedSubset", "coordinateRange" };
+		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) { return c.contains("afterCopper"); })) {
+			routing::check(*board, state, changes);
+			checks.push_back("copperDimensions");
+			checks.push_back("differentNetContact");
+		}
+		return { { "plan", plan }, { "changes", changes }, { "warnings", placement_warnings(*board, state.at("placements"), changes) }, { "checks", checks }, { "fullDrc", false } };
 	}
 	Json run(const Json &req) {
 		const string command = req.at("command");
@@ -199,14 +228,16 @@ struct Session {
 			return history();
 		}
 		if (command == "query") {
-			auto all = inspect(Json::object()).at("footprints");
+			string type = req.value("type", "footprints");
+			require(type == "footprints" || type == "segments" || type == "vias", "expected footprints, segments or vias", 2);
+			auto all = inspect(Json::object()).at(type);
 			string filter = req.value("filter", "");
 			int offset = req.value("offset", 0), limit = req.value("limit", 100);
 			require(offset >= 0 && limit > 0 && limit <= 1000, "invalid page", 2);
 			int total = 0;
 			Json items = Json::array();
 			for (auto &fp : all) {
-				if ((fp.at("ref").get<string>() + " " + fp.at("value").get<string>() + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
+				if ((fp.value("ref", "") + " " + fp.value("value", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
 					continue;
 				}
 				if (total++ >= offset && int(items.size()) < limit) {
@@ -233,7 +264,7 @@ struct Session {
 			auto cursor = next.at("cursor").get<size_t>();
 			entries.erase(entries.begin() + cursor, entries.end());
 			for (auto &c : diff.at("changes")) {
-				next["placements"][c.at("id").get<string>()] = c.at("afterPose");
+				write_change(next, c);
 			}
 			entries.push_back({ { "transaction", id }, { "changes", diff.at("changes") } });
 			next["cursor"] = cursor + 1;
@@ -251,7 +282,7 @@ struct Session {
 			bool undo = command == "undo";
 			const auto &changes = next.at("history").at(undo ? cursor - 1 : cursor).at("changes");
 			for (auto &c : changes) {
-				next["placements"][c.at("id").get<string>()] = c.at(undo ? "beforePose" : "afterPose");
+				write_change(next, c, undo);
 			}
 			next["cursor"] = cursor + (undo ? -1 : 1);
 			next["revision"] = revision() + 1;
@@ -259,16 +290,19 @@ struct Session {
 			return history();
 		}
 		if (command == "save") {
-			auto expected = board->render(state.at("saved"));
+			auto expected = board->render(state.at("saved"), state.at("savedCopper"));
 			require(load(path) == expected, "external file modification; save refused", 4);
 			if (dirty()) {
-				auto bytes = board->render(state.at("placements"));
+				auto bytes = board->render(state.at("placements"), state.at("copper"));
 				auto check = Board(bytes).data;
 				auto current = inspect(Json::object());
-				require(check.at("footprints") == current.at("footprints"), "round trip failed");
+				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline" }) {
+					require(check.at(field) == current.at(field), string("round trip failed: ") + field);
+				}
 				replace_file(path, bytes, &expected);
 				auto next = state;
 				next["saved"] = state.at("placements");
+				next["savedCopper"] = state.at("copper");
 				publish(std::move(next));
 			}
 			return { { "saved", true } };
@@ -293,9 +327,9 @@ Json dispatch(const Json &req) {
 		require(req.at("apiVersion") == "1", "incompatible API", 2);
 		string command = req.at("command");
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.4.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.5.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", false } };
+				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", false } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

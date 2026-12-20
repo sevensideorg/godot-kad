@@ -1,8 +1,24 @@
-# PCB Studio 0.4.0  ·  Arrange Footprints
+# PCB Studio 0.5.0  ·  Manual Routing
 
-[動作確認した範囲](docs/verification-v0.4.ja.md) ・ [実行画面](docs/editor-v0.4.png)
+[動作確認した範囲](docs/verification-v0.5.ja.md) ・ [実行画面](docs/editor-v0.5.png)
 
 Windows 11 x64 向け開発プレビュー。**大切な基板はプロジェクトごと複製し、コピーを使用してください。** 部品を移動・回転・反転しても配線は追従しません。サンプルは接続に未完成箇所のある操作試験用です。製造には使えません。
+
+## v0.5 で手動配線する
+
+| キー | 操作 |
+| --- | --- |
+| **X** Route | Inspector で面と線幅を選び、パッド・ビア・配線端から開始します。空白から始める場合は Net を指定します。クリックで折れ点を置きます。 |
+| **Space** | 45° の斜線を先に置くか後に置くかを切り替えます。自由な角度の直線は Path で Straight を選びます。 |
+| **T** Via | 配線中はカーソル位置に貫通ビアを置いて表裏を切り替えます。単独で使う場合はネット・外径・穴径を設定してクリックします。 |
+| **Backspace / Esc** | 直前の操作を1つ戻す / 下書きを破棄する。別ツールに切り替えても下書きは消えます。 |
+| **Enter / 右クリック** | 最後にクリックした点までを確定します。途中のビアも含めて Ctrl+Z でまとめて戻せます。 |
+| **C** Copper | ビアや配線をクリックして選択します。ビアや線の端をドラッグするか、Inspector で座標・寸法・ネット・配線層を編集し、Apply で確定します。Delete は選択した1件だけを削除します。 |
+
+**Move connected ends** は、ビア中心と完全に重なる同一ネットの配線端を一緒に動かします。非表示の面も含みます。ビアだけ移動するときはチェックを外してください。配線中は表示中のパッド中心・配線端・ビアに自動で吸着します。別のクライアントが基板を更新すると古い下書きは破棄されます。
+
+対象はゾーン・グループ・円弧配線のない2層基板です。表裏の直線配線と貫通ビアを扱います。異なるネットへの直接接触などを簡易検査します。削除後の断線、クリアランス、基板外へのはみ出しは検出しません。**Ctrl+S で保存した後は KiCad で DRC を実行してください。**
+
 
 ## v0.4 で部品を揃える
 
@@ -58,13 +74,21 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 .\skills\pcb-cli\templates\plan-placement.ps1 -Pcb .\pcb.exe -Board .\orbit.kicad_pcb -Reference U2,U3,U1 -Operation distribute -Axis x -Pitch 15mm -Plan .\pitch.json
 ```
 
-スキルは [skills/pcb-cli/SKILL.md](skills/pcb-cli/SKILL.md) です。個人環境への自動登録は行いません。操作の JSON 仕様は [placement.schema.json](contracts/v1/placement.schema.json) にあります。
+配線案の例です。未編集の Orbit のコピー上に、動作確認用の両端が開いた経路を計画します。表側の直線、貫通ビア、裏側の直線が1件のプランになります。AI Review で確認してから適用できます。
+
+```powershell
+.\skills\pcb-cli\templates\plan-route.ps1 -Pcb .\pcb.exe -Board .\orbit.kicad_pcb -NetName '+3V3' -Start 6mm,7mm -Via 12mm,7mm -End 15mm,10mm -Plan .\route.json
+.\pcb.exe query --board .\orbit.kicad_pcb --type vias --json
+.\pcb.exe query --board .\orbit.kicad_pcb --type segments --json
+```
+
+スキルは [skills/pcb-cli/SKILL.md](skills/pcb-cli/SKILL.md) です。個人環境への自動登録は行いません。操作の JSON 仕様は [placement.schema.json](contracts/v1/placement.schema.json) と [routing.schema.json](contracts/v1/routing.schema.json) にあります。
 
 ## 制限と復旧
 
 - 対象は KiCad 9 の `20241229` 形式です。表裏の単純な SMD・スルーホール部品に対応します。部品 UUID が必要です。ゾーン・グループを含む基板、カスタムパッド、特殊形状などは配置編集を制限します。ドリルのオフセットや個別の熱接続設定などは反転できません。query で movable、flippable、lockable を確認してください。表示は直線と矩形の外形、直線配線、ビア、パッド、部品の概略です。曲線やゾーンの全形状、内層、実際の機構形状を表示できません。部品プレビューは模式図です。
-- 配線編集、3D 基板、組み込み DRC・製造出力は未実装です。制約、衝突や電気的な正しさを保証しません。KiCad は同梱していません。
-- v0.3 以前からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。v0.1 形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。新形式の履歴は v0.1 で開けません。
+- 3D 基板、組み込み DRC・製造出力は未実装です。制約、衝突や電気的な正しさを保証しません。KiCad は同梱していません。
+- v0.4 以前からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。v0.1 形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。配線を含む履歴は旧版で開かないでください。
 - 変更は明示的に保存するまで基板ファイルに書き込みません。ユーザーごとのローカルセッションは終了後も保持されます。Windows は `%APPDATA%\pcb-studio\sessions`、Linux は `$XDG_CONFIG_HOME/pcb-studio/sessions`（既定では ~/.config 配下）に原文と編集履歴を含む平文の復旧ファイルを保存します。プライベートなデータとして管理してください。不要な編集は閉じる前に Undo で取り消してください。
 - 外部変更で保存を拒否された場合は上書きを試みず、ディスク上の最新版を別名で複製して開き直してください。競合時の自動マージはありません。応答が途切れたら履歴を確認してから操作してください。バックグラウンドのコアは通信が15分途絶えると終了します。
 - Go のローカル接続処理がユーザーごとに C++23 コアを自動起動します。Windows は名前付きパイプ、Linux は Unix ドメインソケットです。Godot 4.8 と GDScript から常駐 CLI の標準入出力を介して同じコアに接続し、約450ミリ秒間隔で版の変化を照会します。Godot エディタ専用 API への依存はありません。
@@ -80,4 +104,4 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 godot --path desktop
 ```
 
-Godot 実行ファイルは -Godot で指定できます。CLI とコアだけの場合は build と test に -NativeOnly を付けます。Linux も GCC 14 と同じスクリプトを使えます。パッケージ作成は -Target linux です。バイナリは out に出力されます。配布物のライセンスは licenses を参照してください。整列アイコンは本アプリ用の SVG、他のアイコンは同じリポジトリの editor/icons からの抜粋です。
+Godot 実行ファイルは -Godot で指定できます。CLI とコアだけの場合は build と test に -NativeOnly を付けます。Linux も GCC 14 と同じスクリプトを使えます。パッケージ作成は -Target linux です。バイナリは out に出力されます。配布物のライセンスは licenses を参照してください。整列と配線のアイコンは本アプリ用の SVG、他のアイコンは同じリポジトリの editor/icons からの抜粋です。

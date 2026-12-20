@@ -1,4 +1,4 @@
-# PCB Studio 0.4.0
+# PCB Studio 0.5.0
 
 Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision and IDs from current results.
 
@@ -8,6 +8,8 @@ pcb schema --json
 pcb doctor --json
 pcb inspect --board $board --json --non-interactive
 pcb query --board $board --filter U1 --limit 20 --offset 0 --json
+pcb query --board $board --type segments --limit 20 --json
+pcb query --board $board --type vias --limit 20 --json
 pcb plan --board $board --input $edits --output $plan --json
 pcb diff --board $board --input $plan --json
 pcb apply --board $board --input $plan --json

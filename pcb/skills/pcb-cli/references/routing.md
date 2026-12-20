@@ -1,3 +1,22 @@
-# Routing
+# Manual routing
 
-Inspect segments, vias and pad net IDs with inspect. A pad's local offset is in its footprint frame. Never assume two nearby pads belong to one net. Placement edits leave all tracks fixed. No routing, zone refill or automatic net repair is implemented. Do not propose routing commands.
+Inspect the board before each plan. Require routingEnabled and confirm both the active layer and the intended net by name. Read nets, padCenters, segments and vias from inspect. Coordinates in those results are board-space decimal strings in nm. Use the current nonzero net ID string. Numbers can change when another editor saves the board.
+
+| Operation | Fields |
+| --- | --- |
+| addTrack | net, layer (F.Cu or B.Cu), start, end, width |
+| addVia | net, position, size (outer diameter), drill |
+| updateTrack or updateVia | id and changed fields from the corresponding add operation |
+| deleteTrack or deleteVia | id only |
+
+Use two-element arrays for start, end and position. Each length must be a string with mm or nm, resolved to whole nanometres. Width and drill must be positive, size greater than drill. Use distinct existing lowercase UUIDs with editable=true for edits. Omit id on additions so plan assigns fresh UUIDs. Reuse the resulting plan on retry.
+
+Each straight segment is one operation. Place consecutive endpoints at the exact same coordinates. A through via connects both layers. Include matching updateTrack operations to move coincident ends with a via. Deleting a via leaves adjacent tracks in place. The CLI accepts up to 1,000 distinct targets including placement changes in one transaction. Check beforeCopper and afterCopper in the diff.
+
+On a fresh copy of Orbit, this example creates a reviewable plan for a test path with open ends.
+
+```powershell
+./skills/pcb-cli/templates/plan-route.ps1 -Board $board -NetName '+3V3' -Start 6mm,7mm -Via 12mm,7mm -End 15mm,10mm -Plan $plan
+```
+
+Only simple two-layer boards without zones, groups or copper arcs support these edits. The core rejects duplicate geometry and checks edited copper for direct contact with other nets on intersecting layers using simplified pad shapes. Placement changes leave tracks fixed. Check connectivity, clearances, holes, board edges and actual pad geometry in KiCad after saving. No automatic reconnection, zone refill or full DRC is provided.

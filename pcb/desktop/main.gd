@@ -7,6 +7,9 @@ const Package = preload("res://package_view.gd")
 
 var client := Client.new()
 var view := View.new()
+var routing_submitted := false
+var routing := preload("res://routing.gd").new()
+var props := VBoxContainer.new()
 var docks := Docks.new(self)
 var picker := FileDialog.new()
 var hierarchy := Tree.new()
@@ -46,7 +49,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -132,8 +135,13 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
 func _ready() -> void:
+	view.routing=routing
+	routing.view=view
+	routing.submit.connect(submit_batch)
+	routing.notice.connect(report)
+	view.mouse_exited.connect(func(): routing.hover=false; view.queue_redraw())
 	theme = studio_theme()
-	get_window().min_size = Vector2i(1050,670)
+	get_window().min_size = Vector2i(1190,670)
 	add_child(client)
 	client.reply.connect(on_reply)
 	client.unavailable.connect(report)
@@ -265,9 +273,12 @@ func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("BoxMesh"))
 	var bar := HBoxContainer.new()
 	add(box,bar)
-	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler"}
+	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper"}
 	for t in glyphs:
-		var b := button(bar,"" if t=="measure" else t.capitalize(),glyphs[t],set_tool.bind(t),t.capitalize())
+		if t=="route":
+			add(bar,VSeparator.new())
+		var caption: String = t.capitalize() if t in ["move","route","via","copper"] else ""
+		var b := button(bar,caption,glyphs[t],set_tool.bind(t))
 		b.toggle_mode = true
 		tools[t] = b
 	set_tool("move")
@@ -321,8 +332,10 @@ func build_inspector(tabs: TabContainer) -> void:
 	var scroll := ScrollContainer.new()
 	add(tab,scroll,true,true)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var props := VBoxContainer.new()
-	add(scroll,props,true,true)
+	var panels := VBoxContainer.new()
+	add(scroll,panels,true,true)
+	add(panels,routing,true,true)
+	add(panels,props,true,true)
 	add(props,selection_label,true)
 	selection_label.clip_text = true
 	selection_label.text = "  No selection"
@@ -384,6 +397,7 @@ func build_settings() -> void:
 		option.select(option.get_item_index(shortcuts[action]))
 		choices[action]=option
 		add(row,option)
+	update_tool_keys()
 	settings.confirmed.connect(func():
 		var keys := {}
 		for action in choices:
@@ -393,7 +407,15 @@ func build_settings() -> void:
 				return
 			keys[action]=key
 		shortcuts=keys
+		update_tool_keys()
 		save_settings())
+
+func update_tool_keys() -> void:
+	for tool in tools:
+		var action: String=tool.capitalize()
+		var key := OS.get_keycode_string(shortcuts[action])
+		tools[tool].tooltip_text=("Edit tracks and vias" if tool=="copper" else action)+"   "+key
+		if tool in routing.MODES: routing.rows[action].get_child(0).text="  "+key
 
 func preferences() -> void:
 	settings.popup_centered(Vector2i(390,330))
@@ -407,22 +429,56 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.4.0"
+	box.title="PCB Studio 0.5.0"
 	box.dialog_text="KiCad 9 (20241229) • footprint placement preview.\nTracks are not rerouted. Run external DRC after editing.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
 		if not box.visible: box.queue_free())
 
 func set_tool(t: String) -> void:
+	if t=="via" and not routing.steps.is_empty():
+		routing.insert_via()
+		tools.via.button_pressed=false
+		return
 	cancel_placement_preview()
 	view.cancel()
 	view.tool=t
+	if routing.is_inside_tree():
+		routing.enter(t)
+		props.visible=not routing.visible
+		if routing.visible:
+			set_selection([])
+			docks.focus("Inspector")
+			view.grab_focus()
 	for id in tools:
 		tools[id].button_pressed = t==id
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if routing.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		match event.keycode:
+			KEY_ESCAPE:
+				routing.cancel()
+				return
+			KEY_ENTER,KEY_KP_ENTER:
+				if view.tool=="copper": routing.edit_item()
+				else: routing.finish()
+				return
+			KEY_SPACE:
+				if view.tool=="route" and routing.bend.selected!=2:
+					routing.bend.select(1-routing.bend.selected)
+					view.queue_redraw()
+				return
+			KEY_DELETE:
+				routing.delete_item()
+				return
+			KEY_BACKSPACE:
+				routing.back()
+				return
+		if event.keycode==shortcuts.Via and not routing.steps.is_empty():
+			routing.insert_via()
+			return
 	if event.keycode==KEY_ESCAPE:
 		if not layout_request.is_empty() or not layout_plan.is_empty() or nudge_nm!=Vector2i.ZERO:
 			cancel_placement_preview()
@@ -459,6 +515,7 @@ func open_board(path: String) -> void:
 		report("Finish the current operation first.")
 		return
 	layout_waiting = false
+	set_tool("move")
 	board_path = path
 	current={}
 	revision = -1
@@ -535,7 +592,11 @@ func on_reply(command: String, response: Dictionary) -> void:
 				report("Board changed. Arrangement preview discarded.")
 			revision=int(response.revision)
 			dirty=data.dirty
+			if not routing.steps.is_empty() and routing.base!=revision and not routing_submitted:
+				report("Board changed. Route draft cleared.")
 			view.update(data,revision,first)
+			routing.refresh(first)
+			routing_submitted=false
 			if first:
 				rebuild_tree()
 				populate_cards()
@@ -551,39 +612,45 @@ func on_reply(command: String, response: Dictionary) -> void:
 				set_selection(view.selection.keys())
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
-			version.text="rev %d   |   %d components   |   DRC not run    " % [revision,data.footprints.size()]
+			version.text="rev %d   |   %d parts   ·   %d tracks   ·   %d vias   |   DRC not run    " % [revision,data.footprints.size(),data.segments.size(),data.vias.size()]
 			history.clear()
 			for entry in data.history.transactions:
 				var change: Dictionary = entry.changes[0]
 				var desc: String = change.op.capitalize()
 				if entry.changes.any(func(c): return c.op!=change.op):
 					desc = "Batch"
-				var detail: String = change.ref if entry.changes.size()==1 else "%d parts" % entry.changes.size()
+				var detail: String = change.ref if entry.changes.size()==1 else "%d changes" % entry.changes.size()
 				var prefix := "" if history.item_count<int(data.history.cursor) else "Undone   "
 				history.add_item(prefix+desc+"    "+detail+"    "+entry.transaction)
 			if not pending_plan.is_empty() and int(pending_plan.baseRevision)!=revision:
 				accept.disabled=true
 				review.text="Revision conflict. Inspect and replan before applying."
 				view.proposed.clear()
+				routing.preview.clear()
 			if first:
-				report("PCB Studio 0.4   ·   Shift+click or drag a box to select parts   ·   Tracks stay fixed.")
+				report("PCB Studio 0.5   ·   %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
 				return
 			pending_plan=data.plan
 			accept.disabled=false
-			review.text="Revision %d   ·   Placement checks only. Tracks stay fixed.\n" % revision
+			review.text="Revision %d   ·   Limited checks only. Run DRC before use.\n" % revision
 			view.proposed.clear()
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
+				if change.has("afterCopper"):
+					routing.preview.append(change)
+					review.add_text("%s   %s   %s → %s\n" % [change.op,change.id,describe_copper(change.beforeCopper),describe_copper(change.afterCopper)])
+					continue
 				review.add_text("%s %s    %s → %s\n" % [change.op.capitalize(),change.ref,describe(change.beforePose),describe(change.afterPose)])
 				view.proposed[change.id]=change.afterPose
 			set_selection(view.proposed.keys())
 		_:
+			routing_submitted=command=="apply" and not routing.steps.is_empty()
 			clear_plan()
-			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Tracks fixed. Recheck DRC before use.")
+			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Recheck DRC before use.")
 			if not data.get("warnings",[]).is_empty():
 				var warning: Dictionary=data.warnings[0]
 				report("Check pad bounds overlap   %s / %s   ·   Run DRC before use." % [warning.ref,warning.otherRef])
@@ -596,6 +663,12 @@ func _process(delta: float) -> void:
 	if poll>0.45 and revision>=0 and client.pending=="":
 		poll=0
 		client.send({"command":"inspect","since":revision,"dirty":dirty})
+
+func describe_copper(item) -> String:
+	if item==null: return "—"
+	if item.kind=="via":
+		return "via %s mm   Ø %.6f / %.6f mm   net %s" % [View.mm(item.position),float(item.size)/1e6,float(item.drill)/1e6,item.net]
+	return "%s   %s to %s mm   %.6f mm   net %s" % [item.layer,View.mm(item.start),View.mm(item.end),float(item.width)/1e6,item.net]
 
 func describe(pose: Dictionary) -> String:
 	return "%s mm  %s°  %s  %s" % [View.mm(pose.position),pose.angle,pose.layer,"Locked" if pose.locked else "Unlocked"]
@@ -677,6 +750,8 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
+	if routing.visible and not ids.is_empty():
+		set_tool("move")
 	cancel_placement_preview()
 	view.cancel()
 	view.selection.clear()
@@ -904,6 +979,9 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if not routing.steps.is_empty():
+		report("Finish or cancel the current route before saving.")
+		return
 	if not layout_request.is_empty() or not layout_plan.is_empty() or nudge_nm!=Vector2i.ZERO:
 		report("Finish the placement preview before saving.")
 		return
@@ -911,6 +989,8 @@ func save() -> void:
 		report("Session busy. Save was not submitted.")
 
 func clear_plan() -> void:
+	routing.preview.clear()
+	view.queue_redraw()
 	cancel_placement_preview()
 	pending_plan={}
 	view.proposed.clear()
@@ -960,6 +1040,13 @@ func smoke() -> void:
 		set_selection([view.board.footprints[1].id,view.board.footprints[2].id,view.board.footprints[0].id])
 		if OS.get_cmdline_user_args().has("--arrange-preview"):
 			arrange.align_selection("y","origin")
+	if OS.get_cmdline_user_args().has("--route-preview") and routing.net.item_count>1:
+		set_tool("route")
+		routing.net.select(1)
+		for pos in [Vector2(16.5,11),Vector2(12,8),Vector2(8,8),Vector2(8,14)]:
+			routing.nearest(view.screen(pos))
+			routing.extend_route(pos==Vector2(8,8))
+		routing.nearest(view.screen(Vector2(18,22)))
 	await get_tree().create_timer(0.5).timeout
 	if DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("PCB_SCREENSHOT"))

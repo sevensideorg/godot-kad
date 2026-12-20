@@ -21,9 +21,12 @@ try {
     if ($arrange.data.changes.Count -ne 2 -or $arrange.data.changes[0].after[1] -ne '20000000') { throw 'Unexpected alignment' }
     $pitch = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3,U1 -Operation distribute -Axis x -Pitch 15mm -Plan "out/$id-pitch.json" | ConvertFrom-Json
     if ($pitch.data.changes[0].after[0] -ne '21000000') { throw 'Unexpected pitch' }
+    $route = & ./skills/pcb-cli/templates/plan-route.ps1 -Pcb $env:PCB_CLI -Board $board -NetName '+3V3' -Start 6mm,7mm -Via 12mm,7mm -End 15mm,10mm -Plan "out/$id-route.json" | ConvertFrom-Json
+    if ($route.data.changes.Count -ne 3 -or $route.data.changes[1].afterCopper.drill -ne '300000' -or $route.data.changes[2].afterCopper.layer -ne 'B.Cu') { throw 'Unexpected routing diff' }
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
     }
 } finally {
     $env:PCB_CLI = $oldCli

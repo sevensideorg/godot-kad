@@ -232,6 +232,8 @@ func TestCheckpoint(t *testing.T) {
 	}
 	old["positions"] = old["placements"]
 	delete(old, "placements")
+	delete(old, "copper")
+	delete(old, "savedCopper")
 	change := old["history"].([]any)[0].(obj)["changes"].([]any)[0].(obj)
 	for _, field := range []string{"beforePose", "afterPose", "op"} {
 		delete(change, field)
@@ -251,6 +253,24 @@ func TestCheckpoint(t *testing.T) {
 	restored, err := os.ReadFile(board)
 	if err != nil || !bytes.Equal(restored, b) {
 		t.Fatal("reopened undo does not preserve bytes")
+	}
+	// Each request starts a new core. A mixed transaction must survive save and restart as one unit.
+	plan["transaction"], plan["baseRevision"] = "mixed", 2
+	plan["operations"] = []obj{move,
+		{"op": "addVia", "id": "b4210d81-9c02-43d0-8e90-3719a4fa2af0", "net": "2", "position": []string{"12mm", "7mm"}, "size": "0.7mm", "drill": "0.3mm"},
+		{"op": "addTrack", "id": "b4210d81-9c02-43d0-8e90-3719a4fa2af1", "net": "2", "layer": "F.Cu", "start": []string{"6mm", "7mm"}, "end": []string{"12mm", "7mm"}, "width": "0.25mm"},
+	}
+	request(obj{"command": "apply", "plan": plan}, 0)
+	request(obj{"command": "save", "revision": 3}, 0)
+	data := request(obj{"command": "inspect"}, 0)["data"].(obj)
+	if data["dirty"] != false || len(data["segments"].([]any)) != 145 || len(data["vias"].([]any)) != 17 {
+		t.Fatal("saved copper missing after restart")
+	}
+	request(obj{"command": "undo", "revision": 3, "transaction": "mixed"}, 0)
+	request(obj{"command": "save", "revision": 4}, 0)
+	restored, err = os.ReadFile(board)
+	if err != nil || !bytes.Equal(restored, b) {
+		t.Fatal("mixed undo did not restore original bytes")
 	}
 }
 

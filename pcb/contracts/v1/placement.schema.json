@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PCB Studio 0.4 placement batch",
+  "title": "PCB Studio 0.5 placement batch",
   "type": "object",
   "required": ["baseRevision", "operations"],
   "properties": {

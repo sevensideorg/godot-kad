@@ -67,7 +67,7 @@ func execute(ctx context.Context, args []string) int {
 	flags.StringVar(&board, "board", "", "KiCad PCB path")
 	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
-		var input, output, tx, filter string
+		var input, output, tx, filter, itemType string
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
@@ -85,7 +85,8 @@ func execute(ctx context.Context, args []string) int {
 				command.MarkFlagRequired("transaction")
 			}
 		case "query":
-			f.StringVar(&filter, "filter", "", "reference, value or ID substring")
+			f.StringVar(&itemType, "type", "footprints", "footprints, segments or vias")
+			f.StringVar(&filter, "filter", "", "reference, value, net, layer or ID substring")
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
 		}
@@ -94,7 +95,7 @@ func execute(ctx context.Context, args []string) int {
 				return errors.New("timeout must be positive")
 			}
 			if name == "version" {
-				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.4.0"}, "errors": []obj{}}
+				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.5.0"}, "errors": []obj{}}
 				return nil
 			}
 			if name != "doctor" && name != "schema" && board == "" {
@@ -112,11 +113,29 @@ func execute(ctx context.Context, args []string) int {
 						return err
 					}
 					val["transaction"] = hex.EncodeToString(id[:])
+					// Persist the generated IDs in the plan, so diff, retries and undo use the same objects.
+					ops, _ := val["operations"].([]any)
+					for _, entry := range ops {
+						op, ok := entry.(obj)
+						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia") {
+							continue
+						}
+						if _, exists := op["id"]; !exists {
+							if _, err := rand.Read(id[:]); err != nil {
+								return err
+							}
+							id[6] = (id[6] & 15) | 64
+							id[8] = (id[8] & 63) | 128
+							h := hex.EncodeToString(id[:])
+							op["id"] = h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+						}
+					}
 				}
 				req["plan"] = val
 			}
 			if name == "query" {
 				req["filter"] = filter
+				req["type"] = itemType
 				req["limit"] = limit
 				req["offset"] = offset
 			}

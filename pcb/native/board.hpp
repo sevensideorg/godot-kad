@@ -1,11 +1,12 @@
 #pragma once
-#include "placement.hpp"
+#include "copper.hpp"
 
 #include <set>
 namespace pcb {
 struct Board {
 	string source;
 	Json data;
+	Copper copper;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
@@ -19,6 +20,7 @@ struct Board {
 		for (const auto &l : root.get("layers").children) {
 			data["layers"].push_back(l.at(1));
 		}
+		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;
 		const bool zones = root.find("zone") != nullptr;
 		for (auto &e : root.children) {
@@ -105,17 +107,11 @@ struct Board {
 				footprints.emplace(id, std::move(e));
 				data["footprints"].push_back(std::move(fp));
 			}
-			if (kind == "segment" || ((kind == "gr_line" || kind == "gr_rect") && e.value("layer") == "Edge.Cuts")) {
-				Json line = { { "id", e.value("uuid") }, { "kind", kind }, { "start", xy(e.get("start")) },
-					{ "end", xy(e.get("end")) }, { "layer", e.value("layer") }, { "net", e.value("net") } };
-				if (kind == "segment") {
-					line["width"] = std::to_string(nm(e.value("width")));
-				}
-				data[kind == "segment" ? "segments" : "outline"].push_back(line);
-			}
-			if (kind == "via") {
-				data["vias"].push_back({ { "id", e.value("uuid") }, { "net", e.value("net") },
-						{ "position", xy(e.get("at")) }, { "size", std::to_string(nm(e.value("size"))) } });
+			if (kind == "segment" || kind == "via") {
+				copper.read(e, data);
+			} else if ((kind == "gr_line" || kind == "gr_rect") && e.value("layer") == "Edge.Cuts") {
+				data["outline"].push_back({ { "id", e.value("uuid") }, { "kind", kind }, { "start", xy(e.get("start")) },
+						{ "end", xy(e.get("end")) }, { "layer", e.value("layer") }, { "net", e.value("net") } });
 			}
 		}
 	}
@@ -124,13 +120,14 @@ struct Board {
 		require(indices.contains(id), "unknown footprint UUID");
 		return data.at("footprints").at(indices.at(id));
 	}
-	string render(const Json &placements) const {
+	string render(const Json &placements, const Json &edits) const {
 		Patches patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
 				patches.footprint(footprints.at(id), p);
 			}
 		}
+		copper.render(patches, edits);
 		return patches.apply(source);
 	}
 };

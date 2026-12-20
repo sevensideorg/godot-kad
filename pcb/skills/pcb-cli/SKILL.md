@@ -1,6 +1,6 @@
 ---
 name: pcb-cli
-description: Inspect a local KiCad 9 board and review or apply footprint placement, rotation, side changes and locking with PCB Studio 0.4.0. Use for placement, shared history and round-trip verification.
+description: Inspect a local KiCad 9 board and review or apply footprint placement, rotation, side changes, locking, manual routing and via edits with PCB Studio 0.5.0. Use for placement, shared history and round-trip verification.
 ---
 
 Use the matching pcb executable. Start with [commands](references/commands.md).
@@ -13,4 +13,4 @@ Read [placement](references/placement.md) before planning and [verification](ref
 5. Apply only with authorization. Requery on conflict. If the result is uncertain, inspect history before any further mutation.
 6. Reinspect, save only within scope, revalidate and separate existing issues from new ones.
 
-Read [routing limits](references/routing.md) for requests involving tracks. Never claim missing checks passed.
+Read [routing](references/routing.md) for requests involving tracks or vias. Never claim missing checks passed.

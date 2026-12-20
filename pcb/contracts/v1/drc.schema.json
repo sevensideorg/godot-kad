@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio 0.6 completed DRC response",
+  "type": "object", "required": ["apiVersion", "ok", "revision", "data", "errors"],
+  "properties": {
+    "apiVersion": {"const": "1"}, "ok": {"const": true},
+    "revision": {"type": "integer", "minimum": 0},
+    "errors": {"const": []},
+    "data": {
+      "type": "object",
+      "required": ["boardId", "engine", "units", "fullDrc", "dirty", "stale", "counts", "findings"],
+      "properties": {
+        "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "engine": {"enum": ["internal", "kicad"]},
+        "units": {"const": "nm"},
+        "fullDrc": {"type": "boolean"},
+        "dirty": {"type": "boolean"}, "stale": {"type": "boolean"},
+        "clearance": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "version": {"type": "string"}, "ruleDigest": {"type": "string"},
+        "ruleFiles": {"type": "array", "items": {"type": "string"}},
+        "counts": {
+          "type": "object", "required": ["clearance", "unconnected", "dangling", "other"],
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+      },
+      "if": {"properties": {"engine": {"const": "internal"}}},
+      "then": {"required": ["clearance"], "properties": {"fullDrc": {"const": false}}},
+      "else": {"required": ["version", "ruleFiles", "ruleDigest"], "properties": {"fullDrc": {"const": true}}}
+    }
+  },
+  "$defs": {
+    "nm": {"type": "string", "pattern": "^-?[0-9]+$"},
+    "finding": {
+      "type": "object", "required": ["key", "type", "severity", "description", "items"],
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "type": {"enum": ["clearance", "unconnected", "dangling", "other"]},
+        "severity": {"type": "string"}, "description": {"type": "string"},
+        "rule": {"type": "string"}, "actual": {"$ref": "#/$defs/nm"}, "required": {"$ref": "#/$defs/nm"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["id", "description"],
+            "properties": {
+              "id": {"type": "string"}, "description": {"type": "string"},
+              "position": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/nm"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

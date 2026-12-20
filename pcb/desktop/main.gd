@@ -6,6 +6,9 @@ const Docks = preload("res://docks.gd")
 const Package = preload("res://package_view.gd")
 
 var client := Client.new()
+var drc := preload("res://drc.gd").new()
+var layer_checks := {}
+var net_filter := CheckBox.new()
 var view := View.new()
 var routing_submitted := false
 var routing := preload("res://routing.gd").new()
@@ -174,6 +177,9 @@ func _ready() -> void:
 	status.text = "   Ready"
 	add(bottom,coords)
 	add(bottom,version)
+	add_child(drc)
+	drc.setup(self,lower,right)
+	add(bottom,drc.badge)
 	add_child(picker)
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -204,7 +210,7 @@ func top(root: Control) -> void:
 	menu(row,"File",{"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Exit":get_tree().quit})
 	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Preferences…":preferences})
 	menu(row,"View",{"Frame Board":view.fit,"Reset Layout":docks.reset})
-	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review")})
+	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review")})
 	menu(row,"Help",{"About PCB Studio":about})
 	add(row,file_label,true)
 	file_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -231,6 +237,7 @@ func top(root: Control) -> void:
 	add(toolbar,VSeparator.new())
 	button(toolbar,"Frame","EditPivot",view.fit)
 	add(toolbar,Control.new(),true)
+	button(toolbar,"Run DRC","DRC",drc.run,"Check copper and connectivity   F7")
 	button(toolbar,"Layers","GridToggle",docks.focus.bind("Layers"))
 	button(toolbar,"Preferences","Tools",preferences)
 
@@ -251,6 +258,7 @@ func build_navigation(tabs: TabContainer) -> void:
 	var layer_box := docks.page(tabs,"Layers",icon("GridToggle"))
 	for key in view.layers:
 		var check := CheckBox.new()
+		layer_checks[key]=check
 		check.text = key
 		check.button_pressed = true
 		check.toggled.connect(func(v):
@@ -259,7 +267,7 @@ func build_navigation(tabs: TabContainer) -> void:
 		add(layer_box,check)
 	var net_box := docks.page(tabs,"Nets",icon("ListSelect"))
 	add(net_box,nets,true,true)
-	var filter := CheckBox.new()
+	var filter := net_filter
 	filter.text = "Only show selected net"
 	add(net_box,filter)
 	filter.toggled.connect(func(v):
@@ -268,6 +276,14 @@ func build_navigation(tabs: TabContainer) -> void:
 	nets.item_selected.connect(func(i):
 		view.active_net=nets.get_item_metadata(i)
 		set_selection(view.selection.keys()))
+
+func reveal_copper() -> void:
+	for key in ["F.Cu","B.Cu","Vias","Footprints","Tracks"]:
+		view.layers[key]=true
+		layer_checks[key].set_pressed_no_signal(true)
+	net_filter.set_pressed_no_signal(false)
+	view.filter_net=false
+	view.queue_redraw()
 
 func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("BoxMesh"))
@@ -429,8 +445,8 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.5.0"
-	box.dialog_text="KiCad 9 (20241229) • footprint placement preview.\nTracks are not rerouted. Run external DRC after editing.\nBuilt with Godot Engine 4.8 • see bundled licenses."
+	box.title="PCB Studio 0.6.0"
+	box.dialog_text="KiCad 9 (20241229) • placement, routing and DRC preview.\nInternal DRC is partial. Use KiCad 9 for project rules.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
 		if not box.visible: box.queue_free())
@@ -455,6 +471,9 @@ func set_tool(t: String) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode==KEY_F7:
+		drc.run()
 		return
 	if routing.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		match event.keycode:
@@ -514,6 +533,7 @@ func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
 		report("Finish the current operation first.")
 		return
+	drc.close()
 	layout_waiting = false
 	set_tool("move")
 	board_path = path
@@ -592,6 +612,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				report("Board changed. Arrangement preview discarded.")
 			revision=int(response.revision)
 			dirty=data.dirty
+			drc.invalidate(revision)
 			if not routing.steps.is_empty() and routing.base!=revision and not routing_submitted:
 				report("Board changed. Route draft cleared.")
 			view.update(data,revision,first)
@@ -612,7 +633,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				set_selection(view.selection.keys())
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
-			version.text="rev %d   |   %d parts   ·   %d tracks   ·   %d vias   |   DRC not run    " % [revision,data.footprints.size(),data.segments.size(),data.vias.size()]
+			version.text="rev %d   |   %d parts   ·   %d tracks   ·   %d vias" % [revision,data.footprints.size(),data.segments.size(),data.vias.size()]
 			history.clear()
 			for entry in data.history.transactions:
 				var change: Dictionary = entry.changes[0]
@@ -628,7 +649,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed.clear()
 				routing.preview.clear()
 			if first:
-				report("PCB Studio 0.5   ·   %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
+				report("PCB Studio 0.6   ·   %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -1047,6 +1068,23 @@ func smoke() -> void:
 			routing.nearest(view.screen(pos))
 			routing.extend_route(pos==Vector2(8,8))
 		routing.nearest(view.screen(Vector2(18,22)))
+	if OS.get_cmdline_user_args().has("--drc-preview"):
+		set_tool("select")
+		set_selection([])
+		drc.gap.text="0.25"
+		drc.run()
+		for i in 160:
+			await get_tree().create_timer(0.05).timeout
+			if not drc.busy: break
+		if drc.rows.is_empty():
+			push_error(drc.status.text)
+			get_tree().quit(1)
+			return
+		for row in drc.rows:
+			if row.get_text(1).begins_with("U1.1 "):
+				row.select(0)
+				drc.tree.scroll_to_item(row,true)
+				break
 	await get_tree().create_timer(0.5).timeout
 	if DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("PCB_SCREENSHOT"))

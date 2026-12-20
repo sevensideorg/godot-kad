@@ -11,7 +11,7 @@ var outgoing := PackedByteArray()
 var offset := 0
 var deadline := 0
 
-func open(board: String) -> void:
+func open(board: String, inspect := true) -> void:
 	close()
 	var base := OS.get_executable_path().get_base_dir()
 	if OS.has_feature("editor"):
@@ -24,7 +24,7 @@ func open(board: String) -> void:
 	if child.is_empty():
 		unavailable.emit("Could not start " + exe)
 		return
-	send({"command":"inspect"})
+	if inspect: send({"command":"inspect"})
 
 func send(request: Dictionary) -> bool:
 	if pending=="inspect" and request.command!="inspect" and queued.is_empty():
@@ -36,7 +36,7 @@ func send(request: Dictionary) -> bool:
 	outgoing = (JSON.stringify(request) + "\n").to_utf8_buffer()
 	offset = 0
 	pending = request.command
-	deadline = Time.get_ticks_msec() + 25000
+	deadline = Time.get_ticks_msec() + (95000 if pending=="drc" else 25000)
 	return true
 
 func _process(_delta: float) -> void:

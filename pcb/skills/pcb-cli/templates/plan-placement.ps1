@@ -19,7 +19,7 @@ function Invoke-PcbRequest {
 }
 $schema = Invoke-PcbRequest schema
 $Operation = $Operation.ToLowerInvariant()
-if ($schema.data.core -ne '0.5.0' -or $Operation -notin $schema.data.operations) { throw 'Incompatible core' }
+if ($schema.data.core -ne '0.6.0' -or $Operation -notin $schema.data.operations) { throw 'Incompatible core' }
 $state = Invoke-PcbRequest inspect --board $Board
 $parts = foreach ($ref in $Reference) {
     $found = @($state.data.footprints | Where-Object { $_.ref -ceq $ref })

@@ -1,6 +1,9 @@
 # PCB Studio 実装計画
 
-> [v0.5 の実装と起動方法](../README.md) ・ [検証記録と残作業](verification-v0.5.ja.md) ・ [実際の起動画面](editor-v0.5.png)
+> [v0.6 の実装と起動方法](../README.md) ・ [検証記録と残作業](verification-v0.6.ja.md) ・ [実際の起動画面](editor-v0.6.png)
+
+- [x] v0.6 で内蔵の間隔・接続検査、KiCad 9 DRC、版別の結果一覧、選択位置への移動を実装。
+- [ ] 製造用出力と Windows 11 実機検証は引き続き未完了。
 
 Windows 11 x64 向けのオフライン基板CAD。最初のリリースでは既存の KiCad 基板の編集に絞る。リポジトリ名は **godot-kad**、製品の仮称は **PCB Studio**、CLI は **pcb.exe** とする。
 

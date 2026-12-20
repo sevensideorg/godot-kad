@@ -5,6 +5,9 @@ signal moved(ids: Array, dx: int, dy: int, base_revision: int)
 signal pointer_changed(point: Vector2)
 signal notice(text: String)
 
+var drc_points := PackedVector2Array()
+var drc_color := Color.WHITE
+var drc_caption := ""
 var board := {}
 var revision := -1
 var selected := ""
@@ -351,6 +354,7 @@ func _draw() -> void:
 	if not layers.Footprints:
 		draw_ruler()
 		routing.draw_overlay()
+		draw_drc()
 		return
 	var delta := Vector2.ZERO
 	if dragging != "":
@@ -383,6 +387,46 @@ func _draw() -> void:
 		draw_rect(Rect2(pos-Vector2(5,5),Vector2(10,10)),Color("70a4ea"))
 	draw_ruler()
 	routing.draw_overlay()
+	draw_drc()
+
+func locate(points: PackedVector2Array, color: Color, caption: String) -> void:
+	drc_points=points
+	drc_color=color
+	drc_caption=caption
+	var box := Rect2(points[0],Vector2.ZERO)
+	for p in points: box=box.expand(p)
+	var close_up := caption=="Clearance" and box.size.length()<1.0
+	var scale := minf((size.x-128)/maxf(7 if close_up else 25,box.size.x),(size.y-128)/maxf(4 if close_up else 15,box.size.y))
+	zoom=clampf(scale/(factor()/zoom),0.15,80)
+	pan=(bounds.get_center()-box.get_center())*factor()
+	queue_redraw()
+
+func draw_drc() -> void:
+	if drc_points.is_empty(): return
+	var font := get_theme_default_font()
+	var a := screen(drc_points[0])
+	var b := screen(drc_points[-1])
+	if a.distance_to(b)>1:
+		draw_line(a,b,Color("102331"),4,true)
+		draw_dashed_line(a,b,drc_color,2.5,7,true,true)
+	var radius := clampf(a.distance_to(b)/2.5,4,11) if drc_points.size()>1 else 11.0
+	for i in drc_points.size():
+		var p := screen(drc_points[i])
+		draw_circle(p,radius,Color("15232d"),false,5,true)
+		draw_circle(p,radius,drc_color,false,2.5,true)
+		draw_circle(p,2.5,drc_color)
+		if drc_points.size()==2:
+			var side := -1 if (i==0)==(a.x<=b.x) else 1
+			var tag := p+Vector2(side*23,0)
+			draw_circle(tag,9,drc_color)
+			draw_string(font,tag+Vector2(-4,4),"AB"[i],HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("12212a"))
+	var label := drc_caption
+	var w := font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+16
+	var pos := Vector2((a.x+b.x-w)/2,minf(a.y,b.y)-50)
+	draw_rect(Rect2(pos,Vector2(w,23)),Color("19232b"))
+	draw_rect(Rect2(pos,Vector2(w,23)),drc_color,false,1)
+	draw_string(font,pos+Vector2(8,16),label,HORIZONTAL_ALIGNMENT_LEFT,-1,13,drc_color)
+
 
 func draw_part(fp: Dictionary, point: Vector2) -> void:
 	var k := factor()

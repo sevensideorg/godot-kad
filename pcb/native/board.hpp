@@ -99,6 +99,8 @@ struct Board {
 					fp["pads"].push_back({ { "id", item.value("uuid") }, { "number", item.at(1) },
 							{ "layers", layers }, { "kind", item.at(2) }, { "shape", item.at(3) }, { "local", xy(loc) },
 							{ "angle", degrees(at_angle(loc)) },
+							{ "roundRatio", item.value("roundrect_rratio","0") },
+							{ "simpleCopper", types.contains(item.at(2)) && shapes.contains(item.at(3)) && !item.find("padstack") && !item.find("primitives") && !item.find("chamfer") && !(item.find("drill") && item.get("drill").find("offset")) },
 							{ "size", xy(item.get("size")) }, { "net", item.value("net") } });
 				}
 				fp["editable"] = simple;

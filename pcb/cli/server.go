@@ -38,7 +38,7 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-const greeting = "PCB/5\n"
+const greeting = "PCB/6\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -225,6 +225,26 @@ func bridge(board string) error {
 		var req obj
 		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil || req == nil {
 			return errors.New("invalid request")
+		}
+		// DRC uses a dedicated, single-request bridge. Closing its input
+		// cancels the worker without interrupting the editing connection.
+		if req["command"] == "drc" {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			go func() { scanner.Scan(); cancel() }()
+			result, err := runDRC(ctx, board, req)
+			if err != nil {
+				result = failure(3, err.Error())
+				if ctx.Err() != nil {
+					result = failure(124, "DRC cancelled or timed out")
+				}
+			}
+			if err = enc.Encode(result); err != nil {
+				return err
+			}
+			// Wait for the GUI to consume the response and close stdin.
+			<-ctx.Done()
+			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		result, err := call(ctx, board, req)

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
+
 	"os/signal"
 	"strings"
 	"time"
@@ -65,9 +65,9 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad PCB path")
-	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "drc", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
-		var input, output, tx, filter, itemType string
+		var input, output, tx, filter, itemType, engine, clearance string
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
@@ -84,6 +84,10 @@ func execute(ctx context.Context, args []string) int {
 				f.StringVar(&tx, "transaction", "", "target transaction ID")
 				command.MarkFlagRequired("transaction")
 			}
+		case "drc":
+			f.StringVar(&engine, "engine", "internal", "internal or kicad (KiCad 9 project rules)")
+			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
+			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "query":
 			f.StringVar(&itemType, "type", "footprints", "footprints, segments or vias")
 			f.StringVar(&filter, "filter", "", "reference, value, net, layer or ID substring")
@@ -95,7 +99,7 @@ func execute(ctx context.Context, args []string) int {
 				return errors.New("timeout must be positive")
 			}
 			if name == "version" {
-				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.5.0"}, "errors": []obj{}}
+				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.6.0"}, "errors": []obj{}}
 				return nil
 			}
 			if name != "doctor" && name != "schema" && board == "" {
@@ -143,10 +147,18 @@ func execute(ctx context.Context, args []string) int {
 				req["revision"] = revision
 				req["transaction"] = tx
 			}
+			if name == "drc" && !cmd.Flags().Changed("timeout") {
+				timeout = 90 * time.Second
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
-			result, err = call(ctx, board, req)
+			if name == "drc" {
+				req["engine"], req["clearance"] = engine, clearance
+				result, err = runDRC(ctx, board, req)
+			} else {
+				result, err = call(ctx, board, req)
+			}
 			if err != nil {
 				switch ctx.Err() {
 				case context.Canceled:
@@ -161,8 +173,9 @@ func execute(ctx context.Context, args []string) int {
 			if result["ok"] == true {
 				if name == "doctor" {
 					data := result["data"].(obj)
-					path, err := exec.LookPath("kicad-cli")
-					data["kicadCli"] = obj{"found": err == nil, "path": path}
+					info := probeKiCad(ctx)
+					data["kicadCli"] = info
+					data["fullDrc"] = info["drc"]
 					data["corePath"] = corePath()
 				}
 				if output != "" {

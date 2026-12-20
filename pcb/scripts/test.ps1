@@ -15,6 +15,9 @@ try {
     & ./skills/pcb-cli/templates/move-one.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2 -Plan "out/$id.json" -Apply
     $state = & $env:PCB_CLI query --filter U2 --board $board --json | ConvertFrom-Json
     if ($state.data.items[0].position[0] -ne '19000000') { throw 'Unexpected skill result' }
+    $baseline = & ./skills/pcb-cli/templates/check-drc.ps1 -Pcb $env:PCB_CLI -Board $board -Report "out/$id-before.json" | ConvertFrom-Json
+    $repeat = & ./skills/pcb-cli/templates/check-drc.ps1 -Pcb $env:PCB_CLI -Board $board -Report "out/$id-after.json" -Baseline "out/$id-before.json" | ConvertFrom-Json
+    if ($baseline.counts.unconnected -eq 0 -or $repeat.new.Count -ne 0 -or $repeat.existing.Count -eq 0 -or $repeat.resolved.Count -ne 0) { throw 'Unexpected DRC comparison' }
     $review = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3 -Operation rotate -Plan "out/$id-placement.json" | ConvertFrom-Json
     if ($review.data.changes.Count -ne 2 -or $review.data.changes[0].afterPose.angle -ne '90') { throw 'Unexpected placement diff' }
     $arrange = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3,U1 -Operation align -Axis y -Plan "out/$id-align.json" | ConvertFrom-Json
@@ -27,6 +30,7 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/drc.gd') -- (Join-Path $root "out/$id-drc-test.kicad_pcb")
     }
 } finally {
     $env:PCB_CLI = $oldCli

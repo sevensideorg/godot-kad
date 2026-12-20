@@ -59,36 +59,51 @@ Godot が走査するのは `desktop/` 配下だけ。拡張の記述ファイ�
 
 ## 2. UI 構造
 
-![AI の提案で U1 を 1 mm 移動する前に、基板上の差分と属性を確認する画面](./workspace-review.png)
+![PCB Studio の Scene で U1 を選択し、Inspector と Project に対応する部品を表示](./workspace-review.png)
 
-[画面構成図の HTML](./workspace.ja.html) を保存してブラウザで開くと、架空のサンプル基板で「通常編集」「AI 変更レビュー」「競合」の表示を切り替えられる。操作の説明用で、実基板の編集機能は持たない。
+[操作できる HTML 画面案](./workspace.ja.html) を保存してブラウザで開く。架空の基板「Orbit Mini」で、Unity Editor に慣れた人が同じ感覚で部品を探し、選択し、位置を調整できるかを確かめる。初期画面は 2D。基板ごとにウィンドウを分ける。
 
-**最初の画面は 2D 基板。** 基板を開く前だけファイル選択と最近使ったファイルを表示する。1 ウィンドウで 1 基板を扱い、2D・3D・検査・レビューで選択中の ID と表示対象の基板を共有する。
+### 画面案の試し方
 
-| 場所 | Godot の構成 | 役割 |
+1. 左の **Hierarchy** で U1 を選び、中央の **Scene** で部品本体をドラッグする。赤と緑の矢印では単一軸に制限できる。右の **Inspector** で位置を確認し、数値を直接入力してもよい。位置は mm、右が +X、下が +Y。緑の矢印は画面上方向を示す。
+2. Q はパン、W は移動、E は 90° 回転、V は選択、F は全体表示。ホイールはカーソル中心のズーム。Ctrl+Z と Ctrl+Y は取り消しとやり直し。ドック境界のドラッグでサイズ変更、ダブルクリックで初期幅に戻す。
+3. 下の **Project** でパッケージのサムネイルを選択すると、基板と Inspector も切り替わる。**AI Review** で U1 の移動案と「競合」を切り替え、古い提案の適用が止まることを確認する。再計画して適用した結果は **History** に残る。
+
+画面案はオフラインの HTML と SVG で動く。変更はページ内のメモリだけに保持し、再読み込みで初期化する。配線図、属性、数値は例示であり、設計データとして使えない。3D Preview は傾けた模式図。保存、配線編集、DRC、製造出力は画面上の配置だけを示す。
+
+### 製品版のドック構成
+
+| 場所 | 表示 | 製品での役割 |
 | --- | --- | --- |
-| 上段 | MenuBar、HBoxContainer | 開く、保存、Undo/Redo、2D・3D、DRC、出力。ファイル名、未保存、現在の版を常時表示 |
-| 左 | TabContainer、Tree | レイヤー、部品、ネットを検索。表示と編集対象レイヤーを分け、非表示層への誤配線を防ぐ |
-| 中央 | ツール列、SubViewportContainer | 2D は Node2D と Camera2D。通常描画とプレビューを分ける。3D は Node3D と Camera3D に切り替え、簡易モデルと明示 |
-| 右 | ScrollContainer、属性フォーム | 未選択は基板設定、単一選択は位置・角度・面・ロック・接続、複数選択は共通項目だけ。操作中は幅・ビア径等を表示 |
-| 下段 | TabContainer、Tree | 検査、共有履歴、AI 変更レビュー、ジョブ。行を選ぶと該当 ID にズームし、右に詳細を表示 |
-| 最下段 | HBoxContainer | カーソル座標、単位、グリッド、スナップ先、アクティブ層、接続・検査状態 |
+| 上部 | メニュー、共通ツールバー | 基板選択、保存、Undo/Redo、2D・3D 切替、DRC、出力、レイアウト復元 |
+| 左 | Hierarchy / Layers / Nets | 部品・ネット検索、階層表示、表示層と編集層の切替。ロックした部品も選択・検査可能 |
+| 中央 | Scene / 3D Preview | グリッド上に基板を表示。左の縦ツール列はモード、上のツール列はスナップと編集条件。選択は橙の輪郭、提案は水色の破線で区別する |
+| 右全高 | Inspector | Transform、Footprint、Electrical、Model Preview を折りたたみ式にする。未選択時は基板設定、複数選択時は共通属性を表示する |
+| 左下から中央下 | Project / Console / History / AI Review | 部品ライブラリ、検査結果とジョブ、共有履歴、AI 提案。どのタブでも右の Inspector は維持する |
+| 最下段 | ステータスバー | 座標、グリッド、アクティブ層、接続状態、基板の版、検査状態 |
+
+Unity Editor の操作体系を参考に、ツールのある領域を固定する。基板上では配線と部品に視線を集めるために中間色の背景と薄いグリッドを使う。選択色はドック内では青に統一する。ドックを折りたたんだ状態と分割位置を端末ごとに保存する。Windows の 100%、150%、200% 表示で入力欄、クリック領域、カーソルとスナップ位置の一致を確認する。
+
+### Godot 側の実装
+
+Godot Editor は主に C++ で実装されている。フォーク内の [EditorNode](../../editor/editor_node.cpp) が全体を組み立て、[EditorDockManager](../../editor/docks/editor_dock_manager.cpp) がドックを管理し、[EditorInspector](../../editor/inspector/editor_inspector.cpp) がプロパティを表示する。これらはエディタ用クラスなので、通常のエクスポートで動作する PCB Studio では下記の標準 Control と GDScript で構成する。非同期 IPC は C++ 拡張に閉じ込め、基板の編集判断と履歴は独立したコアに集約する。
 
 ```text
 Main (Control)
 └─ VBoxContainer
    ├─ MenuBar + CommandBar
-   ├─ VSplitContainer
-   │  ├─ HSplitContainer
-   │  │  ├─ Navigator
-   │  │  └─ HSplitContainer
-   │  │     ├─ ToolRail + ViewHost (Board2D | Preview3D) + Overlay
-   │  │     └─ Inspector
-   │  └─ BottomPanel (Findings | History | Review | Jobs)
+   ├─ HSplitContainer
+   │  ├─ VSplitContainer
+   │  │  ├─ HSplitContainer
+   │  │  │  ├─ Navigator (TabContainer + Tree)
+   │  │  │  └─ SceneDock (TabContainer)
+   │  │  │     ├─ Scene (SubViewportContainer + Node2D + Camera2D)
+   │  │  │     │  └─ Overlay (ToolRail + Gizmo + SnapPreview)
+   │  │  │     └─ Preview3D (SubViewportContainer + Node3D + Camera3D)
+   │  │  └─ ProjectDock (Project | Console | History | AI Review)
+   │  └─ Inspector (ScrollContainer + FoldableContainer)
    └─ StatusBar
 ```
-
-左右・下は折りたたみ可能にし、分割位置は端末に保存。1366×768 相当では下段をタブだけにできるようにする。Windows の 100%、150%、200% 表示で入力欄、クリック領域、カーソルとスナップ位置の一致を確認する。
 
 ### 操作と状態遷移
 

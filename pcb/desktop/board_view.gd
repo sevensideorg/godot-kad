@@ -27,7 +27,9 @@ var measuring := false
 var ruler := PackedVector2Array()
 var targets := PackedVector2Array()
 var grid_mm := 0.25
-var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "F.SilkS":true, "B.SilkS":true, "Zones":true, "Edge.Cuts":true}
+var copper_layers := []
+var colors := {}
+var layers := {"Tracks":true, "Vias":true, "Footprints":true, "References":true, "F.SilkS":true, "B.SilkS":true, "Zones":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
@@ -120,7 +122,7 @@ func show_copper(item: Dictionary) -> bool:
 		return false
 	if item.has("layer"):
 		return layers.Tracks and layers.get(item.layer,false)
-	return layers.Vias and (layers["F.Cu"] or layers["B.Cu"])
+	return layers.Vias and copper_layers.any(func(key): return layers[key])
 
 func collect_targets() -> void:
 	targets.clear()
@@ -361,7 +363,7 @@ func _draw() -> void:
 	for line in board.segments:
 		if not show_copper(line):
 			continue
-		var c := Color("49a680") if line.layer == "F.Cu" else Color("558ee6")
+		var c: Color = colors[line.layer]
 		if line.net == highlight and highlight != "":
 			c = Color("f9cf58")
 		draw_line(screen(mm(line.start)),screen(mm(line.end)),c,maxf(1,float(line.width)*k/1e6),true)

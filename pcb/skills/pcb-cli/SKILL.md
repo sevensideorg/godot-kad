@@ -1,6 +1,6 @@
 ---
 name: pcb-cli
-description: Create two-layer KiCad 9 projects, inspect local boards, search footprint libraries, edit nets and pad assignments, review or apply part additions, duplicates, deletions, placement, rotation, side changes, locking, manual routing, via edits, board outlines, mounting holes and copper zones with PCB Studio 0.0.1.0. Use for symbol libraries, hierarchical sheets, schematic sync, ERC, net classes, KiCad 9 DRC, fabrication and assembly files, shared history and round-trip verification.
+description: Create 2/4/6/8-layer KiCad 9 projects, edit layer stacks, inspect local boards, search footprint libraries, edit nets and pad assignments, review or apply part additions, duplicates, deletions, placement, rotation, side changes, locking, manual routing, via edits, board outlines, mounting holes and copper zones with PCB Studio 0.0.1.0. Use for symbol libraries, hierarchical sheets, schematic sync, ERC, net classes, KiCad 9 DRC, fabrication and assembly files, shared history and round-trip verification.
 ---
 
 Use the matching pcb executable. Start with [commands](references/commands.md).

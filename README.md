@@ -1,6 +1,6 @@
 # PCB Studio
 
-Design a circuit, lay out a two-layer PCB and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history.
+Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history.
 
 ![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
 
@@ -18,6 +18,6 @@ cd pcb
 godot --path desktop
 ```
 
-In [Projects](pcb/docs/projects.png), create a two-layer board, reopen a recent project, or choose **Open sample** for Orbit. Press **Ctrl+N** to return here.
+In [Projects](pcb/docs/projects.png), choose 2, 4, 6 or 8 layers, reopen a recent project, or choose **Open sample** for Orbit. Press **Ctrl+N** to return here.
 
 [User guide (Japanese)](pcb/README.md) · [LED example](pcb/skills/pcb-cli/templates/led-board.ps1) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)

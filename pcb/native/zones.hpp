@@ -130,7 +130,7 @@ struct Store {
 			bool locked = e.find("locked") && e.value("locked") != "no";
 			const auto priority = std::stoll(e.value("priority", "0"));
 			bool simple = priority >= 0 && priority <= 1000 && valid_uuid(id) && copper.uuids.contains(id) && copper.uuids.at(id) == 1 && !locked && !e.find("keepout") && !e.find("layers") &&
-					!e.find("teardrop") && !e.find("rule_area") && (layer == "F.Cu" || layer == "B.Cu") &&
+					!e.find("teardrop") && !e.find("rule_area") && copper.has_layer(layer) &&
 					nets.contains(net) && nets.at(net) == e.value("net_name") && pts.size() >= 3 && pts.size() <= 1024 &&
 					pads && pads->find("clearance") && fill && fill->value("mode", "polygon") == "polygon" &&
 					e.find("min_thickness") && e.value("filled_areas_thickness", "no") == "no" &&
@@ -169,7 +169,7 @@ struct Store {
 	static bool accepts(const string &op) { return op == "addZone" || op == "updateZone" || op == "deleteZone"; }
 
 	Json edit(const Json &op, const Json &items, const Copper &copper, const Json &delta) const {
-		require(enabled, "Zones require a supported two-layer board with unlocked, single-outline copper zones");
+		require(enabled, "Zones require a supported board with unlocked, single-outline copper zones");
 		string kind = op.at("op"), id = op.at("id");
 		require(valid_uuid(id), "Expected lowercase zone UUID", 2);
 		Json before = items.contains(id) ? items.at(id) : Json(nullptr);
@@ -210,7 +210,7 @@ struct Store {
 		}
 		require(after.contains("net") && after.contains("layer") && after.contains("points"), "Zone requires net, layer and points", 2);
 		require(nets.contains(after.at("net").get<string>()), "Choose a named board net");
-		require(after.at("layer") == "F.Cu" || after.at("layer") == "B.Cu", "Choose F.Cu or B.Cu");
+		require(copper.has_layer(after.at("layer")), "Choose an enabled copper layer");
 		require(after.at("connection") == "solid" || after.at("connection") == "thermal" || after.at("connection") == "none", "Unknown pad connection");
 		require(after != before, "No zone changes");
 		invalidate(after);

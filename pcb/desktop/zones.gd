@@ -129,7 +129,6 @@ func setup(app) -> void:
 	actions.remove=editor.button(bar,"Delete","",remove)
 	add_child(HSeparator.new())
 	field("  Net",net)
-	for value in ["F.Cu","B.Cu"]: side.add_item(value)
 	field("  Layer",side)
 	for value in ["Solid","Thermal relief","No connection"]: pads.add_item(value)
 	field("  Pads",pads)
@@ -237,7 +236,7 @@ func select_zone(id: String) -> void:
 		for p in z.points: points.append(Route.point(p))
 		for i in net.item_count:
 			if net.get_item_metadata(i)==z.net: net.select(i)
-		side.select(1 if z.layer=="B.Cu" else 0)
+		side.select(view.copper_layers.find(z.layer))
 		pads.select(CONNECTIONS.find(z.connection))
 		gap.text=str(float(z.clearance)/1e6)
 		minimum.text=str(float(z.minThickness)/1e6)
@@ -275,7 +274,7 @@ func update_controls() -> void:
 	summary.add_theme_color_override("font_color",Color("ffbf71") if stale else Color("94dbcb"))
 	if busy: help.text="Filling the current revision with KiCad 9…"
 	elif not scheduled.is_empty() and not changed: help.text="Auto refill queued. Finish the active edit to start."
-	elif not can: help.text="Requires a named net and a two-layer board with supported, unlocked zones. Complex outlines and keepouts are read only."
+	elif not can: help.text="Requires a named net and a board with supported, unlocked zones. Complex outlines and keepouts are read only."
 	elif drawing: help.text="Click corners. Enter or right-click to create. Backspace removes the last corner. Esc cancels."
 	elif changed: help.text="Apply the outline, then refill copper. Esc discards this draft."
 	else: help.text="Draw a polygon or cover the board. Drag corners to reshape. Double-click an edge to insert a corner. Right-click a corner to remove it. Refill all uses KiCad 9 pcbnew."
@@ -479,7 +478,7 @@ func mesh(z: Dictionary) -> ArrayMesh:
 func draw_fills() -> void:
 	for z in view.board.zoneItems.values():
 		if not shown(z) or not z.editable: continue
-		var tint := Color("299c8790") if z.layer=="F.Cu" else Color("467edf99")
+		var tint: Color=view.colors.get(z.layer,Color.GRAY)
 		if z.net==view.highlight: tint=Color("d7af58")
 		tint.a=alpha(z.net)
 		if not z.fills.is_empty() and not (visible and selected==z.id and changed):

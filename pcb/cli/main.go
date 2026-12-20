@@ -69,7 +69,7 @@ func execute(ctx context.Context, args []string) int {
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
 		var includeDRC, keepExtra bool
-		var revision, limit, offset int
+		var revision, limit, offset, layers int
 		f := command.Flags()
 		switch name {
 		case "erc":
@@ -77,12 +77,13 @@ func execute(ctx context.Context, args []string) int {
 		case "schematic":
 			command.Short = "Inspect schematic symbols, pins and logical nets"
 		case "new":
-			command.Short = "Create a KiCad 9 project with a blank two-layer board"
+			command.Short = "Create a KiCad 9 project with a blank board"
 			f.StringVar(&projectName, "name", "", "project name and new folder name")
 			command.MarkFlagRequired("name")
 			f.StringVar(&directory, "directory", ".", "existing parent directory")
 			f.StringVar(&width, "width", "80mm", "board width")
 			f.StringVar(&height, "height", "50mm", "board height")
+			f.IntVar(&layers, "layers", 2, "copper layers (2, 4, 6 or 8)")
 			f.StringVar(&thickness, "thickness", "1.6mm", "board thickness")
 		case "sync", "plan", "diff", "apply":
 			revision = -1
@@ -141,7 +142,9 @@ func execute(ctx context.Context, args []string) int {
 				if board != "" {
 					return errors.New("use --directory and --name for a new project")
 				}
-				result = newProject(obj{"name": projectName, "directory": directory, "width": width, "height": height, "thickness": thickness})
+				ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+				defer cancel()
+				result = newProject(ctx, obj{"layers": layers, "name": projectName, "directory": directory, "width": width, "height": height, "thickness": thickness})
 				return nil
 			}
 			if name != "doctor" && name != "schema" && name != "library" && name != "symbols" && board == "" {

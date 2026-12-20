@@ -49,7 +49,7 @@ inline Json ratsnest(std::vector<Shape> all, const Json &req) {
 
 // Return the closest violation on each leg of a proposed single-net route.
 // No draft geometry participates in committed checks, history or file output.
-inline Json clearance(const std::vector<Shape> &all, const Json &req, const Json &rules) {
+inline Json clearance(const std::vector<Shape> &all, const Json &req, const Json &rules, const Json &layers) {
 	const auto &draft = req.at("draft");
 	require(draft.is_array() && !draft.empty() && draft.size() <= 1000, "Expected 1..1000 draft items", 2);
 	require(all.size() <= 4000000 / draft.size(), "Large draft. Run DRC after routing.");
@@ -64,9 +64,9 @@ inline Json clearance(const std::vector<Shape> &all, const Json &req, const Json
 	for (size_t i = 0; i < draft.size(); ++i) {
 		const auto &leg = draft.at(i);
 		auto layer = leg.at("layer").get<string>();
-		require(layer == "via" || layer == "F.Cu" || layer == "B.Cu", "Unsupported draft layer", 2);
+		require(layer == "via" || std::find(layers.begin(), layers.end(), layer) != layers.end(), "Unsupported draft layer", 2);
 		Shape s;
-		s.layers = layer == "via" ? 3 : (layer == "F.Cu" ? 1 : 2);
+		s.layers = stackup::mask(layers, layer == "via" ? "*.Cu" : layer);
 		s.radius = double(nm(Copper::length(leg.at("width"), true) + "nm")) / 2;
 		Point a = routing::read(Copper::point(leg.at("start")));
 		s.edges = { { a, layer == "via" ? a : routing::read(Copper::point(leg.at("end"))) } };

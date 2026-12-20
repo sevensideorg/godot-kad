@@ -9,6 +9,7 @@ var client := Client.new()
 var drc := preload("res://drc.gd").new()
 var exporter := preload("res://export_panel.gd").new()
 var layer_checks := {}
+var stack := preload("res://stackup.gd").new()
 var net_filter := CheckBox.new()
 var view := View.new()
 var circuit := preload("res://circuit.gd").new()
@@ -286,16 +287,8 @@ func build_navigation(tabs: TabContainer) -> void:
 		if not syncing and not tree_queued:
 			tree_queued = true
 			sync_from_tree.call_deferred())
-	var layer_box := docks.page(tabs,"Layers",icon("GridToggle"))
-	for key in view.layers:
-		var check := CheckBox.new()
-		layer_checks[key]=check
-		check.text = key
-		check.button_pressed = true
-		check.toggled.connect(func(v):
-			view.layers[key]=v
-			set_selection(view.selection.keys()))
-		add(layer_box,check)
+	add_child(stack)
+	stack.setup(self,docks.page(tabs,"Layers",icon("GridToggle")))
 	var net_box := docks.page(tabs,"Nets",icon("ListSelect"))
 	button(net_box,"Edit nets and pads…","ListSelect",net_editor.open)
 	add(net_box,nets,true,true)
@@ -312,7 +305,7 @@ func build_navigation(tabs: TabContainer) -> void:
 		set_selection(view.selection.keys()))
 
 func reveal_copper() -> void:
-	for key in ["F.Cu","B.Cu","Vias","Footprints","Tracks","Zones"]:
+	for key in view.copper_layers+["Vias","Footprints","Tracks","Zones"]:
 		view.layers[key]=true
 		layer_checks[key].set_pressed_no_signal(true)
 	net_filter.set_pressed_no_signal(false)
@@ -777,6 +770,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 						if net.id==view.active_net: nets.select(nets.item_count-1)
 				view.active_net=nets.get_item_metadata(nets.get_selected_items()[0])
 			view.update(data,revision,first)
+			stack.refresh()
 			circuit.refresh(first)
 			rules.refresh(first)
 			if changed or first:
@@ -857,6 +851,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
 					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
 					view.queue_redraw()
+					continue
+				if change.op=="setStackup":
+					review.add_text("Layer stack    %d layers    %.6f mm\n" % [change.afterStack.layers.size(),float(change.afterStack.total)/1e6])
 					continue
 				if change.op=="setSheet":
 					review.add_text("Sheet    "+change.afterRecord.name+"\n")

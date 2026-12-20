@@ -30,7 +30,7 @@ func setup(app, bar: Control) -> void:
 	add_child(client)
 	client.reply.connect(receive)
 	client.unavailable.connect(disconnected)
-	toggle=app.button(bar,"Ratsnest","",func(): view.queue_redraw(),"Show missing connections on supported two-layer boards")
+	toggle=app.button(bar,"Ratsnest","",func(): view.queue_redraw(),"Show missing connections on supported boards")
 	toggle.toggle_mode=true
 	toggle.button_pressed=true
 	toggle.disabled=true
@@ -60,7 +60,7 @@ func refresh() -> void:
 	last_delta=Vector2.ZERO
 	toggle.disabled=not view.board.routingEnabled
 	toggle.text="Ratsnest"
-	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for unsupported zones, groups, arcs or multilayer boards"
+	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for unsupported zones, groups or arcs"
 	if client.child.is_empty() and not toggle.disabled:
 		client.open(editor.board_path,false)
 
@@ -152,7 +152,9 @@ func endpoint(item: Dictionary,delta: Vector2) -> Vector2:
 func draw_links(delta: Vector2) -> void:
 	if toggle.disabled or not toggle.button_pressed: return
 	var active := highlighted_net()
-	var mask := int(view.layers["F.Cu"])+2*int(view.layers["B.Cu"])
+	var mask := 0
+	for i in view.copper_layers.size():
+		if view.layers[view.copper_layers[i]]: mask|=1<<i
 	for link in links:
 		if view.filter_net and view.active_net!="" and link.net!=view.active_net: continue
 		if not (int(link.a.layers)&mask) or not (int(link.b.layers)&mask): continue

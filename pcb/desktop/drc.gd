@@ -46,7 +46,7 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	run_button=editor.button(bar,"Run DRC","DRC",run,"Run on the current revision   F7")
 	engine.add_item("Internal")
 	engine.add_item("KiCad 9")
-	engine.tooltip_text="Internal checks simple two-layer copper. KiCad 9 uses kicad-cli and project rules."
+	engine.tooltip_text="Internal checks simple copper geometry. KiCad 9 uses kicad-cli and project rules."
 	editor.add(bar,engine)
 	var caption: Label=editor.label(bar,"  Min gap")
 	gap.text="0.20"

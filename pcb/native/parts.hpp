@@ -115,9 +115,9 @@ inline Json preview(const Json &req) {
 // Rebuild source offsets only for changes to membership. A null entry
 // removes an original part. New parts have immutable local geometry and
 // use the same pose patches as the original board.
-inline std::unique_ptr<Board> build(const string &source, const Json &members) {
+inline std::unique_ptr<Board> build(const string &source, const Json &members, const Json &stack) {
 	if (members.empty()) {
-		return std::make_unique<Board>(source);
+		return std::make_unique<Board>(source, stack);
 	}
 	auto root = Parser(source).parse();
 	Patches patches;
@@ -142,7 +142,7 @@ inline std::unique_ptr<Board> build(const string &source, const Json &members) {
 		}
 	}
 	patches.insert(root.end - 1, added);
-	return std::make_unique<Board>(patches.apply(source));
+	return std::make_unique<Board>(patches.apply(source), stack);
 }
 
 inline void put(Json &members, const Json &c, bool undo) {

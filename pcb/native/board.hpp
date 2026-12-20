@@ -9,7 +9,7 @@ struct Board {
 	string source;
 	Json data;
 	Copper copper;
-	Patches net_patches;
+	Patches source_patches;
 	std::map<string, Expr> net_fields;
 	std::set<string> other_nets;
 	size_t net_position = 0;
@@ -20,7 +20,7 @@ struct Board {
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
-	explicit Board(string bytes) :
+	explicit Board(string bytes, const Json &stack = nullptr) :
 			source(std::move(bytes)) {
 		auto root = Parser(source).parse();
 		require(root.value("version") == "20241229", "only KiCad 9 format 20241229 is supported");
@@ -29,7 +29,15 @@ struct Board {
 			{ "layers", Json::array() }, { "nets", Json::array() }, { "zones", 0 } };
 		data["preview3D"] = preview_geometry(root);
 		data["gerberLayers"] = Json::array();
+		if (!stack.is_null()) {
+			stackup::patch(source_patches, root, stack);
+			data["gerberLayers"] = data["layers"] = stack.at("layers");
+			data["preview3D"]["thickness"] = std::to_string(stack.at("total").get<Nm>());
+		}
 		for (const auto &l : root.get("layers").children) {
+			if (!stack.is_null() && l.at(1).ends_with(".Cu")) {
+				continue;
+			}
 			data["layers"].push_back(l.at(1));
 			// The CLI expects the canonical layer name, independent of user aliases.
 			auto layer = l.at(1);
@@ -44,6 +52,13 @@ struct Board {
 		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;
 		pours.init(root, copper, data);
+		// Validate the original zones against their original layers before
+		// switching to the live stack. Deleted zones remain undoable.
+		if (!stack.is_null()) {
+			copper.layers = stack.at("layers");
+			data["stackup"] = stack;
+			data["stackup"]["editable"] = data["stackup"]["explicit"] = true;
+		}
 		mechanics.init(root, copper, data);
 		legends.init(root, copper, data);
 		metadata.read(root);
@@ -177,7 +192,7 @@ struct Board {
 		return data.at("footprints").at(indices.at(id));
 	}
 	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical, const Json &silk_items, const Json &design_data) const {
-		Patches patches = net_patches;
+		Patches patches = source_patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
 				auto &original_part = footprints.at(id);

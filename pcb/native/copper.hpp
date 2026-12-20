@@ -1,5 +1,5 @@
 #pragma once
-#include "placement.hpp"
+#include "stackup.hpp"
 
 #include <set>
 
@@ -29,6 +29,8 @@ struct Copper {
 	std::set<string> nets;
 	size_t insertion = 0;
 	bool enabled = false;
+	Json layers = Json::array();
+	bool has_layer(const string &layer) const { return std::find(layers.begin(), layers.end(), layer) != layers.end(); }
 
 	void collect(const Expr &e) {
 		if (e.at(0) == "uuid" && e.atoms.size() == 2) {
@@ -43,13 +45,22 @@ struct Copper {
 	void init(const Expr &root, Json &data) {
 		insertion = root.end - 1;
 		collect(root);
-		std::set<string> layers;
 		for (const auto &l : root.get("layers").children) {
 			if (l.at(1).ends_with(".Cu")) {
-				layers.insert(l.at(1));
+				layers.push_back(l.at(1));
 			}
 		}
-		for (auto &e : root.children) {
+		bool canonical = stackup::supported(layers.size());
+		for (size_t i = 0; i < layers.size(); ++i) {
+			canonical &= layers[i] == stackup::name(i, layers.size());
+		}
+		data["stackup"] = stackup::read(root, layers, canonical);
+		enabled = canonical && !root.find("group") && !root.find("arc");
+		for (const auto &e : root.children) {
+			if (e.at(0) == "via") {
+				const auto *span = e.find("layers");
+				enabled &= e.atoms.size() == 1 && span && span->atoms.size() == 3 && span->at(1) == "F.Cu" && span->at(2) == "B.Cu" && !e.find("padstack") && !e.find("zone_layer_connections") && e.value("remove_unused_layers") != "yes";
+			}
 			if (e.at(0) == "net" && !e.at(2).empty()) {
 				const auto &id = e.at(1);
 				if (!id.empty() && id[0] != '0' && id.find_first_not_of("0123456789") == string::npos && id.size() <= 9) {
@@ -57,7 +68,6 @@ struct Copper {
 				}
 			}
 		}
-		enabled = layers == std::set<string>{ "B.Cu", "F.Cu" } && !root.find("group") && !root.find("arc");
 		data["routingEnabled"] = enabled;
 	}
 	void read(Expr &e, Json &data) {
@@ -77,13 +87,13 @@ struct Copper {
 				}
 			}
 			item["layers"] = layers;
-			editable = editable && layers == Json::array({ "F.Cu", "B.Cu" }) && e.find("drill") && !e.find("padstack") && !e.find("zone_layer_connections");
+			editable = editable && e.find("drill");
 		} else {
 			item["start"] = xy(e.get("start"));
 			item["end"] = xy(e.get("end"));
 			item["width"] = std::to_string(nm(e.value("width")));
 			item["layer"] = e.value("layer");
-			editable = editable && (e.value("layer") == "F.Cu" || e.value("layer") == "B.Cu");
+			editable = editable && has_layer(e.value("layer"));
 		}
 		item["editable"] = editable;
 		data[via ? "vias" : "segments"].push_back(item);
@@ -140,7 +150,7 @@ struct Copper {
 		return op == "addTrack" || op == "updateTrack" || op == "deleteTrack" || op == "addVia" || op == "updateVia" || op == "deleteVia";
 	}
 	Json change(const Json &op, const Json &delta) const {
-		require(enabled, "routing requires a two-layer board without groups, unsupported zones or copper arcs");
+		require(enabled, "routing requires a supported stack, through vias and simple copper geometry");
 		const string name = op.at("op"), id = op.at("id");
 		require(valid_uuid(id), "expected lowercase UUID", 2);
 		const bool via = name.ends_with("Via"), add = name.starts_with("add"), remove = name.starts_with("delete");
@@ -185,7 +195,7 @@ struct Copper {
 				auto dim = [&](const string &key) { return nm(after.at(key).get<string>() + "nm"); };
 				require(dim("drill") > 0 && dim("size") > dim("drill"), "via diameter must exceed positive drill");
 			} else {
-				require(after.at("layer") == "F.Cu" || after.at("layer") == "B.Cu", "unsupported track layer");
+				require(has_layer(after.at("layer")), "unsupported track layer");
 				require(after.at("start") != after.at("end"), "zero length track");
 				require(nm(after.at("width").get<string>() + "nm") > 0, "track width must be positive");
 			}

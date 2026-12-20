@@ -29,7 +29,7 @@
       "properties": {
         "op": {"enum": ["addTrack", "updateTrack"]},
         "id": {"$ref": "#/$defs/id"}, "net": {"$ref": "#/$defs/net"},
-        "layer": {"enum": ["F.Cu", "B.Cu"]}, "width": {"$ref": "#/$defs/dimension"},
+        "layer": {"type": "string", "pattern": "^(F|B|In[1-6])\\.Cu$"}, "width": {"$ref": "#/$defs/dimension"},
         "start": {"$ref": "#/$defs/point"}, "end": {"$ref": "#/$defs/point"}
       },
       "if": {"properties": {"op": {"const": "addTrack"}}},

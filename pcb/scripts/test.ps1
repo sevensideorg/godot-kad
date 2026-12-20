@@ -77,6 +77,7 @@ try {
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/stackup.gd') -- (Join-Path $root "out/$id-stackup-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/zones.gd') -- (Join-Path $root "out/$id-zones-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/edges.gd') -- (Join-Path $root "out/$id-edges-test.kicad_pcb")

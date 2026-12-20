@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -74,7 +75,7 @@ func boardForProject(path string) (string, error) {
 	return board, nil
 }
 
-func newProject(req obj) obj {
+func newProject(ctx context.Context, req obj) obj {
 	name, _ := req["name"].(string)
 	parent, _ := req["directory"].(string)
 	if !validProjectName(name) {
@@ -111,6 +112,18 @@ func newProject(req obj) obj {
 	id[8] = id[8]&63 | 128
 	uuid := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	pcb := fmt.Sprintf(emptyBoard, dims[2], dims[0], dims[1], uuid)
+	layers := req["layers"]
+	if layers == nil {
+		layers = 2
+	}
+	stack, err := call(ctx, "", obj{"command": "createStack", "count": layers, "thickness": req["thickness"], "source": pcb})
+	if err != nil {
+		return failure(3, err.Error())
+	}
+	if stack["ok"] != true {
+		return stack
+	}
+	pcb = stack["data"].(obj)["source"].(string)
 	settings, err := json.MarshalIndent(obj{
 		"meta":   obj{"filename": filepath.Base(project), "version": 1},
 		"board":  obj{"design_settings": obj{"rules": obj{}}},

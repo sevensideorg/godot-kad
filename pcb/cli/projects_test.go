@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -34,9 +35,21 @@ func TestProject(t *testing.T) {
 	for _, width := range []string{"-1mm", "0mm", "5", "1e3mm", "10.0000001mm", "2147.483648mm", "1mm)"} {
 		run(2, "new", "--directory", dir, "--name", "Invalid", "--width", width)
 	}
+	for _, n := range []string{"1", "3", "10"} {
+		run(2, "new", "--directory", dir, "--name", "Invalid", "--layers", n)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("invalid request created a file")
+	}
+	for _, n := range []int{4, 6, 8} {
+		count := strconv.Itoa(n)
+		result := run(0, "new", "--directory", dir, "--name", "L"+count, "--layers", count)
+		data := run(0, "inspect", "--board", result["board"].(string))
+		stack := data["stackup"].(obj)
+		if len(stack["layers"].([]any)) != n || stack["editable"] != true || len(data["gerberLayers"].([]any)) != n+7 {
+			t.Fatal(stack)
+		}
 	}
 	name := "試作 01"
 	args := []string{"new", "--directory", dir, "--name", name, "--width", "65.250001mm", "--height", "35mm", "--thickness", "1.2mm"}

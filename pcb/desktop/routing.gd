@@ -4,12 +4,12 @@ signal submit(ops: Array, base: int)
 signal notice(message: String)
 
 const MODES = ["route","via","copper"]
-const FRONT = Color("59e8a6")
-const BACK = Color("71b5ff")
+
 var view
 var mode := ""
 var net := OptionButton.new()
 var layer := OptionButton.new()
+var destination := OptionButton.new()
 var bend := OptionButton.new()
 var fields := {}
 var rows := {}
@@ -68,15 +68,15 @@ func _ready() -> void:
 	title.custom_minimum_size.y=30
 	title.add_theme_color_override("font_color",Color("a4cdfc"))
 	add_child(title)
-	for box in [net,layer,bend]:
+	for box in [net,layer,destination,bend]:
 		box.fit_to_longest_item=false
 		box.clip_text=true
 		box.item_selected.connect(func(_index): view.queue_redraw())
 	net.item_selected.connect(func(_i): auto_net=false; apply_class())
 	row("net","Net",net)
-	for name in ["F.Cu","B.Cu"]:
-		layer.add_item(name)
 	row("layer","Layer",layer)
+	row("destination","Via to",destination)
+	layer.item_selected.connect(func(_i): update_controls())
 	for name in ["45° first","45° last","Straight"]:
 		bend.add_item(name)
 	row("bend","Path",bend)
@@ -93,7 +93,7 @@ func _ready() -> void:
 	add_child(summary)
 	var bar := HBoxContainer.new()
 	add_child(bar)
-	action(bar,"via","Via + flip",insert_via)
+	action(bar,"via","Via + switch",insert_via)
 	action(bar,"finish","Finish",finish)
 	action(bar,"back","Back",back)
 	action(bar,"apply","Apply",edit_item)
@@ -170,6 +170,9 @@ func update_controls() -> void:
 	var editable: bool = enabled and (not editing or (picked and chosen.editable))
 	title.text = "  Manual routing" if mode=="route" else "  Place through via" if mode=="via" else "  Edit copper"
 	rows.bend.visible=mode=="route"
+	rows.destination.visible=mode=="route" and layer.item_count>2
+	if layer.item_count and layer.selected==destination.selected:
+		destination.select(layer.item_count-1 if layer.selected==0 else 0)
 	rows.layer.visible=not via and (not editing or picked)
 	rows.net.visible=not editing or picked
 	rows.width.visible=rows.layer.visible
@@ -197,7 +200,7 @@ func update_controls() -> void:
 	summary.remove_theme_color_override("font_color")
 	summary.text=""
 	if not enabled:
-		help.text="Read only. Routing needs a two-layer board without groups, unsupported zones or copper arcs."
+		help.text="Read only. Routing needs a supported board with through vias and simple copper geometry."
 	elif editing:
 		help.text="Click a track or via. Drag a via or track end, or enter values in mm. Apply commits changes. Delete removes only the selected item."
 		if picked:
@@ -217,7 +220,7 @@ func update_controls() -> void:
 					distance+=Vector2(prev).distance_to(Vector2(p))/1e6
 					count+=1
 					prev=p
-			summary.add_theme_color_override("font_color",FRONT if layer.selected==0 else BACK)
+			summary.add_theme_color_override("font_color",ink(layer.selected))
 			summary.text="  %s    ·    %s    ·    %.3f mm\n  %d segment%s    ·    %d via%s" % [net.get_item_text(net.selected),layer.get_item_text(layer.selected),distance,count,"" if count==1 else "s",vias,"" if vias==1 else "s"]
 	summary.visible=not summary.text.is_empty()
 	view.queue_redraw()
@@ -296,7 +299,7 @@ func nearest(pos: Vector2) -> void:
 	var best := 8.0
 	var side := layer.get_item_text(layer.selected)
 	for pad in view.board.padCenters:
-		if not view.layers.Footprints or (mode!="via" and side not in pad.layers and "*.Cu" not in pad.layers and "F&B.Cu" not in pad.layers):
+		if not view.layers.Footprints or (mode!="via" and side not in pad.layers and "*.Cu" not in pad.layers and not (side in ["F.Cu","B.Cu"] and "F&B.Cu" in pad.layers)):
 			continue
 		if view.filter_net and view.active_net!="" and pad.net!=view.active_net: continue
 		var loc := point(pad.position)
@@ -353,10 +356,12 @@ func extend_route(with_via: bool) -> void:
 	var points := path(last.at,cursor,bend.selected)
 	if points.is_empty() and not with_via: return
 	if with_via:
-		if not view.layers.Vias or not view.layers["F.Cu"] or not view.layers["B.Cu"]:
-			notice.emit("Show both copper layers and vias before changing sides.")
+		if destination.selected==layer.selected or not view.layers.Vias or not view.layers[destination.get_item_text(destination.selected)]:
+			notice.emit("Choose a different visible layer and show vias.")
 			return
-		layer.select(1-layer.selected)
+		var previous := layer.selected
+		layer.select(destination.selected)
+		destination.select(previous)
 	steps.append({"at":cursor,"layer":layer.selected,"path":points,"via":with_via})
 	update_controls()
 
@@ -441,7 +446,7 @@ func select_at(pos: Vector2) -> void:
 				var b := screen(point(chosen.end)).distance_to(pos)
 				if minf(a,b)<=7:
 					drag_handle="start" if a<=b else "end"
-			layer.select(0 if chosen.layer=="F.Cu" else 1)
+			layer.select(view.copper_layers.find(chosen.layer))
 			fields.width.text="%.6f" % (float(chosen.width)/1e6)
 			fields.end_x.text="%.6f" % (float(chosen.end[0])/1e6)
 			fields.end_y.text="%.6f" % (float(chosen.end[1])/1e6)
@@ -516,6 +521,9 @@ func draw_line_preview(a: Vector2, b: Vector2, width: float, ink: Color) -> void
 	view.draw_circle(a,r,ink)
 	view.draw_circle(b,r,ink)
 
+func ink(index: int) -> Color:
+	return view.colors[layer.get_item_text(index)].lightened(0.2)
+
 func draw_via(loc: Vector2, size_mm: float, drill: float, ink: Color) -> void:
 	view.draw_circle(loc,maxf(4,size_mm*view.factor()/2),ink)
 	view.draw_circle(loc,maxf(1.4,drill*view.factor()/2),Color("152632"))
@@ -536,7 +544,7 @@ func draw_overlay() -> void:
 				for line in connected:
 					if view.show_copper(line):
 						var fixed: Array=line.end if line.start==chosen.position else line.start
-						draw_line_preview(screen(point(fixed)),a,float(line.width)/1e6,FRONT if line.layer=="F.Cu" else BACK)
+						draw_line_preview(screen(point(fixed)),a,float(line.width)/1e6,view.colors[line.layer])
 			draw_via(a,clampf(fields.size.text.to_float(),0.01,20),clampf(fields.drill.text.to_float(),0.01,20),Color("ffc865"))
 			view.draw_circle(screen(point(chosen.position)),float(chosen.size)*view.factor()/2e6+4,Color("ffb242"),false,2,true)
 		else:
@@ -552,7 +560,7 @@ func draw_overlay() -> void:
 		var previous: Dictionary=steps[i-1]
 		var start := screen(previous.at)
 		for p in steps[i].path:
-			draw_line_preview(start,screen(p),width,FRONT if previous.layer==0 else BACK)
+			draw_line_preview(start,screen(p),width,ink(previous.layer))
 			start=screen(p)
 		if steps[i].via:
 			draw_via(start,diameter,drill,Color("ffd06e"))
@@ -561,7 +569,7 @@ func draw_overlay() -> void:
 	if not steps.is_empty():
 		var start := screen(steps.back().at)
 		for p in path(steps.back().at,cursor,bend.selected):
-			draw_line_preview(start,screen(p),width,Color("8de8ff") if layer.selected==1 else Color("a5ffe1"))
+			draw_line_preview(start,screen(p),width,ink(layer.selected).lightened(0.3))
 			start=screen(p)
 	if mode=="via": draw_via(loc,diameter,drill,Color("ffd06e"))
 	view.draw_circle(loc,7,Color("ff8369") if hit_net!="" and net_id()!="" and net_id()!=hit_net else Color("fff5c5"),false,1.5,true)

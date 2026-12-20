@@ -56,31 +56,31 @@ inline Json anchors(const Json &parts) {
 	return points;
 }
 struct Stroke {
-	string id, net, layer;
+	string id, net;
+	int layers;
 	Line line;
 	double radius;
 	bool via;
-	explicit Stroke(const Json &item) :
-			id(item.at("id")), net(item.at("net")), layer(item.value("layer", "")), via(item.at("kind") == "via") {
+	Stroke(const Json &item, const Json &stack) :
+			id(item.at("id")), net(item.at("net")), via(item.at("kind") == "via") {
+		layers = stackup::mask(stack, via ? "*.Cu" : item.at("layer").get<string>());
+		require(layers, "Track on disabled layer");
 		line = via ? Line{ read(item.at("position")), read(item.at("position")) } : Line{ read(item.at("start")), read(item.at("end")) };
 		radius = dim(item, via ? "size" : "width") / 2;
 	}
 };
 struct Pad {
 	string net, ref;
-	bool front = false, back = false;
+	int layers;
 	Point center, half;
 	Angle rotation;
 	bool round;
-	Pad(const Json &fp, const Json &pad) :
+	Pad(const Json &fp, const Json &pad, const Json &stack) :
 			net(pad.at("net")), ref(fp.at("ref").get<string>() + "." + pad.at("number").get<string>()), center(pad_center(fp, pad)), half(read(pad.at("size")).scaled(.5)), rotation(angle(pad.at("angle"))), round(pad.at("shape") == "circle" || pad.at("shape") == "oval") {
-		for (auto &layer : pad.at("layers")) {
-			front |= layer == "F.Cu" || layer == "*.Cu" || layer == "F&B.Cu";
-			back |= layer == "B.Cu" || layer == "*.Cu" || layer == "F&B.Cu";
-		}
+		layers = stackup::pad_mask(stack, pad);
 	}
 	bool touches(const Stroke &s) const {
-		if (!((front && (s.via || s.layer == "F.Cu")) || (back && (s.via || s.layer == "B.Cu")))) {
+		if (!(layers & s.layers)) {
 			return false;
 		}
 		if (s.line.distance(center) > s.radius + std::hypot(half.x, half.y)) {
@@ -125,13 +125,13 @@ inline void check(const Board &board, const Json &state, const Json &changes) {
 	for (auto &src : data.at("footprints")) {
 		auto fp = materialize(src, poses.at(src.at("id").get<string>()));
 		for (auto &p : fp.at("pads")) {
-			pads.emplace_back(fp, p);
+			pads.emplace_back(fp, p, board.copper.layers);
 		}
 	}
 	std::vector<Stroke> strokes;
 	for (auto field : { "segments", "vias" }) {
 		for (auto &item : data.at(field)) {
-			strokes.emplace_back(item);
+			strokes.emplace_back(item, board.copper.layers);
 		}
 	}
 	for (const auto &s : strokes) {
@@ -139,7 +139,7 @@ inline void check(const Board &board, const Json &state, const Json &changes) {
 			continue;
 		}
 		for (const auto &other : strokes) {
-			if (&s == &other || (!s.via && !other.via && s.layer != other.layer)) {
+			if (&s == &other || !(s.layers & other.layers)) {
 				continue;
 			}
 			if (s.via == other.via && ((s.line.a == other.line.a && s.line.b == other.line.b) || (s.line.a == other.line.b && s.line.b == other.line.a))) {

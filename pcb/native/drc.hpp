@@ -12,7 +12,7 @@ using routing::Point;
 // The latter uses an edge index for repeated queries against the same board.
 struct Shape {
 	string id, net, label, footprint;
-	int layers = 0; // Front = 1, back = 2, plated through = 3.
+	int layers = 0; // One bit per copper layer, front to back.
 	double radius = 0;
 	std::vector<Line> edges;
 	Point low{}, high{};
@@ -174,6 +174,7 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 		nets[n.at("id")] = n.at("name");
 	}
 	auto rules = design::by_net(data);
+	const auto &layers = data.at("stackup").at("layers");
 	std::vector<Shape> out;
 	auto add = [&](Shape s) {
 		if (!s.layers) {
@@ -186,8 +187,7 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 			s.clearance = std::max(s.clearance, routing::dim(rules.at(s.net), "clearance"));
 		}
 		auto name = nets[s.net];
-		s.label += "  [" + (name.empty() ? "no net" : name) + "]  " + (s.layers == 3 ? "F+B" : s.layers == 1 ? "F.Cu"
-																											 : "B.Cu");
+		s.label += "  [" + (name.empty() ? "no net" : name) + "]  " + (std::has_single_bit(unsigned(s.layers)) ? layers.at(std::countr_zero(unsigned(s.layers))).get<string>() : "Through");
 		s.bounds();
 		out.push_back(std::move(s));
 	};
@@ -197,14 +197,14 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 				continue;
 			}
 			require(pad.at("simpleCopper") == true, "Unsupported pad geometry. Use KiCad DRC.");
-			routing::Pad p(fp, pad);
+			routing::Pad p(fp, pad, layers);
 			Shape s;
 			s.id = pad.at("id");
 			s.footprint = fp.at("id");
 			s.net = p.net;
 			s.label = p.ref;
-			s.layers = int(p.front) + 2 * int(p.back);
-			require(s.layers != 3 || pad.at("kind") == "thru_hole", "Unsupported multilayer pad. Use KiCad DRC.");
+			s.layers = p.layers;
+			require(std::popcount(unsigned(s.layers)) <= 1 || pad.at("kind") == "thru_hole", "Unsupported multilayer pad. Use KiCad DRC.");
 			double r = std::min(p.half.x, p.half.y);
 			if (p.round) {
 				s.radius = r;
@@ -227,15 +227,14 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 	}
 	for (auto key : { "segments", "vias" }) {
 		for (auto &item : data.at(key)) {
-			routing::Stroke stroke(item);
+			routing::Stroke stroke(item, layers);
 			Shape s;
 			s.id = stroke.id;
 			s.net = stroke.net;
 			s.via = stroke.via;
 			s.track = !s.via;
 			s.label = s.via ? "Via" : "Track";
-			s.layers = s.via ? 3 : stroke.layer == "F.Cu" ? 1
-														  : 2;
+			s.layers = stroke.layers;
 			s.radius = stroke.radius;
 			s.edges = { stroke.line };
 			add(std::move(s));
@@ -251,7 +250,7 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 				s.pour = true;
 				s.id = zone.at("id");
 				s.net = zone.at("net");
-				s.layers = zone.at("layer") == "F.Cu" ? 1 : 2;
+				s.layers = stackup::mask(layers, zone.at("layer"));
 				s.clearance = routing::dim(zone, "clearance");
 				s.label = "Zone";
 				// KiCad joins hole contours with retraced bridges. Cancel
@@ -395,8 +394,8 @@ inline Json check(const Board &board, Nm clearance) {
 				}
 			}
 		}
-		if (s.via && contact[i] != 3) {
-			emit("dangling", "Via not connected on both layers", { s.item(s.edges[0].a) }, "warning");
+		if (s.via && std::popcount(unsigned(contact[i])) < 2) {
+			emit("dangling", "Via connected on fewer than two layers", { s.item(s.edges[0].a) }, "warning");
 		}
 	}
 	return { { "engine", "internal" }, { "clearance", std::to_string(clearance) }, { "findings", findings } };

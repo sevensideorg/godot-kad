@@ -31,6 +31,7 @@ func run() -> void:
 	manager.width_mm.text="64.5"
 	manager.height_mm.text="36"
 	manager.thickness_mm.text="1.2"
+	manager.layer_count.select(1)
 	manager.create_project()
 	await opened(board,0)
 	if failed:
@@ -40,6 +41,7 @@ func run() -> void:
 	check(FileAccess.file_exists(pro) and not editor.dirty and editor.current.is_empty(),"paired project and clean board")
 	check(view.board.footprints.is_empty() and view.board.nets.size()==1 and view.bounds.size.is_equal_approx(Vector2(64.5,36)),"blank board and outline")
 	check(view.board.preview3D.thickness=="1200000" and view.board.mechanicalEnabled and view.board.routingEnabled,"editable geometry")
+	check(view.copper_layers==["F.Cu","In1.Cu","In2.Cu","B.Cu"],"four layer project")
 	check(manager.recent[0]==board and not manager.visible,"remember opened project")
 	editor.docks.focus("3D Preview")
 	await process_frame

@@ -10,6 +10,7 @@ var location := LineEdit.new()
 var width_mm := LineEdit.new()
 var height_mm := LineEdit.new()
 var thickness_mm := LineEdit.new()
+var layer_count := OptionButton.new()
 var preview := Control.new()
 var history := Tree.new()
 var notice: Label
@@ -126,6 +127,12 @@ func setup(app) -> void:
 		editor.label(field,pair[0]+" (mm)")
 		pair[1].text=pair[2]
 		field.add_child(pair[1])
+	var stack_box := VBoxContainer.new()
+	inputs.add_child(stack_box)
+	editor.label(stack_box,"Layers")
+	for n in editor.stack.COUNTS: layer_count.add_item(str(n),n)
+	layer_count.item_selected.connect(func(_i): validate())
+	stack_box.add_child(layer_count)
 	for input in [name_input,location,width_mm,height_mm,thickness_mm]:
 		input.text_changed.connect(func(_s): validate())
 	editor.add(right,preview,true,true)
@@ -259,7 +266,7 @@ func create_project() -> void:
 	validate()
 	if create.disabled: return
 	request({"command":"new","directory":location.text.replace("\\","/"),"name":name_input.text,
-		"width":width_mm.text+"mm","height":height_mm.text+"mm","thickness":thickness_mm.text+"mm"})
+		"width":width_mm.text+"mm","height":height_mm.text+"mm","thickness":thickness_mm.text+"mm","layers":layer_count.get_selected_id()})
 
 func request_open(path: String) -> void:
 	request({"command":"openProject","path":path})
@@ -311,7 +318,8 @@ func receive(command: String, reply: Dictionary) -> void:
 	if command=="new":
 		editor.net_filter.set_pressed_no_signal(false)
 		editor.view.filter_net=false
-		for layer in ["F.Cu","B.Cu","Footprints","References","Edge.Cuts"]:
+		for layer in editor.view.copper_layers+["Footprints","References","Edge.Cuts"]:
+			if not editor.layer_checks.has(layer): continue
 			editor.view.layers[layer]=true
 			editor.layer_checks[layer].set_pressed_no_signal(true)
 		editor.docks.focus("Scene")
@@ -346,4 +354,4 @@ func draw_preview() -> void:
 		preview.draw_line(side+Vector2(-3,dy),side+Vector2(3,dy),ink)
 	preview.draw_string(font,top+Vector2(extent.x/2-60,-5),width_mm.text+" mm",HORIZONTAL_ALIGNMENT_CENTER,120,12,ink)
 	preview.draw_string(font,side+Vector2(6,extent.y/2+4),height_mm.text+" mm",HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
-	preview.draw_string(font,Vector2(10,area.y-10),"2 copper layers    ·    "+thickness_mm.text+" mm thick",HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
+	preview.draw_string(font,Vector2(10,area.y-10),str(layer_count.get_selected_id())+" copper layers    ·    "+thickness_mm.text+" mm thick",HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)

@@ -20,12 +20,14 @@ inline void put(Json &edits, const Json &change, bool undo) {
 
 // Retain the original source offsets. A pad assignment can coexist with
 // position/flip patches, and an edited zone uses its new net name on encode.
-inline std::unique_ptr<Board> build(const Json &state, const Json &members, const Json &edits) {
-	auto board = parts::build(state.at("original").get_ref<const string &>(), members);
+inline std::unique_ptr<Board> build(const Json &state, const Json &members, const Json &edits, bool saved = false) {
+	const auto &raw = state.at("original").get_ref<const string &>();
+	const auto &stack = state.at(saved ? "savedStack" : "stackup");
+	auto board = parts::build(raw, members, stack);
 	if (edits.empty()) {
 		return board;
 	}
-	auto &patch = board->net_patches;
+	auto &patch = board->source_patches;
 	auto &names = board->pours.nets;
 	auto &codes = board->copper.nets;
 	Json list = Json::array();

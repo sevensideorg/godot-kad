@@ -6,11 +6,12 @@ const Batch = preload("res://mesh_batch.gd")
 const Parts = preload("res://preview_parts.gd")
 const GOLD := Color("f9c46b")
 const MASK := Color("08745b")
-const TRACK := Color("2a9c72")
 const CORE := Color("b69b65")
 const HIGHLIGHT := Color("ffb432")
 
 var substrate := Batch.new()
+var core_mesh: MeshInstance3D
+var heights := {}
 var pads := Batch.new()
 var traces := Batch.new()
 var zone_meshes := {}
@@ -38,6 +39,15 @@ func build(source) -> void:
 	board=view.board
 	var data: Dictionary=board.preview3D
 	if data.thickness!=null: thickness=float(data.thickness)/1e6
+	var stack: Dictionary=board.stackup
+	var depth := 0.0
+	for i in stack.layers.size():
+		var y := thickness*(0.5-float(i)/maxi(1,stack.layers.size()-1))
+		if stack.has("foils"):
+			if i>0: depth+=float(stack.gaps[i-1])/1e6
+			if i>0 and i<stack.layers.size()-1: y=thickness/2-depth-float(stack.foils[i])/2e6
+			depth+=float(stack.foils[i])/1e6
+		heights[stack.layers[i]]=y
 	center=view.bounds.get_center()
 	contours=Outline.loops(data,center)
 	if contours.is_empty():
@@ -60,9 +70,11 @@ func build(source) -> void:
 	surface.vertex_color_use_as_albedo=true
 	surface.vertex_color_is_srgb=true
 	surface.roughness=0.66
+	surface.cull_mode=BaseMaterial3D.CULL_DISABLED
 	alloy.vertex_color_use_as_albedo=true
 	alloy.vertex_color_is_srgb=true
 	alloy.metallic=0.25
+	alloy.cull_mode=BaseMaterial3D.CULL_DISABLED
 	alloy.roughness=0.34
 	main.add_child(copper)
 	main.add_child(markings)
@@ -89,8 +101,8 @@ func build(source) -> void:
 		else:
 			approximation=true
 		if view.show_copper(via):
-			for layer in ["F.Cu","B.Cu"]:
-				if view.layers[layer] and layer in via.layers:
+			for layer in heights:
+				if view.layers[layer] and (not bore.is_empty() or layer in via.layers):
 					land(ring,bore,layer,via.net)
 	for item in board.segments:
 		if view.show_copper(item): trace(item,View.mm(item.start)-center,View.mm(item.end)-center)
@@ -102,14 +114,14 @@ func build(source) -> void:
 		if not z.editable or not view.zones.matches_filters(z) or z.fills.is_empty(): continue
 		var batch := Batch.new()
 		var s := 1.0 if z.layer=="F.Cu" else -1.0
-		var color := HIGHLIGHT if z.net==view.active_net else Color("178863")
+		var color: Color=HIGHLIGHT if z.net==view.active_net else view.colors[z.layer]
 		for f in z.fills:
 			var ring := PackedVector2Array()
 			for p in f.points: ring.append(View.mm(p)-center)
 			var cutouts := [ring]
 			for loc in holes:
 				if Geometry2D.is_point_in_polygon(loc,ring): cutouts.append(holes[loc].loop)
-			batch.sheet(cutouts,s*(thickness/2+0.009),color,s)
+			batch.sheet(cutouts,height(z.layer,0.009),color,s)
 		var mesh := batch.instance(copper,surface.duplicate())
 		if mesh!=null: zone_meshes[mesh]=z.net
 	update_zone_styles()
@@ -122,7 +134,7 @@ func build(source) -> void:
 	for cut in holes.values(): loops.append(cut.loop)
 	for sign_y in [-1.0,1.0]:
 		substrate.sheet(loops,sign_y*thickness/2,MASK,sign_y)
-	substrate.instance(main,surface)
+	core_mesh=substrate.instance(main,surface)
 	barrels.instance(main,alloy)
 	pads.instance(copper,alloy)
 	traces.instance(copper,surface)
@@ -185,23 +197,28 @@ func add_pad(fp: Dictionary, pad: Dictionary) -> void:
 	elif pad.shape=="roundrect": radius=float(pad.roundRatio)*minf(span.x,span.y)
 	if not pad.simpleCopper: approximation=true
 	var rim := Batch.rounded(loc,span,radius,angle)
-	for layer in ["F.Cu","B.Cu"]:
-		if view.layers[layer] and (layer in pad.layers or "*.Cu" in pad.layers or "F&B.Cu" in pad.layers):
+	for layer in heights:
+		if view.layers[layer] and (layer in pad.layers or "*.Cu" in pad.layers or ("F&B.Cu" in pad.layers and layer in ["F.Cu","B.Cu"])):
 			land(rim,bore,layer,pad.net)
+
+func height(layer: String,offset: float) -> float:
+	if layer=="F.Cu": return thickness/2+offset
+	if layer=="B.Cu": return -thickness/2-offset
+	return heights[layer]
 
 func land(rim: PackedVector2Array,bore: PackedVector2Array,layer: String,net: String) -> void:
 	var s := 1.0 if layer=="F.Cu" else -1.0
-	var h := s*(thickness/2+0.04)
+	var h := height(layer,0.04)
 	var color := HIGHLIGHT if view.active_net!="" and view.active_net==net else GOLD
-	pads.side(rim,rim,minf(h,s*thickness/2),maxf(h,s*thickness/2),color)
+	if layer in ["F.Cu","B.Cu"]: pads.side(rim,rim,minf(h,s*thickness/2),maxf(h,s*thickness/2),color)
 	if bore.is_empty(): pads.cap(rim,h,color,s)
 	else: pads.sheet([rim,bore],h,color,s)
 
 func trace(item: Dictionary,a: Vector2,b: Vector2) -> void:
 	var s := 1.0 if item.layer=="F.Cu" else -1.0
-	var h := s*(thickness/2+0.018)
+	var h := height(item.layer,0.018)
 	var width := float(item.width)/1e6
-	var tint := HIGHLIGHT if view.active_net!="" and view.active_net==item.net else TRACK
+	var tint: Color=HIGHLIGHT if view.active_net!="" and view.active_net==item.net else view.colors[item.layer]
 	var dir := a.direction_to(b)
 	var start_trim: float=holes[a].radius if holes.has(a) else 0.0
 	var end_trim: float=holes[b].radius if holes.has(b) else 0.0

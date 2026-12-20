@@ -39,7 +39,7 @@ func setup(app, tabs: TabContainer) -> void:
 	app.button(bar,"Fit","EditPivot",fit,"Frame the whole board   F")
 	app.button(bar,"Focus","Search",focus_selection,"Frame selected components")
 	app.add(bar,VSeparator.new())
-	for key in ["Parts","Copper","Refs"]:
+	for key in ["Parts","Copper","Refs","Core"]:
 		var b := CheckBox.new()
 		b.text=key
 		b.button_pressed=true
@@ -155,7 +155,7 @@ func refresh() -> void:
 	if not active(): return
 	var view=editor.view
 	if view.board.is_empty(): return
-	var signature := [view.revision,view.layers.duplicate(),view.filter_net,view.active_net]
+	var signature := [view.revision,view.layers.duplicate(),view.colors.duplicate(),view.filter_net,view.active_net]
 	if cached!=signature:
 		cached=signature
 		if assembly!=null:
@@ -170,7 +170,7 @@ func refresh() -> void:
 		var notes := []
 		if assembly.fallback: notes.append("Estimated outline")
 		if view.board.preview3D.thickness==null: notes.append("Default thickness")
-		if view.board.layers.any(func(layer): return layer.ends_with(".Cu") and layer not in ["F.Cu","B.Cu"]): notes.append("Outer copper only")
+		if view.copper_layers.size()>2: notes.append("%d layers   ·   Hide Core to see inner copper" % view.copper_layers.size())
 		if assembly.approximation: notes.append("Approx. pads / vias")
 		if view.board.zoneFillRequired: notes.append("Refill zones")
 		elif view.board.zones>0 and not view.board.zonesEnabled: notes.append("Complex zones omitted")
@@ -185,6 +185,7 @@ func refresh() -> void:
 func configure() -> void:
 	amount.text="%.1f mm" % lift.value
 	if assembly==null: return
+	if assembly.core_mesh!=null: assembly.core_mesh.visible=flags.Core.button_pressed
 	assembly.configure(flags.Parts.button_pressed,flags.Copper.button_pressed,flags.Refs.button_pressed,lift.value)
 	lift.editable=assembly.top.group.visible
 	render()

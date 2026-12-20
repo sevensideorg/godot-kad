@@ -94,7 +94,7 @@ struct Session {
 	string current_bytes() const { return board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"), state.at("silk"), state.at("design")); }
 	string saved_bytes() const {
 		auto &members = state.at("savedMembers");
-		auto old = members == state.at("members") && state.at("netEdits") == state.at("savedNetEdits") ? nullptr : netlist::build(state, members, state.at("savedNetEdits"));
+		auto old = state.at("stackup") == state.at("savedStack") && members == state.at("members") && state.at("netEdits") == state.at("savedNetEdits") ? nullptr : netlist::build(state, members, state.at("savedNetEdits"), true);
 		return (old ? *old : *board).render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"), state.at("savedSilk"), state.at("savedDesign"));
 	}
 	Session(const string &file, const string &id) :
@@ -104,6 +104,9 @@ struct Session {
 		auto raw = load(path);
 		if (fs::exists(checkpoint)) {
 			state = Json::parse(load(checkpoint));
+			if (!state.contains("stackup")) {
+				state["stackup"] = state["savedStack"] = nullptr;
+			}
 			if (!state.contains("members")) {
 				state["members"] = state["savedMembers"] = Json::object();
 			}
@@ -159,7 +162,7 @@ struct Session {
 			for (auto &fp : board->data["footprints"]) {
 				initial[fp["id"].get<string>()] = pose(fp);
 			}
-			state = { { "revision", 0 }, { "original", raw }, { "placements", std::move(initial) },
+			state = { { "revision", 0 }, { "original", raw }, { "stackup", nullptr }, { "placements", std::move(initial) },
 				{ "netEdits", Json::object() }, { "members", Json::object() }, { "copper", Json::object() },
 				{ "design", board->data.at("design") }, { "silk", board->data.at("silk") },
 				{ "mechanical", board->data.at("mechanical") }, { "pours", board->data.at("zoneItems") },
@@ -173,7 +176,7 @@ struct Session {
 	static constexpr std::pair<const char *, const char *> saved_fields[] = {
 		{ "placements", "saved" }, { "members", "savedMembers" }, { "netEdits", "savedNetEdits" },
 		{ "copper", "savedCopper" }, { "pours", "savedPours" }, { "mechanical", "savedMechanical" },
-		{ "silk", "savedSilk" }, { "design", "savedDesign" }
+		{ "stackup", "savedStack" }, { "silk", "savedSilk" }, { "design", "savedDesign" }
 	};
 	static void mark_saved(Json &snapshot) {
 		for (auto [current, saved] : saved_fields) {
@@ -218,7 +221,9 @@ struct Session {
 		if (c.contains("afterSymbol")) {
 			put(next["design"]["symbols"], c.at(undo ? "beforeSymbol" : "afterSymbol"));
 		}
-		if (c.contains("afterNet")) {
+		if (c.contains("afterStack")) {
+			next["stackup"] = c.at(undo ? "beforeStack" : "afterStack");
+		} else if (c.contains("afterNet")) {
 			netlist::put(next["netEdits"], c, undo);
 		} else if (c.contains("afterClasses") || c.at("op") == "moveSymbol") {
 			return;
@@ -254,7 +259,7 @@ struct Session {
 
 	void publish(Json next) {
 		std::unique_ptr<Board> updated;
-		if (next.at("members") != state.at("members") || next.at("netEdits") != state.at("netEdits")) {
+		if (next.at("stackup") != state.at("stackup") || next.at("members") != state.at("members") || next.at("netEdits") != state.at("netEdits")) {
 			updated = netlist::build(next, next.at("members"), next.at("netEdits"));
 		}
 		const auto bytes = next.dump();
@@ -368,6 +373,24 @@ struct Session {
 				changes = netlist::edit(*board, state, ops);
 				design::follow_nets(changes, state.at("design").at("classes"));
 				break;
+			}
+			if (request.at("op") == "setStackup") {
+				require(ops.size() == 1 && request.size() == 3u + request.contains("foils") + request.contains("gaps"), "Edit one stack at a time", 2);
+				const auto &current = board->data.at("stackup");
+				require(current.at("editable") == true && board->copper.enabled, "Unsupported custom stack or copper geometry. Edit in KiCad.");
+				auto stack = stackup::make(request);
+				if (stack.at("layers").size() < board->copper.layers.size()) {
+					auto root = Parser(current_bytes()).parse();
+					for (auto &e : root.children) {
+						if (e.at(0) != "setup" && e.at(0) != "layers") {
+							stackup::check_removed(e, stack.at("layers"));
+						}
+					}
+				}
+				if (stack.at("layers") != current.at("layers") || stack.at("foils") != current.at("foils") || stack.at("gaps") != current.at("gaps")) {
+					changes.push_back({ { "id", "stackup" }, { "op", "setStackup" }, { "ref", "Layer stack" }, { "beforeStack", state.at("stackup") }, { "afterStack", stack } });
+				}
+				continue;
 			}
 			auto targets = expand_arrangement(request, *board, state.at("placements"));
 			require(affected.size() + targets.size() <= 1000, "at most 1000 targets per batch", 2);
@@ -702,7 +725,7 @@ struct Session {
 				guide_shapes = drc::shapes(data, true);
 				guide_revision = revision();
 			}
-			return req.contains("draft") ? guides::clearance(guide_shapes, req, guide_rules) : guides::ratsnest(guide_shapes, req);
+			return req.contains("draft") ? guides::clearance(guide_shapes, req, guide_rules, board->copper.layers) : guides::ratsnest(guide_shapes, req);
 		}
 		if (command == "inspect") {
 			return inspect(req);
@@ -831,6 +854,12 @@ Json dispatch(const Json &req) {
 			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
 		}
 		if (command=="previewFootprint")return respond({{"footprint",parts::preview(req)}},0,"",nullptr);
+		if (command == "createStack") {
+			auto &source = req.at("source").get_ref<const string &>();
+			Patches edits;
+			stackup::patch(edits, Parser(source).parse(), stackup::make(req));
+			return respond({ { "source", edits.apply(source) } }, 0, "", nullptr);
+		}
 		if (command == "sheetFiles") {
 			auto root = Parser(req.at("source").get_ref<const string &>()).parse("kicad_sch");
 			Json files = Json::array();
@@ -855,7 +884,7 @@ Json dispatch(const Json &req) {
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true } };
+				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

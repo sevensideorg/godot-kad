@@ -36,7 +36,17 @@ pcb new --directory . --name "Sensor Hub" --width 80mm --height 50mm --thickness
 pcb inspect --board ".\Sensor Hub\Sensor Hub.kicad_pro" --json
 ```
 
-The parent directory must exist. The CLI creates a new subdirectory and writes a matching KiCad 9 project and empty two-layer board immediately. Existing folders yield exit code 4. Use a Windows-compatible name and positive mm dimensions with up to six decimal places. The example shows the default dimensions. Use the returned `data.board` or `data.project` with `--board`. Both use the same board session. The project path requires a matching board filename. No schematic is created.
+The parent directory must exist. The CLI creates a new subdirectory and writes a matching KiCad 9 project and empty board immediately. Existing folders yield exit code 4. Use a Windows-compatible name and positive mm dimensions with up to six decimal places. The example shows the default dimensions. Use the returned `data.board` or `data.project` with `--board`. Both use the same board session. The project path requires a matching board filename. No schematic is created.
+
+## Layer stack
+
+Use `pcb new --layers 4` with the project arguments above. Valid counts are 2 (default), 4, 6 and 8. Read `data.stackup` from inspect for physical layer order and integer thicknesses in nm. Plan `setStackup` alone at the current revision.
+
+```json
+{"baseRevision":0,"operations":[{"op":"setStackup","count":4,"thickness":"1.6mm","gaps":["0.20mm","1.06mm","0.20mm"]}]}
+```
+
+The optional `foils` array gives one thickness per copper layer, starting at F.Cu. Each defaults to 0.035 mm. The optional `gaps` array gives one FR4 thickness per adjacent pair. Omit it to distribute the remaining thickness evenly. The sum must equal the board thickness. Review changes before applying. Move or remove objects on retiring layers first. Refill zones and check all layers with KiCad DRC. See `contracts/v1/stackup.schema.json`.
 
 ## Schematics and net classes
 

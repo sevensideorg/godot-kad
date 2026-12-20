@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCB Studio · 画面構成案</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#14191f;--panel:#1c232b;--line:#35404a;--muted:#adc0ce;--mint:#6de5c2;--amber:#ffc379}
+body{margin:0;background:#e7ecec;color:#132733;font:14px/1.55 "Segoe UI","Noto Sans JP",sans-serif}
+main{width:min(1530px,96%);margin:24px auto}
+header,.bar,.row,.tabs,.status,.intro,.tools,.prop,.title,.call{display:flex;align-items:center;gap:12px}
+header,.title,.row,.prop,.intro{justify-content:space-between}
+h1{font-size:24px;margin:0;letter-spacing:-.6px}
+header small{font:600 11px monospace;letter-spacing:1.7px;color:#4a6970}
+nav{display:flex;background:#d5dfe0;padding:4px;border-radius:8px;gap:3px}
+button{background:transparent;color:#35525b;border:0;font:inherit;font-weight:600;cursor:pointer;padding:8px 16px;border-radius:6px}
+button[aria-pressed=true]{background:#123941;color:white}
+.intro{margin:12px 0 18px;color:#3b5860}
+.intro span{font-size:12px}
+.scroll{overflow-x:auto}
+.app{border-radius:10px;overflow:hidden;background:var(--bg);color:#e4edf4;min-width:1040px;font-size:13px;border:1px solid #152029}
+.bar,.tabs,.tools,.status,.title{background:var(--panel);padding:0 15px;height:42px;border-bottom:1px solid var(--line)}
+.bar{height:52px;gap:20px}
+.brand{color:var(--mint);font-weight:700;letter-spacing:.3px;font-size:16px}
+.rev,.mono,.status{font:12px/1.5 Consolas,monospace}
+.rev{border:1px solid #455765;color:#cddde9;padding:3px 7px;border-radius:4px}
+.grow{flex:1}
+.accent{color:var(--mint)}
+.dim,.tabs,.status{color:var(--muted)}
+.area{display:grid;grid-template-columns:18% 1fr 21%;height:clamp(430px,51vh,640px)}
+aside,.inspector{background:#1a2027}
+aside{border-right:1px solid var(--line)}
+.inspector{border-left:1px solid var(--line)}
+.tabs{gap:20px;white-space:nowrap}
+.active{color:var(--mint);box-shadow:inset 0 -2px;height:100%;display:flex;align-items:center}
+.pane{padding:12px 15px}
+.field,.value{background:#12181e;border:1px solid #38444f;border-radius:4px;padding:5px 9px}
+.row{padding:7px 9px;border-radius:4px}
+.chosen{background:#223e40;color:var(--mint)}
+h3{font-weight:500;font-size:12px;color:var(--muted);margin:15px 7px 6px}
+.dot{height:10px;width:10px;border-radius:2px;display:inline-block;margin-right:9px}
+.title{font-weight:600}
+.prop{margin:9px 0;color:var(--muted)}
+.value{width:63%;font:13px/1.45 Consolas,monospace;color:#e3edf5}
+hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.stage{display:flex;flex-direction:column;overflow:hidden}
+.tools{background:#1a2129;font-size:12px;gap:22px}
+.canvas{flex:1;position:relative;min-height:0;background:radial-gradient(#32404a .95px,transparent 1px) 0 0/15px 15px}
+.canvas svg{position:absolute;width:100%;height:100%;inset:0}
+.scale{position:absolute;bottom:10px;left:14px;color:var(--muted);width:54px;text-align:center}
+.legend{position:absolute;right:14px;bottom:10px;background:#10171ee0;padding:4px 9px;border-radius:4px}
+.bottom{border-top:1px solid var(--line)}
+.call{height:65px;padding:10px 18px}
+.call span:first-child{font-weight:600}
+.action{color:#102a29;padding:6px 13px;background:var(--mint);border-radius:4px;font-weight:600}
+.amber{color:var(--amber)}
+.status{height:29px;border-top:1px solid var(--line);border-bottom:0;font-size:11px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:19px 0}
+.summary div{border-top:1px solid #adc2c6;padding:12px 0;font-size:13px;color:#37535a}
+.summary b{display:block;color:#123941;margin-bottom:4px}
+#after{display:none}
+body[data-mode=review] #after,body[data-mode=conflict] #after{display:inline}
+body[data-mode=conflict] .action{background:var(--amber)}
+body[data-mode=conflict] #after{opacity:.45}
+body[data-mode=edit] #present{stroke:var(--mint)}
+@media(max-height:930px){
+  .pane{padding:8px 13px}.row{padding:5px 8px}h3{margin-top:10px}
+  hr{margin:10px 0}.prop{margin:7px 0}
+  main{margin-top:12px}.intro{margin:5px 0 10px}.call{height:54px}
+}
+@media(max-width:900px){header,.intro{align-items:start;flex-direction:column;gap:8px}.summary{grid-template-columns:1fr;gap:0}button{font-size:12px;padding:7px 9px}}
+</style>
+<main>
+<header><div><small>PCB STUDIO　 /　 GODOT-KAD</small><h1>基板エディタの画面構成</h1></div>
+<nav aria-label="表示シナリオ"><button data-state="edit">通常編集</button><button data-state="review">AI 変更レビュー</button><button data-state="conflict">競合</button></nav></header>
+<div class="intro"><div id="caption" aria-live="polite"></div><span>設計用の模式図　·　上の 3 状態のみ切り替え可能</span></div>
+<div class="scroll"><div class="app">
+<div class="bar"><span class="brand">◈　PCB Studio</span><b>sensor.kicad_pcb</b><span class="rev" id="rev"></span><span class="grow"></span>保存　↶　↷<span class="grow"></span><span class="active">2D 基板</span><span class="dim">3D 簡易表示</span><span class="grow"></span>DRC　 製造出力</div>
+<div class="area">
+<aside>
+<div class="tabs"><span class="active">レイヤー</span> 部品　 ネット</div>
+<div class="pane">
+<div class="field dim">⌕　レイヤーを検索</div>
+<h3>銅箔層</h3>
+<div class="row chosen"><span><i class="dot" style="background:#ff8469"></i>F.Cu</span>編集中</div>
+<div class="row"><span><i class="dot" style="background:#679fef"></i>B.Cu</span>表示</div>
+<h3>図形と印刷</h3>
+<div class="row"><span><i class="dot" style="background:#e6f2e9"></i>F.SilkS</span>表示</div>
+<div class="row dim"><span><i class="dot" style="background:#9c90df"></i>F.Mask</span>非表示</div>
+<div class="row"><span><i class="dot" style="background:#f6c773"></i>Edge.Cuts</span>表示</div>
+<hr>
+<h3>選択フィルタ</h3>
+<div class="row"><span class="accent">☑　部品</span><span class="dim">☐　配線</span></div>
+<div class="row dim"><span>☐　ビア</span><span>☐　パッド</span></div>
+</div></aside>
+<section class="stage">
+<div class="tools"><span class="active">選択</span>移動　 回転　 面変更　 配線　 ビア　 計測<span class="grow"></span><span class="dim">スナップ　ON</span></div>
+<div class="canvas">
+<svg viewBox="0 0 740 410" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="センサー基板中央で選択した U1 の位置と変更案">
+<defs>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#31a593" opacity=".15"/></pattern>
+<g id="hole"><circle r="14" fill="#bc965c"/><circle r="9" fill="#11171f"/></g>
+<g id="cap"><rect x="-17" y="-8" width="34" height="16" rx="2" fill="#a78969"/><path d="M-13 -9V9 M13 -9V9" stroke="#ecc480" stroke-width="10"/></g>
+<g id="via"><circle r="5" fill="#edbd71"/><circle r="2.5" fill="#0f212c"/></g>
+<g id="pin"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="#edbc75"/><circle r="3.5" fill="#14232e"/></g>
+</defs>
+<rect x="68" y="38" width="604" height="326" rx="21" fill="#103732" stroke="#f1c475" stroke-width="2"/>
+<rect x="76" y="46" width="588" height="310" rx="16" fill="url(#hatch)"/>
+<g fill="none" stroke-linejoin="round" stroke-linecap="round">
+<path d="M120 144H190L221 113H403L450 160H577L628 211 M120 221H195L266 292H463L498 257H564L629 192 M120 245H160L221 306H403L454 255V190 M119 168H178L209 199H253L313 259H416" stroke="#5587d5" stroke-width="6"/>
+<path d="M120 120H211L264 173H304 M120 144H181L226 189H304 M120 168H164L201 205H304 M120 192H143L172 221H304 M120 216H143L164 237H304 M120 240H139L194 295H238L282 251H304 M418 173H496L525 144H627 M418 189H512L533 168H627 M418 205H549L562 192H627 M418 221H529L548 240H627 M418 237H484L511 264H627 M418 253H463L523 313H562" stroke="#ef795f" stroke-width="4.5"/>
+<path d="M120 264L175 319H285L334 270V252 M628 120H558L528 90H450L399 141 M425 106H354L285 175 M629 216H583L549 250V293" stroke="#e57560" stroke-width="8"/>
+</g>
+<g id="parts"></g>
+<g stroke="#d2ece0" fill="none" stroke-width="1.4">
+<rect x="103" y="104" width="34" height="176" rx="3"/><rect x="611" y="104" width="34" height="176" rx="3"/>
+<rect x="315" y="145" width="93" height="130" rx="4"/>
+<rect x="198" y="71" width="70" height="46" rx="3"/>
+</g>
+<rect x="204" y="79" width="58" height="30" rx="7" fill="#83958c" stroke="#b2cdc0"/>
+<g font-family="monospace" font-size="13" fill="#c0e3d6">
+<text x="106" y="97">J1</text><text x="618" y="97">J2</text><text x="199" y="65">Y1</text>
+<text x="326" y="342" letter-spacing="2">SENSOR  /  REV A</text>
+<text x="185" y="252">C1</text><text x="468" y="140">C2</text><text x="557" y="85">R1</text><text x="493" y="305">R2</text>
+</g>
+<rect x="321" y="151" width="81" height="118" rx="4" fill="#142028" stroke="#566965"/>
+<circle cx="334" cy="163" r="4" fill="#91a39f"/>
+<text x="362" y="216" text-anchor="middle" fill="#e2eee7" font-family="monospace" font-size="20">U1</text>
+<rect id="present" x="290" y="139" width="142" height="142" fill="none" stroke="#f6c479" stroke-dasharray="6 4" stroke-width="2"/>
+<g id="after" stroke="#6de5c2" stroke-width="2"><rect x="304" y="139" width="142" height="142" fill="#6de5c2" fill-opacity=".1"/>
+<path d="M362 136V112H376V136 M369 107L376 112L369 117" fill="none"/>
+<rect x="302" y="75" width="134" height="26" rx="4" fill="#163133"/>
+<text x="369" y="93" text-anchor="middle" fill="#91f9db" stroke="none" font-family="monospace" font-size="14">ΔX +1.000 mm</text></g>
+</svg>
+<div class="scale mono">単位 mm</div><div class="legend mono" id="legend"></div>
+</div></section>
+<div class="inspector">
+<div class="title">プロパティ<span class="dim">部品 1 件</span></div>
+<div class="pane">
+<div class="row"><b style="font-size:20px">U1</b><span class="rev">SOIC-12</span></div>
+<div class="prop">X <span class="value">21.000 mm</span></div>
+<div class="prop">Y <span class="value">12.000 mm</span></div>
+<div class="prop">角度 <span class="value">0.000°</span></div>
+<div class="prop">実装面 <span class="value">表面　F.Cu</span></div>
+<div class="prop">配置ロック <span class="value">OFF</span></div>
+<hr>
+<b id="panel"></b>
+<div id="detail" style="margin-top:10px;line-height:1.85"></div>
+</div>
+</div>
+</div>
+<div class="bottom">
+<div class="tabs"><span>検査結果</span><span id="history">履歴</span><span id="review">AI 変更レビュー</span><span>ジョブ</span></div>
+<div class="call"><span id="event"></span><span id="change"></span><span class="grow"></span><span id="check"></span><span class="action" id="action"></span></div>
+</div>
+<div class="status"><span class="accent">● 接続中</span><span>F.Cu　 |　 グリッド 0.25 mm　 |　 X 21.000　Y 12.000 mm</span><span class="grow"></span>KiCad DRC 未実行</div>
+</div></div>
+<div class="summary">
+<div><b>左 · 対象を絞り込む</b>部品やネットを検索し、表示層と選択できる種類を切り替える。</div>
+<div><b>中央と右 · 位置と値を照合する</b>元の配置と変更候補を重ね、確定前の数値は現在値と分けて示す。</div>
+<div><b>下 · 変更の根拠を確認する</b>履歴と指摘から対象に移動する。提案の基準版が古くなったら再計画する。</div>
+</div>
+</main>
+<script>
+const el = id => document.getElementById(id)
+const ns = 'http://www.w3.org/2000/svg'
+function part(symbol,x,y) {
+  const obj = document.createElementNS(ns,'use')
+  obj.setAttribute('href','#'+symbol)
+  obj.setAttribute('transform','translate('+x+' '+y+')')
+  el('parts').append(obj)
+}
+for(const x of [96,644]) for(const y of [66,336]) part('hole',x,y)
+for(const x of [120,628]) for(let i=0;i<7;i++) part('pin',x,120+i*24)
+for(const [x,y] of [[216,265],[474,116],[561,102],[380,306]]) part('cap',x,y)
+part('cap',547,313)
+el('parts').lastChild.id='r2'
+for(const [x,y] of [[178,168],[221,113],[253,199],[266,292],[450,160],[498,257],[454,190],[577,160],[403,306],[463,292]]) part('via',x,y)
+for(const x of [298,402]) for(let i=0;i<6;i++){
+  const pad=document.createElementNS(ns,'rect')
+  for(const [key,val] of Object.entries({x,y:168+i*16,width:23,height:10,rx:1,fill:'#e5bd79'}))pad.setAttribute(key,val)
+  el('parts').append(pad)
+}
+const states={
+edit:['部品を選ぶと、位置・面・ロックと同じ基板の履歴を確認できる。','42','選択中　U1','接続情報','12 パッド　·　8 ネット','部品から接続先をたどる','rev 42　GUI','R2 の配置を変更','現在の版　42','履歴を表示'],
+review:['CLI が提案した U1 の移動を、現在の基板に重ねて確認する。まだ履歴は変わらない。','42','橙　現在位置　／　緑　提案','変更候補　·　未適用','X　21.000 → 22.000 mm','Y・角度・面は変更なし','提案　CLI','U1　X +1.000 mm　·　基準 rev 42','部分検査　新規 0 件 ／ 既存 2 件','適用'],
+conflict:['別の編集で基板が rev 43 に進んだため、rev 42 の移動案をそのまま適用できない。','43','旧提案　／　適用不可','基準版の競合','提案 rev 42　→　現在 rev 43','最新の基板で再検査が必要','適用停止','別の操作で R2 が移動　·　U1 の提案は未適用','旧版の検査結果は保留','再取得して再計画']}
+function show(mode){
+  document.body.dataset.mode=mode
+  el('r2').setAttribute('transform',mode==='conflict'?'translate(555 313)':'translate(547 313)')
+  const [caption,rev,legend,panel,a,b,event,change,check,action]=states[mode]
+  for(const [id,value] of Object.entries({caption,rev:'rev '+rev,legend,panel,event,change,check,action})) el(id).textContent=value
+  el('detail').replaceChildren(a,document.createElement('br'),b)
+  el('panel').className=mode==='conflict'?'amber':'accent'
+  el('event').className=el('panel').className
+  el('history').classList.toggle('active',mode==='edit')
+  el('review').classList.toggle('active',mode!=='edit')
+  for(const button of document.querySelectorAll('button')) button.setAttribute('aria-pressed',button.dataset.state===mode)
+}
+for(const button of document.querySelectorAll('button')) button.onclick=()=>show(button.dataset.state)
+show('review')
+</script>
+</html>

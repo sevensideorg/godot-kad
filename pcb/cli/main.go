@@ -68,7 +68,7 @@ func execute(ctx context.Context, args []string) int {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
-		var includeDRC bool
+		var includeDRC, keepExtra bool
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
@@ -89,7 +89,8 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&input, "input", "", "JSON path or - for stdin, .kicad_sch for sync")
 			command.MarkFlagRequired("input")
 			if name == "sync" {
-				command.Short = "Preview schematic import on an empty board or connection changes on matching parts"
+				command.Short = "Preview part additions, removals and pin changes from a KiCad schematic"
+				f.BoolVar(&keepExtra, "keep-extra", false, "keep board parts missing from the schematic")
 				f.StringVar(&output, "output", "", "write a reviewable plan when changes exist")
 			}
 			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
@@ -157,6 +158,9 @@ func execute(ctx context.Context, args []string) int {
 			req := obj{"command": name}
 			if name == "sync" || name == "symbols" {
 				req["input"], req["directory"] = input, directory
+				if keepExtra {
+					req["keepExtra"] = true
+				}
 			} else if input != "" {
 				val, err := inputFile(input)
 				if err != nil {

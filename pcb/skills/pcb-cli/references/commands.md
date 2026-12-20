@@ -48,7 +48,9 @@ pcb erc --board $board --json
 pcb sync --board $board --input $sheet --output $newPlan --json
 ```
 
-Sync uses KiCad 9 to read a .kicad_sch. A blank board gets a preview of sheet paths, parts, provisional positions and connections. Empty branches and the original artwork are omitted. Select a compatible footprint library. On populated boards references, values, packages and pin numbers must match. Only pin assignments and new nets are planned. If data.unchanged is true, no plan is written. Review the plan before applying. Existing tracks and vias stay on their original nets.
+Sync reads a KiCad 9 root schematic. Review additions, removals, new nets and pad assignments before applying the single plan. If `data.unchanged` is true, no plan is written. Use `--keep-extra` to retain unmatched board parts. Board-only parts are protected.
+
+Parts match by reference and pins by number. Renumbering appears as removal and addition. Resolve value, package, pin or locked-removal conflicts first. New parts need a matching footprint library and receive provisional positions in the board layout. Only sheet paths needed for new parts are imported. Existing tracks, vias and zones keep their nets. Check placement, routing and DRC after applying.
 
 Use `defineSymbol` in a separate plan with a unique id and a definition from `pcb symbols` under data.models. This imports a single unit's pin names and electrical types. Bind an existing part with `setSymbol` or pass model and sheet on `addFootprint`. Pin numbers must match. A blank model restores automatic selection.
 
@@ -78,7 +80,7 @@ Check `netEditingEnabled`. Query nets for codes, names and usage counts. Query p
 ]}
 ```
 
-Use a separate plan for net operations. Omit the code on `addNet` for automatic numbering or provide an unused positive code when assigning pads in the same plan. Use `renameNet` with id and name to preserve the code. Use an empty net string on `assignPadNet` to detach a pad. Use `deleteNet` with id only after all references are removed. Code 0 is reserved. The internal schematic shares pad assignments. External files and KiCad rule settings stay untouched. Recheck routing, zone fills and DRC after changes. See `contracts/v1/nets.schema.json`.
+Keep manual net operations in a separate plan. Generated sync plans can combine part changes with `addNet` and `assignPadNet`. Omit the code on `addNet` for automatic numbering or provide an unused positive code when assigning pads in the same plan. Use `renameNet` with id and name to preserve the code. Use an empty net string on `assignPadNet` to detach a pad. Use `deleteNet` with id only after all references are removed. Code 0 is reserved. The internal schematic shares pad assignments. External files and KiCad rule settings stay untouched. Recheck routing, zone fills and DRC after changes. See `contracts/v1/nets.schema.json`.
 
 ## Inspection and verification
 

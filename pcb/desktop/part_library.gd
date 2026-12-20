@@ -425,17 +425,16 @@ func delete_selection() -> void:
 	confirm.dialog_text="Delete %d selected footprint(s)? Tracks and vias will remain." % removals.size()
 	confirm.popup_centered()
 
+func draw_preview(fp: Dictionary,pos: Vector2) -> void:
+	view.draw_part(fp,pos)
+	view.outline(View.body(fp),view.screen(pos),float(fp.angle),Color("71c1ff"))
+
 func overlay() -> void:
 	for item in draft:
-		var pos := cursor+Vector2(item.offset)/1e6
-		view.draw_part(item.fp,pos)
-		var extent: Vector2 = View.body(item.fp)*view.factor()+Vector2.ONE*4
-		view.draw_set_transform(view.screen(pos),-deg_to_rad(float(item.fp.angle)))
-		view.draw_rect(Rect2(-extent,extent*2),Color("71c1ff"),false,1.5)
-		view.draw_set_transform(Vector2.ZERO)
+		draw_preview(item.fp,cursor+Vector2(item.offset)/1e6)
 	for change in preview:
 		if change.afterFootprint==null:
 			var fp: Dictionary=change.beforeFootprint
-			view.outline(fp.id,view.screen(View.mm(fp.position)),float(fp.angle),Color("ff745e"))
+			view.outline(View.body(fp),view.screen(View.mm(fp.position)),float(fp.angle),Color("ff745e"))
 		else:
-			view.draw_part(change.afterFootprint,View.mm(change.afterFootprint.position))
+			draw_preview(change.afterFootprint,View.mm(change.afterFootprint.position))

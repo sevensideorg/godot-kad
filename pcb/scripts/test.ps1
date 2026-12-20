@@ -70,6 +70,9 @@ try {
         $empty = & $env:PCB_CLI inspect --board $target --json | ConvertFrom-Json
         if ($empty.data.dirty -or $empty.data.footprints.Count) { throw 'Incomplete schematic undo' }
         Write-Host 'LED schematic to assembly files: PASS'
+        if (!$NativeOnly) {
+            & $Godot --headless --path desktop --script (Join-Path $root 'tests/sync.gd') -- (Join-Path $root "out/$id-sync-test.kicad_pcb") $demo $sheet
+        }
     }
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")

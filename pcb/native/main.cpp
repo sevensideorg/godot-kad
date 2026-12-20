@@ -351,10 +351,11 @@ struct Session {
 		const auto &design_data = state.at("design");
 		auto sheets = design::records(design_data, "sheets");
 		bool net_batch = std::any_of(ops.begin(), ops.end(), [](const Json &op) { return netlist::accepts(op.at("op")); });
-		// On a blank board, validate an imported netlist against the new
-		// footprints before publishing either half of the transaction.
-		bool importing = net_batch && board->data.at("footprints").empty() &&
-				std::any_of(ops.begin(), ops.end(), [](const Json &op) { return op.at("op") == "addFootprint"; });
+		// Validate pad assignments against the projected membership. Removed
+		// pads are unavailable, and new ones have their final UUIDs.
+		bool importing = net_batch && std::any_of(ops.begin(), ops.end(), [](const Json &op) {
+			return op.at("op") == "addFootprint" || op.at("op") == "deleteFootprint";
+		});
 		Json wiring = Json::array();
 		for (const auto &request : ops) {
 			if (importing) {
@@ -362,7 +363,7 @@ struct Session {
 					wiring.push_back(request);
 					continue;
 				}
-				require(request.at("op") == "addFootprint" || request.at("op") == "setSheet", "Only new parts and connections can be imported", 2);
+				require(request.at("op") == "addFootprint" || request.at("op") == "deleteFootprint" || request.at("op") == "setSheet", "Only part additions, removals, new sheets and connections can be imported", 2);
 			} else if (net_batch) {
 				changes = netlist::edit(*board, state, ops);
 				design::follow_nets(changes, state.at("design").at("classes"));
@@ -575,6 +576,7 @@ struct Session {
 		}
 		Json checks = net_batch ? Json::array({ "id", "netNames", "netReferences", "padEligibility" }) : Json::array({ "id", "lock", "supportedSubset", "coordinateRange" });
 		if (importing) {
+			checks.push_back("lock");
 			checks.push_back("supportedSubset");
 			checks.push_back("coordinateRange");
 		}
@@ -829,6 +831,24 @@ Json dispatch(const Json &req) {
 			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
 		}
 		if (command=="previewFootprint")return respond({{"footprint",parts::preview(req)}},0,"",nullptr);
+		if (command == "sheetFiles") {
+			auto root = Parser(req.at("source").get_ref<const string &>()).parse("kicad_sch");
+			Json files = Json::array();
+			for (auto &sheet : root.children) {
+				if (sheet.at(0) != "sheet") {
+					continue;
+				}
+				string name;
+				for (auto &field : sheet.children) {
+					if (field.at(0) == "property" && parts::upper(field.at(1)) == "SHEETFILE") {
+						name = field.at(2);
+					}
+				}
+				require(!name.empty(), "Missing child sheet filename");
+				files.push_back(name);
+			}
+			return respond(files, 0, "", nullptr);
+		}
 		if (command == "drcInternal") {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}

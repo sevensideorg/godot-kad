@@ -86,7 +86,8 @@ struct Board {
 				auto attr = e.find("attr");
 				auto flag = [&](const string &name) { return attr && std::any_of(attr->atoms.begin(), attr->atoms.end(), [&](auto &v) { return v.text == name; }); };
 				fp["dnp"] = flag("dnp");
-				fp["inBom"] = !flag("exclude_from_bom") && !flag("board_only");
+				fp["boardOnly"] = flag("board_only");
+				fp["inBom"] = !flag("exclude_from_bom") && !fp.at("boardOnly").get<bool>();
 				bool simple = (e.value("layer") == "F.Cu" || e.value("layer") == "B.Cu") && !grouped && !zones;
 				bool can_flip = true;
 				static const std::set<string> graphics = { "fp_line", "fp_arc", "fp_rect", "fp_circle", "fp_poly", "fp_curve", "fp_text" };

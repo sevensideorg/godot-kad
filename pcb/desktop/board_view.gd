@@ -315,8 +315,8 @@ func _gui_input(event: InputEvent) -> void:
 		if tool == "move":
 			begin_drag(hit,event.position)
 
-func outline(id: String, pos: Vector2, angle: float, color: Color) -> void:
-	var extent: Vector2 = bodies[id]*factor()+Vector2.ONE*4
+func outline(half_size: Vector2, pos: Vector2, angle: float, color: Color) -> void:
+	var extent := half_size*factor()+Vector2.ONE*4
 	draw_set_transform(pos,-deg_to_rad(angle))
 	draw_rect(Rect2(-extent,extent*2),color,false,2)
 	draw_set_transform(Vector2.ZERO)
@@ -391,7 +391,7 @@ func _draw() -> void:
 	for id in selection:
 		var fp: Dictionary = by_id[id]
 		var ink := Color("ffa646") if id==selected else Color("7cbcff")
-		outline(id,screen(mm(fp.position)+delta),float(fp.angle),ink)
+		outline(bodies[id],screen(mm(fp.position)+delta),float(fp.angle),ink)
 	for id in proposed:
 		var after: Dictionary = proposed[id]
 		var dest := screen(mm(after.position))
@@ -399,7 +399,7 @@ func _draw() -> void:
 		if dest.distance_to(from)>3:
 			draw_dashed_line(from,dest,Color("83f1ff"),1.5,5)
 			draw_circle(dest,3,Color("7cecff"))
-		outline(id,dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
+		outline(bodies[id],dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
 	if marquee:
 		var box := Rect2(start,finish-start).abs()
 		draw_rect(box,Color("559de83b"))
@@ -510,8 +510,8 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		if pad.kind == "thru_hole":
 			draw_circle(Vector2.ZERO,wh.x*0.28,Color("202326"))
 	draw_set_transform(Vector2.ZERO)
-	if layers.References and fp.has("reference"):
-		if silk.items.has(fp.id) and layers[fp.reference.layer] and (not silk.visible or fp.id!=silk.selected):
+	if layers.References and fp.has("reference") and silk.items.has(fp.id):
+		if layers[fp.reference.layer] and (not silk.visible or fp.id!=silk.selected):
 			var label: Dictionary=silk.items[fp.id]
 			var shift := Vector2i(((point-mm(fp.position))*1e6).round())
 			silk.paint(label,[Vector2i(int(label.position[0]),int(label.position[1]))+shift],Color("edf1e7") if label.layer=="F.SilkS" else Color("95c9ff"))

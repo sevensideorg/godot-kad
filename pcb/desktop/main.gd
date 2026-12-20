@@ -386,6 +386,7 @@ func build_library(tabs: TabContainer) -> void:
 	var actions := HBoxContainer.new()
 	add(rv,actions)
 	button(actions,"Load plan…","Folder",open_plan)
+	button(actions,"Discard","",clear_plan,"Clear the preview without changing the board")
 	accept = button(actions,"Apply","Save",apply_review)
 	accept.disabled = true
 	add(rv,review,true,true)
@@ -810,19 +811,13 @@ func on_reply(command: String, response: Dictionary) -> void:
 				var prefix := "" if history.item_count<int(data.history.cursor) else "Undone   "
 				history.add_item(prefix+desc+"    "+detail+"    "+entry.transaction)
 			if not pending_plan.is_empty() and int(pending_plan.baseRevision)!=revision:
-				accept.disabled=true
+				clear_plan()
 				review.text="Revision conflict. Inspect and replan before applying."
-				view.proposed.clear()
-				routing.preview.clear()
-				zones.preview.clear()
-				edges.preview.clear()
-				silk.preview.clear()
-				library.preview.clear()
 			if first:
 				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge      %s   Silk" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge),OS.get_keycode_string(shortcuts.Silk)])
 		"plan","diff","sync":
 			if command=="sync" and data.get("unchanged",false):
-				review.text="All schematic connections match the board."
+				review.text="No part or connection changes to apply."
 				return
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -830,11 +825,22 @@ func on_reply(command: String, response: Dictionary) -> void:
 			pending_plan=data.plan
 			accept.disabled=false
 			review.text="Revision %d   ·   Limited checks only. Run DRC before use.\n" % revision
+			var removals := PackedStringArray()
+			var added := 0
+			var pads := 0
+			for change in data.changes:
+				match change.op:
+					"deleteFootprint": removals.append(change.ref)
+					"addFootprint": added+=1
+					"assignPadNet": pads+=1
+			if not removals.is_empty():
+				accept.text="Apply and remove %d" % removals.size()
+				review.push_color(Color("ffac84"))
+				review.add_text("Remove   "+", ".join(removals)+"\n")
+				review.pop()
 			if command=="sync":
-				if view.by_id.is_empty():
-					review.add_text("Import footprints and nets. Check provisional positions and pin types before routing.\n")
-				else:
-					review.add_text("Pin assignments only. Tracks, vias and zones stay on their previous nets. Recheck routing after applying.\n")
+				if added or not removals.is_empty(): docks.focus("Scene")
+				review.add_text("Add %d   ·   Remove %d   ·   Assign %d pads   ·   Tracks, vias and zones keep their nets. Check placement and routing.\n" % [added,removals.size(),pads])
 			view.proposed.clear()
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
@@ -851,6 +857,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
 					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
 					view.queue_redraw()
+					continue
+				if change.op=="setSheet":
+					review.add_text("Sheet    "+change.afterRecord.name+"\n")
 					continue
 				if change.has("collection"):
 					review.add_text("%s    %s    %s\n" % [change.op.capitalize(),change.ref,JSON.stringify(change.afterRecord)])
@@ -1268,6 +1277,7 @@ func clear_plan() -> void:
 	view.queue_redraw()
 	cancel_placement_preview()
 	pending_plan={}
+	accept.text="Apply"
 	view.proposed.clear()
 	accept.disabled=true
 	review.text="Load a CLI plan to review before applying."

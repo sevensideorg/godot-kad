@@ -37,7 +37,7 @@ func setup(app,tabs: TabContainer,lower: TabContainer) -> void:
 	catalog.setup(editor)
 	editor.button(bar,"Symbol","BoxMesh",catalog.open,"Choose a symbol from the project or import KiCad pin definitions")
 	editor.button(bar,"Nets","",func(): editor.net_editor.open())
-	editor.button(bar,"Sync","",sync_sheet,"Import onto a blank board or review pin connections from a matching schematic")
+	editor.button(bar,"Sync","",sync_sheet,"Preview parts and connections from a KiCad schematic")
 	editor.button(bar,"Rules","",editor.docks.focus.bind("Rules"))
 	label.placeholder_text="New wire name (optional)"
 	label.clear_button_enabled=true
@@ -66,11 +66,13 @@ func sync_sheet() -> void:
 	dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
 	dialog.filters=PackedStringArray(["*.kicad_sch ; KiCad schematic"])
 	dialog.current_dir=editor.board_path.get_base_dir()
+	const KEEP := "Keep board parts missing from the schematic"
+	dialog.add_option(KEEP,PackedStringArray(),0)
 	dialog.file_selected.connect(func(path):
 		editor.clear_plan()
 		editor.docks.focus("AI Review")
 		editor.review.text="Reading schematic…"
-		if not editor.client.send({"command":"sync","input":path,"revision":base,"directory":editor.library.directory}):
+		if not editor.client.send({"command":"sync","input":path,"revision":base,"directory":editor.library.directory,"keepExtra":dialog.get_selected_options().get(KEEP,false)}):
 			editor.review.text="Session busy. Try again.")
 	dialog.visibility_changed.connect(func():
 		if not dialog.visible: dialog.queue_free())

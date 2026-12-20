@@ -78,6 +78,43 @@ func readSheet(ctx context.Context, cli, path string) (map[string]sheetPart, map
 	return refs, pins, nil
 }
 
+// KiCad can report success and silently omit components of a missing child.
+// Before proposing removals check every sheet using the core's KiCad parser.
+func checkSheets(ctx context.Context, root string) error {
+	seen := map[string]bool{}
+	queue := []string{root}
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if seen[path] {
+			continue
+		}
+		if len(seen) >= 1000 {
+			return fmt.Errorf("too many child sheets")
+		}
+		seen[path] = true
+		source, err := readKiCadFile(path, ".kicad_sch", maxFrame)
+		if err != nil {
+			return err
+		}
+		result, err := call(ctx, "", obj{"command": "sheetFiles", "source": source})
+		if err != nil {
+			return err
+		}
+		if result["ok"] != true {
+			return fmt.Errorf("cannot verify sheet %s", path)
+		}
+		for _, file := range result["data"].([]any) {
+			child := strings.ReplaceAll(file.(string), "${KIPRJMOD}", filepath.Dir(root))
+			if !filepath.IsAbs(child) {
+				child = filepath.Join(filepath.Dir(path), child)
+			}
+			queue = append(queue, filepath.Clean(child))
+		}
+	}
+	return nil
+}
+
 // Use the same plan preview as manual placement to obtain the exact pad UUIDs.
 // Parts are staged on a grid. Final physical placement remains a board edit.
 func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, error) {
@@ -90,7 +127,8 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 	}
 	var total int
 	var ops []obj
-	cols := int(math.Ceil(math.Sqrt(float64(len(parts)))))
+	existing := data["footprints"].([]any)
+	cols := int(math.Ceil(math.Sqrt(float64(len(parts) + len(existing)))))
 	outline, _ := data["mechanical"].(obj)["outline"].(obj)
 	points, _ := outline["points"].([]any)
 	if len(points) < 3 {
@@ -109,8 +147,23 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 	at := func(lo, hi int64, slot int) string {
 		return strconv.FormatInt(lo+(hi-lo)*int64(2*slot+1)/int64(2*cols), 10) + "nm"
 	}
-	sheets := map[string]string{"": ""}
-	for i, ref := range slices.Sorted(maps.Keys(parts)) {
+	cell := func(lo, hi int64, v any) int {
+		n, _ := strconv.ParseInt(v.(string), 10, 64)
+		return min(cols-1, max(0, int((n-lo)*int64(cols)/max(1, hi-lo))))
+	}
+	occupied := map[int]bool{}
+	for _, item := range existing {
+		pos := item.(obj)["position"].([]any)
+		occupied[cell(minX, maxX, pos[0])+cols*cell(minY, maxY, pos[1])] = true
+	}
+	type branch struct{ parent, name string }
+	sheets := map[branch]string{}
+	for id, raw := range data["circuit"].(obj)["sheets"].(obj) {
+		s := raw.(obj)
+		sheets[branch{s["parent"].(string), s["name"].(string)}] = id
+	}
+	slot := 0
+	for _, ref := range slices.Sorted(maps.Keys(parts)) {
 		p := parts[ref]
 		for _, prop := range p.Properties {
 			switch prop.Name {
@@ -126,22 +179,108 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 		if total > maxFrame {
 			return nil, fmt.Errorf("footprint data exceeds session limit")
 		}
-		position := []string{at(minX, maxX, i%cols), at(minY, maxY, i/cols)}
+		for occupied[slot] {
+			slot++
+		}
+		position := []string{at(minX, maxX, slot%cols), at(minY, maxY, slot/cols)}
+		slot++
 		op := obj{"id": sheetID(tx + "/" + ref), "op": "addFootprint", "ref": ref, "value": p.Value, "package": p.Package, "module": module, "position": position}
-		path := ""
+		parent := ""
 		for _, name := range strings.Split(strings.Trim(p.Location.Path, "/"), "/") {
 			if name == "" {
 				continue
 			}
-			parent := sheets[path]
-			path += "/" + name
-			if sheets[path] == "" {
-				sheets[path] = sheetID(tx + "/sheet" + path)
-				ops = append(ops, obj{"op": "setSheet", "id": sheets[path], "name": name, "parent": parent})
+			key := branch{parent, name}
+			if sheets[key] == "" {
+				sheets[key] = sheetID(tx + "/sheet/" + parent + "/" + name)
+				ops = append(ops, obj{"op": "setSheet", "id": sheets[key], "name": name, "parent": parent})
 			}
-			op["sheet"] = sheets[path]
+			parent = sheets[key]
+			op["sheet"] = parent
 		}
 		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+// Remove matched references from parts so only additions need a library lookup.
+func matchParts(data obj, parts map[string]sheetPart, keepExtra bool) ([]obj, []obj, error) {
+	var ops []obj
+	var footprints []obj
+	seen := map[string]bool{}
+	for _, item := range data["footprints"].([]any) {
+		fp := item.(obj)
+		ref := fp["ref"].(string)
+		source, ok := parts[ref]
+		if fp["boardOnly"] == true {
+			if ok {
+				return nil, nil, fmt.Errorf("reference %s belongs to a board-only part", ref)
+			}
+			continue
+		}
+		key := strings.ToUpper(ref)
+		if ref == "" || ref == "?" || seen[key] {
+			return nil, nil, fmt.Errorf("missing or duplicate board reference: %s", ref)
+		}
+		seen[key] = true
+		if !ok {
+			if keepExtra {
+				continue
+			}
+			if fp["movable"] != true {
+				return nil, nil, fmt.Errorf("cannot remove locked or unsupported %s. Keep unmatched parts or resolve the conflict", ref)
+			}
+			ops = append(ops, obj{"op": "deleteFootprint", "id": fp["id"]})
+			continue
+		}
+		if fp["package"] != source.Package || fp["value"] != source.Value {
+			return nil, nil, fmt.Errorf("value or footprint mismatch at %s", ref)
+		}
+		footprints = append(footprints, fp)
+		delete(parts, ref)
+	}
+	return footprints, ops, nil
+}
+
+func wireParts(data obj, footprints []obj, pins map[terminal]string) ([]obj, error) {
+	var ops []obj
+	codes := map[string]string{"": "0"}
+	next := 1
+	for _, raw := range data["nets"].([]any) {
+		n := raw.(obj)
+		id := n["id"].(string)
+		codes[n["name"].(string)] = id
+		num, _ := strconv.Atoi(id)
+		next = max(next, num+1)
+	}
+	matched := map[terminal]bool{}
+	for _, part := range footprints {
+		ref := part["ref"].(string)
+		for _, raw := range part["pads"].([]any) {
+			pin := raw.(obj)
+			key := terminal{ref, pin["number"].(string)}
+			if key.Pin == "" || pin["kind"] == "np_thru_hole" {
+				continue
+			}
+			name, ok := pins[key]
+			if !ok {
+				return nil, fmt.Errorf("missing pin %s.%s", ref, key.Pin)
+			}
+			matched[key] = true
+			code, exists := codes[name]
+			if !exists {
+				code = strconv.Itoa(next)
+				codes[name] = code
+				next++
+				ops = append(ops, obj{"op": "addNet", "id": code, "name": name})
+			}
+			if code != pin["net"] && !(code == "0" && pin["net"] == "") {
+				ops = append(ops, obj{"op": "assignPadNet", "id": pin["id"], "net": code})
+			}
+		}
+	}
+	if len(pins) != len(matched) {
+		return nil, fmt.Errorf("schematic contains unmatched pins")
 	}
 	return ops, nil
 }
@@ -180,70 +319,43 @@ func syncSheet(ctx context.Context, board string, req obj) (obj, error) {
 		plan := obj{"baseRevision": state["revision"], "boardId": data["boardId"], "transaction": tx, "operations": ops}
 		return call(ctx, board, obj{"command": "plan", "plan": plan})
 	}
-	var ops []obj
-	footprints := data["footprints"].([]any)
-	if len(footprints) == 0 && len(parts) > 0 {
+	footprints, ops, err := matchParts(data, parts, req["keepExtra"] == true)
+	if err != nil {
+		return failure(5, err.Error()), nil
+	}
+	if len(ops) > 0 {
+		if err := checkSheets(ctx, path); err != nil {
+			return failure(5, "Removal preview stopped: "+err.Error()), nil
+		}
+	}
+	var staged obj
+	if len(parts) > 0 {
 		dir, _ := req["directory"].(string)
-		ops, err = stageParts(data, parts, dir, tx)
+		additions, err := stageParts(data, parts, dir, tx)
 		if err != nil {
 			return failure(5, err.Error()), nil
 		}
-		result, err := preview(ops)
-		if err != nil || result["ok"] != true {
-			return result, err
+		ops = append(ops, additions...)
+		staged, err = preview(ops)
+		if err != nil || staged["ok"] != true {
+			return staged, err
 		}
-		for _, item := range result["data"].(obj)["changes"].([]any) {
+		for _, item := range staged["data"].(obj)["changes"].([]any) {
 			if fp, ok := item.(obj)["afterFootprint"].(obj); ok {
 				footprints = append(footprints, fp)
 			}
 		}
 	}
-	codes := map[string]string{"": "0"}
-	next := 1
-	for _, raw := range data["nets"].([]any) {
-		n := raw.(obj)
-		id := n["id"].(string)
-		codes[n["name"].(string)] = id
-		num, _ := strconv.Atoi(id)
-		next = max(next, num+1)
+	wiring, err := wireParts(data, footprints, pins)
+	if err != nil {
+		return failure(5, err.Error()), nil
 	}
-	matched := map[terminal]bool{}
-	for _, item := range footprints {
-		part := item.(obj)
-		ref := part["ref"].(string)
-		source, ok := parts[ref]
-		if !ok || part["package"] != source.Package || part["value"] != source.Value {
-			return failure(5, "Reference, value or footprint mismatch at "+ref), nil
-		}
-		delete(parts, ref)
-		for _, raw := range part["pads"].([]any) {
-			pin := raw.(obj)
-			key := terminal{ref, pin["number"].(string)}
-			if key.Pin == "" || pin["kind"] == "np_thru_hole" {
-				continue
-			}
-			name, ok := pins[key]
-			if !ok {
-				return failure(5, "Missing pin "+ref+"."+key.Pin), nil
-			}
-			matched[key] = true
-			if code, ok := codes[name]; ok && (code == pin["net"] || code == "0" && pin["net"] == "") {
-				continue
-			}
-			if _, ok = codes[name]; !ok {
-				codes[name] = strconv.Itoa(next)
-				next++
-				ops = append(ops, obj{"op": "addNet", "id": codes[name], "name": name})
-			}
-			ops = append(ops, obj{"op": "assignPadNet", "id": pin["id"], "net": codes[name]})
-		}
+	if len(wiring) == 0 && staged != nil {
+		return staged, nil
 	}
-	if len(parts) != 0 || len(pins) != len(matched) {
-		return failure(5, "Schematic contains unmatched parts or pins"), nil
-	}
-	if len(ops) == 0 {
+	if len(ops)+len(wiring) == 0 {
 		state["data"] = obj{"unchanged": true, "changes": []obj{}}
 		return state, nil
 	}
-	return preview(ops)
+	return preview(append(ops, wiring...))
 }

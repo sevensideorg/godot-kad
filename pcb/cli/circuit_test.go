@@ -109,6 +109,13 @@ func TestCircuit(t *testing.T) {
 	}
 }
 
+func writeFixture(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSheet(t *testing.T) {
 	board, _, run := boardFixture(t)
 	formats := run(0, nil, "doctor")["data"].(obj)["kicadCli"].(obj)["exports"].(obj)
@@ -128,14 +135,9 @@ func TestSheet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := func(b []byte) {
-		if err := os.WriteFile(path, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(bytes.ReplaceAll(raw, []byte("Orbit:LQFP-48"), []byte("Other:Wrong")))
+	writeFixture(t, path, bytes.ReplaceAll(raw, []byte("Orbit:LQFP-48"), []byte("Other:Wrong")))
 	run(5, nil, "sync", "--input", path)
-	write(bytes.ReplaceAll(raw, []byte(`global_label "SDA"`), []byte(`global_label "DATA"`)))
+	writeFixture(t, path, bytes.ReplaceAll(raw, []byte(`global_label "SDA"`), []byte(`global_label "DATA"`)))
 	p := run(0, nil, "sync", "--input", path)["data"].(obj)["plan"].(obj)
 	if len(p["operations"].([]any)) < 2 {
 		t.Fatal("missing net updates")
@@ -165,5 +167,88 @@ func TestSheet(t *testing.T) {
 	}
 	if run(0, nil, "sync", "--input", filepath.Join(out, filepath.Base(path)))["data"].(obj)["unchanged"] != true {
 		t.Fatal("hierarchical round trip changed connections")
+	}
+	if err := os.Rename(filepath.Join(out, childFile(child)), filepath.Join(out, "missing")); err != nil {
+		t.Fatal(err)
+	}
+	run(5, nil, "sync", "--input", filepath.Join(out, filepath.Base(path)))
+}
+
+func TestMembershipSync(t *testing.T) {
+	source, raw, export := boardFixture(t)
+	if export(0, nil, "doctor")["data"].(obj)["kicadCli"].(obj)["exports"].(obj)["pos"] != true {
+		t.Skip("KiCad 9 required")
+	}
+	// Export a revised design with a new resistor and a renamed signal.
+	writeFixture(t, source, bytes.ReplaceAll(raw, []byte(`"R1"`), []byte(`"R90"`)))
+	id := export(0, nil, "query", "--filter", "R90")["data"].(obj)["items"].([]any)[0].(obj)["id"]
+	change := obj{"op": "replaceFootprint", "id": id, "package": "Starter:R_0603"}
+	plan := export(0, obj{"baseRevision": 0, "operations": []obj{change}}, "plan", "--input", "-")["data"].(obj)["plan"]
+	export(0, plan, "apply", "--input", "-")
+	out := filepath.Join(t.TempDir(), "revision")
+	export(0, nil, "export", "--format", "schematic", "--output", out)
+	path := filepath.Join(out, strings.TrimSuffix(filepath.Base(source), ".kicad_pcb")+".kicad_sch")
+
+	board, original, run := boardFixture(t)
+	original = bytes.ReplaceAll(original, []byte(`"SDA"`), []byte(`"OLD_SDA"`))
+	writeFixture(t, board, original)
+	before := run(0, nil, "inspect")["data"].(obj)
+	p := run(0, nil, "sync", "--input", path)["data"].(obj)["plan"].(obj)
+	stale := run(0, nil, "sync", "--input", path, "--keep-extra")["data"].(obj)["plan"]
+	run(0, p, "apply", "--input", "-")
+	run(0, nil, "save", "--revision", "1")
+	run(4, stale, "apply", "--input", "-")
+	reopened, _, read := boardFixture(t)
+	saved, err := os.ReadFile(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, reopened, saved)
+	after := read(0, nil, "inspect")["data"].(obj)
+	for _, key := range []string{"segments", "vias"} {
+		if !reflect.DeepEqual(before[key], after[key]) {
+			t.Fatalf("changed %s", key)
+		}
+	}
+	for _, raw := range after["footprints"].([]any) {
+		fp := raw.(obj)
+		if fp["ref"] == "R90" {
+			continue
+		}
+		i := slices.IndexFunc(before["footprints"].([]any), func(x any) bool { return x.(obj)["id"] == fp["id"] })
+		if i < 0 {
+			t.Fatalf("changed identity of %s", fp["ref"])
+		}
+		old := before["footprints"].([]any)[i].(obj)
+		for _, key := range []string{"position", "angle", "layer", "locked"} {
+			if !reflect.DeepEqual(old[key], fp[key]) {
+				t.Fatalf("changed %s of %s", key, fp["ref"])
+			}
+		}
+	}
+	if read(0, nil, "sync", "--input", path)["data"].(obj)["unchanged"] != true {
+		t.Fatal("saved membership is not stable")
+	}
+	run(0, nil, "undo", "--revision", "1", "--transaction", p["transaction"].(string))
+	run(0, nil, "save", "--revision", "2")
+	if b, _ := os.ReadFile(board); !bytes.Equal(b, original) {
+		t.Fatal("sync undo did not restore original bytes")
+	}
+
+	for _, flag := range []string{"(locked yes)", "(attr smd board_only)"} {
+		target, data, check := boardFixture(t)
+		fp := bytes.Index(data, []byte(`"Reference" "R1"`))
+		data = append(bytes.Clone(data[:fp]), bytes.Replace(data[fp:], []byte("(attr smd)"), []byte(flag), 1)...)
+		writeFixture(t, target, data)
+		args := []string{"sync", "--input", path}
+		if flag == "(locked yes)" {
+			check(5, nil, args...)
+			args = append(args, "--keep-extra")
+		}
+		for _, c := range check(0, nil, args...)["data"].(obj)["changes"].([]any) {
+			if c.(obj)["op"] == "deleteFootprint" {
+				t.Fatal("removed protected part")
+			}
+		}
 	}
 }

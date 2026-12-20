@@ -1,0 +1,16 @@
+---
+name: pcb-cli
+description: Inspect a local KiCad 9 board and review or apply limited footprint translations with PCB Studio 0.1.0. Use for placement, shared history and round-trip verification.
+---
+
+Use the matching pcb executable. Start with [commands](references/commands.md).
+Read [placement](references/placement.md) before planning and [verification](references/verification.md) before editing.
+
+1. Run version, schema and doctor. Proceed only with matching capabilities.
+2. Inspect revision, units, layer, locks, net membership and available constraints. Query stable IDs.
+3. Record baseline findings. Do not infer electrical intent or relax rules.
+4. Prepare only authorized operations. Inspect the semantic diff and report affected IDs.
+5. Apply only with authorization. Requery on conflict. If the result is uncertain, inspect history before any further mutation.
+6. Reinspect, save only within scope, revalidate and separate existing issues from new ones.
+
+Read [routing limits](references/routing.md) for requests involving tracks. Never claim missing checks passed.

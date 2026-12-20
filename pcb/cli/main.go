@@ -1,0 +1,196 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+)
+
+type obj = map[string]any
+
+func failure(code int, msg string) obj {
+	return obj{"apiVersion": "1", "ok": false, "revision": nil, "data": nil, "errors": []obj{{"code": code, "message": msg}}}
+}
+func codeOf(result obj) int {
+	if result["ok"] == true {
+		return 0
+	}
+	data, _ := json.Marshal(result["errors"])
+	var fields []struct{ Code int }
+	if json.Unmarshal(data, &fields) == nil && len(fields) > 0 {
+		return fields[0].Code
+	}
+	return 1
+}
+func inputFile(path string) (obj, error) {
+	var r io.Reader = os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		r = f
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxFrame))
+	if err != nil {
+		return nil, err
+	}
+	var v obj
+	if err = json.Unmarshal(data, &v); err != nil || v == nil {
+		return nil, errors.New("expected a JSON object")
+	}
+	return v, nil
+}
+
+func execute(ctx context.Context, args []string) int {
+	var machine, nonInteractive bool
+	var board string
+	var timeout time.Duration
+	var result obj
+	root := &cobra.Command{Use: "pcb", Short: "PCB Studio native design client", SilenceUsage: true, SilenceErrors: true}
+	root.SetArgs(args)
+	flags := root.PersistentFlags()
+	flags.BoolVar(&machine, "json", false, "emit JSON")
+	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
+	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
+	flags.StringVar(&board, "board", "", "KiCad PCB path")
+	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
+		var input, output, tx, filter string
+		var revision, limit, offset int
+		f := command.Flags()
+		switch name {
+		case "plan", "diff", "apply":
+			f.StringVar(&input, "input", "", "JSON path or - for stdin")
+			command.MarkFlagRequired("input")
+			if name == "plan" {
+				f.StringVar(&output, "output", "", "write an applicable plan to a new file")
+			}
+		case "undo", "redo", "save":
+			f.IntVar(&revision, "revision", -1, "expected current revision")
+			command.MarkFlagRequired("revision")
+			if name != "save" {
+				f.StringVar(&tx, "transaction", "", "target transaction ID")
+				command.MarkFlagRequired("transaction")
+			}
+		case "query":
+			f.StringVar(&filter, "filter", "", "reference, value or ID substring")
+			f.IntVar(&offset, "offset", 0, "first match")
+			f.IntVar(&limit, "limit", 100, "page size")
+		}
+		command.RunE = func(cmd *cobra.Command, args []string) error {
+			if timeout <= 0 {
+				return errors.New("timeout must be positive")
+			}
+			if name == "version" {
+				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.1.0"}, "errors": []obj{}}
+				return nil
+			}
+			if name != "doctor" && name != "schema" && board == "" {
+				return errors.New("--board is required")
+			}
+			req := obj{"command": name}
+			if input != "" {
+				val, err := inputFile(input)
+				if err != nil {
+					return err
+				}
+				if name == "plan" {
+					var id [16]byte
+					if _, err = rand.Read(id[:]); err != nil {
+						return err
+					}
+					val["transaction"] = hex.EncodeToString(id[:])
+				}
+				req["plan"] = val
+			}
+			if name == "query" {
+				req["filter"] = filter
+				req["limit"] = limit
+				req["offset"] = offset
+			}
+			if revision >= 0 {
+				req["revision"] = revision
+				req["transaction"] = tx
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			var err error
+			result, err = call(ctx, board, req)
+			if err != nil {
+				switch ctx.Err() {
+				case context.Canceled:
+					result = failure(130, "cancelled; check history before retrying changes")
+				case context.DeadlineExceeded:
+					result = failure(124, "deadline exceeded; check history before retrying changes")
+				default:
+					result = failure(3, err.Error())
+				}
+				return nil
+			}
+			if result["ok"] == true {
+				if name == "doctor" {
+					data := result["data"].(obj)
+					path, err := exec.LookPath("kicad-cli")
+					data["kicadCli"] = obj{"found": err == nil, "path": path}
+					data["corePath"] = corePath()
+				}
+				if output != "" {
+					f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+					if err != nil {
+						return err
+					}
+					err = json.NewEncoder(f).Encode(result["data"].(obj)["plan"])
+					closeErr := f.Close()
+					if err != nil {
+						return err
+					}
+					return closeErr
+				}
+			}
+			return nil
+		}
+		root.AddCommand(command)
+	}
+	root.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return serve() }})
+	root.AddCommand(&cobra.Command{Use: "bridge", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return bridge(board) }})
+	if err := root.ExecuteContext(ctx); err != nil {
+		result = failure(2, err.Error())
+	}
+	if result == nil {
+		return 0
+	}
+	code := codeOf(result)
+	for _, a := range args {
+		if a == "--json" || strings.HasPrefix(a, "--json=true") {
+			machine = true
+		}
+	}
+	var out io.Writer = os.Stdout
+	if !machine && code != 0 {
+		out = os.Stderr
+	}
+	enc := json.NewEncoder(out)
+	if !machine {
+		enc.SetIndent("", "  ")
+	}
+	enc.Encode(result)
+	return code
+}
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := execute(ctx, os.Args[1:])
+	cancel()
+	os.Exit(code)
+}

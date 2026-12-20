@@ -1,0 +1,20 @@
+# PCB Studio 0.1.0
+
+Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision and IDs from current results.
+
+```powershell
+pcb version --json
+pcb schema --json
+pcb doctor --json
+pcb inspect --board $board --json --non-interactive
+pcb query --board $board --filter U1 --limit 20 --offset 0 --json
+pcb plan --board $board --input $edits --output $plan --json
+pcb diff --board $board --input $plan --json
+pcb apply --board $board --input $plan --json
+pcb history --board $board --json
+pcb save --board $board --revision $revision --json
+```
+
+Use a new output path. The plan file is the object under data.plan. Inspect it before applying. To undo or redo, run `pcb undo --board $board --transaction $target --revision $revision --json` or the corresponding redo command. Take the target from data.undo or data.redo of a fresh history result.
+
+The envelope contains apiVersion, ok, revision, data, errors. Exit codes are 0 success, 1 internal, 2 arguments, 3 dependencies or I/O, 4 conflict, 5 validation, 124 timeout and 130 interrupted. Use --timeout 15s to adjust a request deadline. A timeout does not imply rollback.

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio v1 response",
+  "type": "object",
+  "required": ["apiVersion","ok","revision","data","errors"],
+  "properties": {
+    "apiVersion": {"const": "1"},
+    "ok": {"type": "boolean"},
+    "revision": {"type": ["integer","null"],"minimum": 0},
+    "data": {"type": ["object","null"]},
+    "errors": {"type":"array","items":{"type":"object","required":["code","message"],"properties":{"code":{"type":"integer"},"message":{"type":"string"}}}}
+  }
+}

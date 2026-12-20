@@ -1,0 +1,235 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+const maxFrame = 64 << 20
+
+func stateDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "pcb-studio", "sessions"), nil
+}
+func corePath() string {
+	exe, _ := os.Executable()
+	path := filepath.Join(filepath.Dir(exe), "pcb-core")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	return path
+}
+
+// Verify that a broker has accepted the connection before sending any operation.
+// On an incomplete handshake it is safe to reconnect: no command has been sent.
+const greeting = "PCB/1\n"
+
+func ready(ctx context.Context, dir string) (net.Conn, error) {
+	conn, err := dial(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(750 * time.Millisecond)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	conn.SetReadDeadline(deadline)
+	header := make([]byte, len(greeting))
+	_, err = io.ReadFull(conn, header)
+	if err != nil || string(header) != greeting {
+		conn.Close()
+		return nil, errors.New("broker handshake failed")
+	}
+	conn.SetReadDeadline(time.Time{})
+	return conn, nil
+}
+func connect(ctx context.Context) (net.Conn, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := ready(ctx, dir)
+	if err == nil {
+		return conn, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if _, err = os.Stat(corePath()); err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, "serve")
+	detach(cmd)
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	cmd.Process.Release()
+	for i := 0; i < 100; i++ {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(30 * time.Millisecond):
+		}
+		conn, err = ready(ctx, dir)
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("core unavailable: %w", err)
+}
+
+// The local transport only frames requests. The C++ child owns all design state.
+func serve() error {
+	dir, err := stateDir()
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	listener, err := listen(dir)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	cmd := exec.Command(corePath())
+	cmd.Dir = dir
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	defer func() { in.Close(); cmd.Wait() }()
+	reader := bufio.NewReader(out)
+	var mu sync.Mutex
+	// Reap the session when idle. The core checkpoints each accepted edit.
+	timer := time.AfterFunc(15*time.Minute, func() { listener.Close() })
+	defer timer.Stop()
+	var clients sync.WaitGroup
+	defer clients.Wait()
+	for {
+		c, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		clients.Add(1)
+		go func(c net.Conn) {
+			defer clients.Done()
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(time.Minute))
+			if _, err := io.WriteString(c, greeting); err != nil {
+				return
+			}
+			frame, err := bufio.NewReader(io.LimitReader(c, maxFrame)).ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			timer.Reset(15 * time.Minute)
+			mu.Lock()
+			_, err = in.Write(frame)
+			var data []byte
+			if err == nil {
+				data, err = reader.ReadBytes('\n')
+			}
+			mu.Unlock()
+			if err != nil {
+				listener.Close()
+				return
+			}
+			c.Write(data)
+		}(c)
+	}
+}
+
+func call(ctx context.Context, board string, request obj) (obj, error) {
+	request["apiVersion"] = "1"
+	if board != "" {
+		path, err := filepath.Abs(board)
+		if err != nil {
+			return nil, err
+		}
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(filepath.Ext(path), ".kicad_pcb") {
+			return nil, errors.New("expected a .kicad_pcb file")
+		}
+		request["board"] = path
+		if runtime.GOOS == "windows" {
+			path = strings.ToLower(path)
+		}
+		request["session"] = fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
+	}
+	conn, err := connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if end, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(end)
+	}
+	if err = json.NewEncoder(conn).Encode(request); err != nil {
+		return nil, err
+	}
+	var result obj
+	if err = json.NewDecoder(io.LimitReader(conn, maxFrame)).Decode(&result); err != nil {
+		return nil, fmt.Errorf("session response: %w", err)
+	}
+	if result["apiVersion"] != "1" {
+		return nil, errors.New("incompatible design core")
+	}
+	return result, nil
+}
+
+// One stdio connection per Godot window. Never invoke a shell or spawn a
+// separate design process for interactive pointer events.
+func bridge(board string) error {
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 4096), maxFrame)
+	enc := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var req obj
+		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil || req == nil {
+			return errors.New("invalid request")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		result, err := call(ctx, board, req)
+		cancel()
+		if err != nil {
+			result = failure(3, err.Error())
+		}
+		if err = enc.Encode(result); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}

@@ -1,9 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PCB Studio 0.5 manual routing batch",
+  "title": "PCB Studio routing batch",
   "type": "object",
   "required": ["baseRevision", "operations"],
   "properties": {
+    "routing": {"enum": ["avoid", "shove"], "description": "Preview up to 128 new legs of a single net. Omit for manual routing."},
+    "clearance": {"$ref": "#/$defs/dimension", "default": "0.2mm"},
     "baseRevision": {"type": "integer", "minimum": 0},
     "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "transaction": {"type": "string", "minLength": 1, "maxLength": 128},

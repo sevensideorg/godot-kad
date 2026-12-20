@@ -228,9 +228,9 @@ func bridge(board string) error {
 		}
 		// Each background job uses a dedicated, single-request bridge. Closing its input
 		// cancels the worker without interrupting the editing connection.
-		if req["command"] == "refill" || req["command"] == "drc" || req["command"] == "export" {
+		if req["command"] == "refill" || req["command"] == "drc" || req["command"] == "export" || req["command"] == "models" || req["command"] == "plots" {
 			limit := 90 * time.Second
-			if req["command"] == "export" {
+			if req["command"] == "export" || req["command"] == "plots" || req["command"] == "models" {
 				limit = 180 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -240,6 +240,8 @@ func bridge(board string) error {
 			var err error
 			if req["command"] == "export" {
 				result, err = runExport(ctx, board, req)
+			} else if req["command"] == "models" || req["command"] == "plots" {
+				result, err = runReview(ctx, board, req)
 			} else if req["command"] == "refill" {
 				result, err = runRefill(ctx, board, req)
 			} else {

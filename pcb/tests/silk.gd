@@ -79,12 +79,21 @@ func run() -> void:
 	tap(Vector2(8,5))
 	press(KEY_ESCAPE)
 	check(not tool.changed and not editor.has_preview(),"cancel line")
+	tool.begin("dimension")
+	tap(Vector2(6,5))
+	tap(Vector2(12,5))
+	tool.fields.Offset.text="-2"
+	tool.fields.Offset.text_changed.emit("-2")
+	press(KEY_ENTER)
+	await wait_for_revision(8)
+	check(view.board.silk.get(tool.selected,{}).get("offset")=="-2000000","signed dimension height")
+	check("Dwgs.User" not in view.board.gerberLayers,"dimensions kept off production layers")
 	check(FileAccess.get_sha256(board)==FileAccess.get_sha256(sample),"no implicit save")
 	editor.save()
 	for i in 120:
 		if not editor.dirty: break
 		await create_timer(0.04).timeout
 	var content := FileAccess.get_file_as_string(board)
-	check(content.contains("REV B") and content.contains("(justify mirror)") and content.contains("(at 0 -7)"),"save markings")
+	check(content.contains("(type aligned)") and content.contains("REV B") and content.contains("(justify mirror)") and content.contains("(at 0 -7)"),"save markings")
 	if not failed: print("Silkscreen and references: PASS")
 	quit(int(failed))

@@ -1,3 +1,4 @@
+#include "assist.hpp"
 #include "circuit.hpp"
 #include "guides.hpp"
 #include "netlist.hpp"
@@ -347,6 +348,11 @@ struct Session {
 		require(!id.empty() && id.size() <= 128, "missing or invalid transaction", 2);
 		auto &ops = plan.at("operations");
 		require(ops.is_array() && !ops.empty() && ops.size() <= 1000, "expected 1..1000 operations", 2);
+		if (plan.contains("routing")) {
+			ops = assist::resolve(*board, state, inspect(Json::object()), ops, plan.at("routing"), plan.value("clearance", "0.2mm"));
+			plan.erase("routing");
+			plan.erase("clearance");
+		}
 		Json changes = Json::array();
 		Json affected = Json::object();
 		Json items = state.at("mechanical");
@@ -515,6 +521,20 @@ struct Session {
 					} else {
 						after["value"] = value;
 					}
+				} else if (op.at("op") == "setModel") {
+					require(op.size() == 3 && op.contains("path"), "Expected a footprint ID and STEP path", 2);
+					require(fp.at("editable") == true && before.at("locked") == false, "Locked or unsupported part");
+					auto models = fp.value("models", Json::array());
+					require(models.empty() || (models.size() == 1 && models[0].at("hidden") == false), "Edit multi-model or hidden assignments in KiCad");
+					string path = op.at("path"), ext = path.substr(path.find_last_of('.') + 1);
+					std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+					require(path.empty() || ((ext == "stp" || ext == "step") && path.find('.') != string::npos && path.size() <= 2048 && std::none_of(path.begin(), path.end(), [](unsigned char c) { return c < 32; })), "Expected a STEP file or empty path", 2);
+					after = before;
+					if (path == (models.empty() ? string() : models[0].at("path").get<string>())) {
+						after.erase("modelPath");
+					} else {
+						after["modelPath"] = path;
+					}
 				} else if (op.at("op") == "moveReference") {
 					require(op.size() == 3 && op.contains("local"), "Expected footprint ID and local position", 2);
 					auto part = materialize(fp, before);
@@ -611,7 +631,7 @@ struct Session {
 		// A single change can affect other pours, even on the opposite side
 		// through a via. Invalidate them in the same undoable transaction.
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) {
-				static const std::set<string> keep_fills = { "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "moveReference", "lock", "unlock", "addNet", "renameNet", "deleteNet" };
+				static const std::set<string> keep_fills = { "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "moveReference", "setModel", "lock", "unlock", "addNet", "renameNet", "deleteNet" };
 				return !(c.contains("collection") && !c.contains("afterFootprint")) && !c.contains("afterSilk") && !keep_fills.contains(c.at("op").get_ref<const string &>());
 			})) {
 			for (auto &[id, item] : state.at("pours").items()) {
@@ -884,7 +904,7 @@ Json dispatch(const Json &req) {
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true } };
+				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

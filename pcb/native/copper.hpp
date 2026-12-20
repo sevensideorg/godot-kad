@@ -39,6 +39,9 @@ struct Copper {
 			++uuids[id];
 		}
 		for (auto &c : e.children) {
+			if (e.at(0) == "dimension" && c.at(0) == "gr_text" && c.value("uuid") == e.value("uuid")) {
+				continue;
+			}
 			collect(c);
 		}
 	}

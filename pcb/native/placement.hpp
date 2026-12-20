@@ -46,6 +46,17 @@ struct Transform {
 inline Json materialize(const Json &source, const Json &placement) {
 	Json fp = source;
 	fp.update(placement);
+	if (placement.contains("modelPath")) {
+		auto &path = placement.at("modelPath");
+		if (path == "") {
+			fp.erase("models");
+		} else if (fp.contains("models")) {
+			fp["models"][0]["path"] = path;
+		} else {
+			fp["models"] = Json::array({ { { "path", path }, { "hidden", false } } });
+		}
+		fp.erase("modelPath");
+	}
 	Transform t{ angle(source.at("angle")), angle(fp.at("angle")), source.at("layer") != fp.at("layer") };
 	if (fp.contains("reference")) {
 		auto &ref = fp["reference"];

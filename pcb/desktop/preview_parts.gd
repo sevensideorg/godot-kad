@@ -28,6 +28,22 @@ static func print_on(parent: Node3D, pose: Transform3D, value: String, scale: fl
 	label.transform=pose*Transform3D(Basis(Vector3.RIGHT,-PI/2),Vector3.ZERO)
 	parent.add_child(label)
 
+func step_mesh(model: Dictionary, center: Vector2) -> Dictionary:
+	var points := PackedVector3Array()
+	var tint := Color("ff5346") if model.conflict else Color("97b9cd")
+	var box := AABB()
+	for v in model.vertices:
+		var p := Vector3(v[0]-center.x,v[2],-v[1]-center.y)
+		box=AABB(p,Vector3.ZERO) if points.is_empty() else box.expand(p)
+		points.append(p)
+	solid.pose=Transform3D.IDENTITY
+	for face in model.faces:
+		var a := points[int(face[0])]
+		var b := points[int(face[1])]
+		var c := points[int(face[2])]
+		solid.triangle(a,b,c,tint,(b-a).cross(c-a))
+	return {"pose":Transform3D.IDENTITY,"box":box,"side":side}
+
 func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	var at := View.mm(fp.position)-origin
 	var basis := Basis(Vector3.UP,deg_to_rad(float(fp.angle)))

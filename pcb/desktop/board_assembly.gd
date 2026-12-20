@@ -34,7 +34,7 @@ var board: Dictionary
 var surface := StandardMaterial3D.new()
 var alloy := StandardMaterial3D.new()
 
-func build(source) -> void:
+func build(source, meshes := {}) -> void:
 	view=source
 	board=view.board
 	var data: Dictionary=board.preview3D
@@ -89,7 +89,8 @@ func build(source) -> void:
 	for fp in board.footprints:
 		for pad in fp.pads: add_pad(fp,pad)
 		if view.visible_part(fp):
-			var part: Dictionary=(top if fp.layer=="F.Cu" else bottom).add(fp,center,thickness)
+			var side := top if fp.layer=="F.Cu" else bottom
+			var part: Dictionary=side.step_mesh(meshes[fp.id],center) if meshes.has(fp.id) else side.add(fp,center,thickness)
 			if not part.is_empty(): packages[fp.id]=part
 	for via in board.vias:
 		var loc := View.mm(via.position)-center
@@ -147,7 +148,7 @@ func build_markings() -> void:
 	var batch := Batch.new()
 	var ink := Parts.WHITE
 	for item in view.silk.items.values():
-		if not view.silk.shown(item): continue
+		if item.layer=="Dwgs.User" or not view.silk.shown(item): continue
 		var s := 1.0 if item.layer=="F.SilkS" else -1.0
 		var h := s*(thickness/2+0.07)
 		if item.has("text"):

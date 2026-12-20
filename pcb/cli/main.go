@@ -64,7 +64,7 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
@@ -72,6 +72,15 @@ func execute(ctx context.Context, args []string) int {
 		var revision, limit, offset, layers int
 		f := command.Flags()
 		switch name {
+		case "models", "plots":
+			f.IntVar(&revision, "revision", -1, "require this revision")
+			if name == "models" {
+				command.Short = "Load STEP geometry and check part interference"
+			} else {
+				command.Short = "Overlay Gerbers and drills and verify fabrication export"
+				f.StringVar(&directory, "directory", "", "Gerber output directory")
+				command.MarkFlagRequired("directory")
+			}
 		case "erc":
 			command.Short = "Check schematic connections and pin conflicts"
 		case "schematic":
@@ -224,7 +233,7 @@ func execute(ctx context.Context, args []string) int {
 			if (name == "drc" || name == "refill") && !cmd.Flags().Changed("timeout") {
 				timeout = 90 * time.Second
 			}
-			if name == "export" && !cmd.Flags().Changed("timeout") {
+			if (name == "export" || name == "plots" || name == "models") && !cmd.Flags().Changed("timeout") {
 				timeout = 180 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
@@ -241,6 +250,9 @@ func execute(ctx context.Context, args []string) int {
 			} else if name == "drc" {
 				req["engine"], req["clearance"] = engine, clearance
 				result, err = runDRC(ctx, board, req)
+			} else if name == "plots" || name == "models" {
+				req["directory"] = directory
+				result, err = runReview(ctx, board, req)
 			} else if name == "export" {
 				req["format"], req["output"], req["drc"] = format, output, includeDRC
 				result, err = runExport(ctx, board, req)

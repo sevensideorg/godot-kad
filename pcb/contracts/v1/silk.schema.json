@@ -40,7 +40,7 @@
         {
           "properties": {
             "op": {"enum": ["addSilk", "updateSilk"]},
-            "layer": {"enum": ["F.SilkS", "B.SilkS"]},
+            "layer": {"enum": ["F.SilkS", "B.SilkS", "Dwgs.User"]},
             "width": {"$ref": "#/$defs/dimension"}
           },
           "if": {"properties": {"op": {"const": "addSilk"}}},
@@ -50,6 +50,10 @@
               {
                 "properties": {"kind": {"const": "text"}},
                 "$ref": "#/$defs/text", "required": ["position", "text", "height"]
+              },
+              {
+                "properties": {"kind": {"const": "dimension"}, "layer": {"const": "Dwgs.User"}, "offset": {"$ref": "#/$defs/length"}},
+                "$ref": "#/$defs/ends", "required": ["position", "end", "offset"]
               },
               {
                 "properties": {"kind": {"const": "line"}},
@@ -70,7 +74,7 @@
             "description": "Only properties of the existing kind can change.",
             "anyOf": [
               {"$ref": "#/$defs/text"},
-              {"$ref": "#/$defs/ends", "properties": {"filled": {"type": "boolean"}}},
+              {"$ref": "#/$defs/ends", "properties": {"filled": {"type": "boolean"}, "offset": {"$ref": "#/$defs/length"}}},
               {"$ref": "#/$defs/polygon"}
             ]
           }

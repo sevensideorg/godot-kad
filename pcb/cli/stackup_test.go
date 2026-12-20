@@ -72,6 +72,25 @@ func TestStackup(t *testing.T) {
 		if len(m["gerberLayers"].([]any)) != 6 {
 			t.Fatal("missing copper plots")
 		}
+		raw, err := os.ReadFile(filepath.Join(out, "実装 試験-job.gbrjob"))
+		if err != nil || !bytes.Contains(raw, []byte("Copper,L2,Inr")) || !bytes.Contains(raw, []byte("Copper,L3,Inr")) {
+			t.Fatal("incorrect inner copper numbering", err)
+		}
+		if os.Getenv("PCB_TEST_REVIEW") == "1" {
+			plots := func() obj { return read(0, nil, "plots", "--directory", out)["data"].(obj) }
+			review := plots()
+			if len(review["layers"].([]any)) != 8 || len(review["issues"].([]any)) == 0 {
+				t.Fatal("expected four copper layers, silk, edges, drills and a missing DRC warning")
+			}
+			layer := gerberName("実装 試験", "In1.Cu")
+			if err := os.Remove(filepath.Join(out, layer)); err != nil {
+				t.Fatal(err)
+			}
+			damaged := plots()
+			if len(damaged["layers"].([]any)) != 7 || len(damaged["issues"].([]any)) <= len(review["issues"].([]any)) {
+				t.Fatal("lost layer was not reported")
+			}
+		}
 	}
 	for rev := 3; rev < 6; rev++ {
 		run(0, nil, "undo", "--transaction", history[5-rev], "--revision", strconv.Itoa(rev))

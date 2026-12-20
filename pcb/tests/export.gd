@@ -49,6 +49,14 @@ func run() -> void:
 		check(panel.result.files.size()==3 and panel.result.formats==["drill"],"drill files with report")
 		check(FileAccess.file_exists(destination.path_join("manifest.json")) and panel.folder.text!=destination,"output and fresh next name")
 		check(not panel.reveal.disabled and not panel.review.disabled,"review actions")
+		if OS.get_environment("PCB_TEST_REVIEW")=="1":
+			var plots=panel.plots
+			plots.open_folder(destination)
+			for i in 500:
+				if plots.worker.pending=="": break
+				await create_timer(0.04).timeout
+			check(plots.checked==0 and plots.list.get_child_count()==2 and plots.notes.text.contains("Missing plot"),"inspect an incomplete fabrication set")
+			plots.reset()
 		panel.review.pressed.emit()
 		check(editor.docks.pages.DRC.is_visible_in_tree() and editor.drc.checked==0,"review same revision")
 		editor.drc.filter_by("unconnected")

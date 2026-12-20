@@ -75,28 +75,67 @@ func (p projectCopy) plot(ctx context.Context, cli, kind, dir string, layers []s
 	return strings.TrimSpace(strings.ReplaceAll(string(log), dir+string(os.PathSeparator), "")), nil
 }
 
-// KiCad may return success after skipping a disabled layer. Cross-check
-// each plot with the job file as well as the snapshot's enabled layers.
-func checkJob(raw []byte, layers []string, base string) bool {
-	var job struct {
-		FilesAttributes []struct{ Path, FileFunction string }
-	}
-	if json.Unmarshal(raw, &job) != nil || len(job.FilesAttributes) != len(layers) {
-		return false
-	}
-	paths := map[string]bool{}
-	for _, f := range job.FilesAttributes {
-		if f.FileFunction == "" || paths[f.Path] {
-			return false
+// Copper numbering follows the physical stack, independently of KiCad layer IDs.
+func copperFunctions(layers []string, base string) map[string]string {
+	out := map[string]string{}
+	for _, layer := range layers {
+		if !strings.HasSuffix(layer, ".Cu") {
+			continue
 		}
-		paths[f.Path] = true
+		side := "Inr"
+		if layer == "F.Cu" {
+			side = "Top"
+		} else if layer == "B.Cu" {
+			side = "Bot"
+		}
+		out[gerberName(base, layer)] = fmt.Sprintf("Copper,L%d,%s", len(out)+1, side)
 	}
-	for _, l := range layers {
-		if !paths[gerberName(base, l)] {
-			return false
+	return out
+}
+
+// KiCad 9.0.2 writes internal IDs + 1 (5, 7, …) into some job files.
+// Only correct this known mismatch in staging. The X2 attributes of all
+// corresponding Gerbers must independently match copperFunctions.
+func checkJob(raw []byte, layers []string, base string, copper map[string]string) []byte {
+	var job obj
+	if json.Unmarshal(raw, &job) != nil {
+		return nil
+	}
+	attrs, _ := job["FilesAttributes"].([]any)
+	if len(attrs) != len(layers) {
+		return nil
+	}
+	paths := map[string]obj{}
+	for _, entry := range attrs {
+		f, _ := entry.(obj)
+		path, _ := f["Path"].(string)
+		fn, _ := f["FileFunction"].(string)
+		if fn == "" || paths[path] != nil {
+			return nil
+		}
+		paths[path] = f
+	}
+	changed := false
+	for _, layer := range layers {
+		path := gerberName(base, layer)
+		f := paths[path]
+		if f == nil {
+			return nil
+		}
+		if want := copper[path]; want != "" && f["FileFunction"] != want {
+			var n int
+			if _, err := fmt.Sscanf(layer, "In%d.Cu", &n); err != nil || f["FileFunction"] != fmt.Sprintf("Copper,L%d,Inr", 2*n+3) {
+				return nil
+			}
+			f["FileFunction"] = want
+			changed = true
 		}
 	}
-	return true
+	if !changed {
+		return raw
+	}
+	fixed, _ := json.MarshalIndent(job, "", "  ")
+	return append(fixed, '\n')
 }
 
 func gerberName(base, layer string) string {
@@ -164,6 +203,11 @@ func verifyFiles(dir, base string, formats, layers []string, withDRC bool, sheet
 	if err != nil {
 		return nil, err
 	}
+	copper := copperFunctions(layers, base)
+	// Verify all plot headers before normalizing the job and hashing the output.
+	if i := slices.Index(entries, base+"-job.gbrjob"); i >= 0 {
+		entries = append(slices.Delete(entries, i, i+1), base+"-job.gbrjob")
+	}
 	files := []obj{}
 	for _, name := range entries {
 		kind := required[name]
@@ -193,9 +237,19 @@ func verifyFiles(dir, base string, formats, layers []string, withDRC bool, sheet
 		case "bom", "pos":
 			valid = validTable(kind, raw)
 		case "job":
-			valid = checkJob(raw, layers, base)
+			checked := checkJob(raw, layers, base, copper)
+			valid = checked != nil
+			if valid && !bytes.Equal(checked, raw) {
+				raw = checked
+				if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+					return nil, err
+				}
+			}
 		case "gerber":
 			valid = has("%TF.FileFunction,") && has("%MOMM*%") && ends("M02*")
+			if fn := copper[name]; fn != "" {
+				valid = valid && has("%TF.FileFunction,"+fn+"*%")
+			}
 			if name == gerberName(base, "Edge.Cuts") {
 				valid = valid && has("Profile") && has("D01*")
 			}

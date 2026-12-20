@@ -10,6 +10,7 @@ var mode := ""
 var net := OptionButton.new()
 var layer := OptionButton.new()
 var destination := OptionButton.new()
+var assist := OptionButton.new()
 var bend := OptionButton.new()
 var fields := {}
 var rows := {}
@@ -80,6 +81,10 @@ func _ready() -> void:
 	for name in ["45° first","45° last","Straight"]:
 		bend.add_item(name)
 	row("bend","Path",bend)
+	for option in ["Manual","Walk around","Shove"]:
+		assist.add_item(option)
+	assist.tooltip_text="Preview local detours at Finish using the DRC gap. Shove can move unlocked tracks while preserving endpoints."
+	row("assist","Routing",assist)
 	field("width","Width (mm)","0.25")
 	field("size","Via Ø (mm)","0.65")
 	field("drill","Drill (mm)","0.30")
@@ -169,6 +174,7 @@ func update_controls() -> void:
 	var drawing := not steps.is_empty()
 	var editable: bool = enabled and (not editing or (picked and chosen.editable))
 	title.text = "  Manual routing" if mode=="route" else "  Place through via" if mode=="via" else "  Edit copper"
+	rows.assist.visible=mode=="route"
 	rows.bend.visible=mode=="route"
 	rows.destination.visible=mode=="route" and layer.item_count>2
 	if layer.item_count and layer.selected==destination.selected:

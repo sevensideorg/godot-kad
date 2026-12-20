@@ -157,7 +157,7 @@ func _ready() -> void:
 	view.routing=routing
 	view.guides=guides
 	routing.view=view
-	routing.submit.connect(submit_batch)
+	routing.submit.connect(func(ops,base): submit_batch(ops,base,routing.assist.selected if routing.mode=="route" else 0))
 	routing.notice.connect(report)
 	view.mouse_exited.connect(func(): routing.hover=false; view.queue_redraw())
 	theme = studio_theme()
@@ -331,7 +331,7 @@ func build_scene(tabs: TabContainer) -> void:
 	for t in glyphs:
 		if t=="route":
 			add(bar,VSeparator.new())
-		var caption: String = t.capitalize() if t in ["route","zone","edge","silk"] else ""
+		var caption: String = "Draw" if t=="silk" else t.capitalize() if t in ["route","zone","edge"] else ""
 		var b := button(bar,caption,glyphs[t],set_tool.bind(t))
 		b.toggle_mode = true
 		tools[t] = b
@@ -895,6 +895,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 					continue
 				review.add_text("%s %s    %s → %s\n" % [change.op.capitalize(),change.ref,describe(change.beforePose),describe(change.afterPose)])
 				view.proposed[change.id]=change.afterPose
+			if not routing.preview.is_empty() and not routing.steps.is_empty():
+				routing.cancel()
+				docks.focus("AI Review")
+				report("Review the route and displaced tracks. Apply or Discard.")
 			set_selection(view.proposed.keys())
 		_:
 			if command=="save": projects.saved(true)
@@ -1220,11 +1224,14 @@ func transform_parts(kind: String, degrees := 0) -> void:
 		ops.append(op)
 	submit_batch(ops,revision)
 
-func submit_batch(ops: Array, base: int) -> bool:
+func submit_batch(ops: Array, base: int, assist := 0) -> bool:
 	cancel_placement_preview()
 	var transaction := Crypto.new().generate_random_bytes(16).hex_encode()
 	var plan := {"transaction":transaction,"baseRevision":base,"operations":ops}
-	if not client.send({"command":"plan","plan":plan}):
+	if assist:
+		plan.routing="shove" if assist==2 else "avoid"
+		plan.clearance=drc.gap.text.strip_edges()+"mm"
+	if not client.send({"command":"diff" if assist else "plan","plan":plan}):
 		report("Session busy. Edit was not submitted.")
 		return false
 	return true

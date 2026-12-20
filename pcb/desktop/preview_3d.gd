@@ -7,6 +7,15 @@ const ISO := Vector2(-22,53)
 const TITLE := "3D Preview"
 
 var editor
+var worker := preload("res://review_worker.gd").new()
+var file := FileDialog.new()
+var meshes := {}
+var checked := -1
+var results := AcceptDialog.new()
+var details := RichTextLabel.new()
+var target_id := ""
+var model_revision := -1
+var checks: Button
 var page: VBoxContainer
 var viewport := SubViewport.new()
 var stage := Node3D.new()
@@ -39,6 +48,23 @@ func setup(app, tabs: TabContainer) -> void:
 	app.button(bar,"Fit","EditPivot",fit,"Frame the whole board   F")
 	app.button(bar,"Focus","Search",focus_selection,"Frame selected components")
 	app.add(bar,VSeparator.new())
+	add_child(worker)
+	worker.ready_data.connect(show_checks)
+	worker.rejected.connect(check_failed)
+	add_child(file)
+	file.access=FileDialog.ACCESS_FILESYSTEM
+	file.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	file.filters=PackedStringArray(["*.step,*.stp ; STEP model"])
+	file.file_selected.connect(assign)
+	add_child(results)
+	results.title="STEP   /   Interference"
+	results.add_child(details)
+	details.selection_enabled=true
+	app.button(bar,"STEP…","",choose_model.bind(false),"Assign a STEP model to the selected component")
+	app.button(bar,"Clear STEP","",choose_model.bind(true),"Remove the selected component’s model assignment")
+	app.button(bar,"Check 3D","",check_models,"Load local STEP solids and check part-to-part interference")
+	checks=app.button(bar,"Report","",show_report)
+	checks.hide()
 	for key in ["Parts","Copper","Refs","Core"]:
 		var b := CheckBox.new()
 		b.text=key
@@ -135,7 +161,65 @@ func visibility() -> void:
 	else:
 		viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
 
+func choose_model(remove: bool) -> void:
+	if editor.view.selection.size()!=1:
+		editor.report("Select one unlocked part to edit its STEP assignment.")
+		return
+	target_id=editor.view.selection.keys()[0]
+	model_revision=editor.revision
+	if remove:
+		assign("")
+	else:
+		file.current_dir=editor.board_path.get_base_dir()
+		file.popup_centered_ratio(0.7)
+
+func assign(path: String) -> void:
+	var root: String=editor.board_path.get_base_dir()+"/"
+	if path.begins_with(root): path=path.trim_prefix(root)
+	editor.submit_batch([{"op":"setModel","id":target_id,"path":path}],model_revision)
+
+func check_models() -> void:
+	if editor.revision<0: return
+	reset_models()
+	refresh()
+	editor.report("Reading STEP solids and checking intersections…")
+	worker.run(editor,"models")
+
+func check_failed(reason: String) -> void:
+	details.text=reason
+	show_report()
+
+func show_report() -> void:
+	details.scroll_to_line(0)
+	results.popup_centered_clamped(Vector2i(580,340),0.8)
+
+func show_checks(data: Dictionary) -> void:
+	checked=editor.revision
+	meshes=data.meshes
+	var lines := PackedStringArray()
+	lines.append("STEP parts %d   ·   Collisions %d   ·   Issues %d" % [meshes.size(),data.collisions.size(),data.issues.size()])
+	lines.append("Part pairs only. DNP and simplified bodies excluded.\n")
+	for pair in data.collisions:
+		lines.append("%s    %.5f mm³" % ["  ×  ".join(pair.refs),pair.volume])
+	lines.append_array(PackedStringArray(data.issues))
+	details.text="\n".join(lines)
+	checks.show()
+	cached.clear()
+	refresh()
+	editor.report(lines[0])
+	show_report()
+
+func reset_models() -> void:
+	worker.close()
+	checked=-1
+	checks.hide()
+	results.hide()
+	details.clear()
+	meshes={}
+	cached.clear()
+
 func clear() -> void:
+	reset_models()
 	cached=[]
 	if assembly!=null:
 		assembly.main.queue_free()
@@ -155,6 +239,7 @@ func refresh() -> void:
 	if not active(): return
 	var view=editor.view
 	if view.board.is_empty(): return
+	if checked>=0 and checked!=view.revision: reset_models()
 	var signature := [view.revision,view.layers.duplicate(),view.colors.duplicate(),view.filter_net,view.active_net]
 	if cached!=signature:
 		cached=signature
@@ -163,10 +248,11 @@ func refresh() -> void:
 			assembly.main.queue_free()
 		assembly=Assembly.new()
 		stage.add_child(assembly.main)
-		assembly.build(view)
+		assembly.build(view,meshes)
 		rebuild_count+=1
 		radius=maxf(15,assembly.bounds.size.length()+assembly.thickness)
 		info.text="  Simplified parts   ·   %.2f × %.2f × %.2f mm   ·   rev %d" % [assembly.bounds.size.x,assembly.bounds.size.y,assembly.thickness,view.revision]
+		if checked>=0: info.text=info.text.replace("Simplified parts","%d STEP parts" % meshes.size())
 		var notes := []
 		if assembly.fallback: notes.append("Estimated outline")
 		if view.board.preview3D.thickness==null: notes.append("Default thickness")
@@ -177,7 +263,7 @@ func refresh() -> void:
 		warning.text="  ·  ".join(notes)+"   " if not notes.is_empty() else ""
 		warning.tooltip_text=warning.text
 		warning.visible=not notes.is_empty()
-		info.tooltip_text="Visual preview from footprints. No component CAD models. Only confirmed session edits are shown."
+		info.tooltip_text="Check 3D loads assigned local STEP models. Other parts are simplified. Red solids indicate collisions."
 		configure()
 	if needs_fit: fit()
 	render()

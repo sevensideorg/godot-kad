@@ -2,7 +2,7 @@ extends VBoxContainer
 
 const Route = preload("res://routing.gd")
 const UNIT := 1000000
-const SIDES := ["F.SilkS","B.SilkS"]
+const SIDES := ["F.SilkS","B.SilkS","Dwgs.User"]
 const ACCENT := Color("ffbd67")
 var editor
 var view
@@ -29,14 +29,14 @@ var preview := []
 func setup(app) -> void:
 	editor=app
 	view=app.view
-	var title: Label=editor.label(self,"  Silkscreen     /     mm")
+	var title: Label=editor.label(self,"  Drawing & silk     /     mm")
 	title.custom_minimum_size.y=28
 	title.add_theme_color_override("font_color",ACCENT)
 	picker.fit_to_longest_item=false
 	picker.clip_text=true
 	add_child(picker)
 	picker.item_selected.connect(func(i): select_item(picker.get_item_metadata(i)))
-	for group in [{"text":"Text","line":"Line","rect":"Box"},{"circle":"Circle","poly":"Polygon"}]:
+	for group in [{"text":"Text","line":"Line","rect":"Box"},{"circle":"Circle","poly":"Polygon","dimension":"Dim"}]:
 		var row := HBoxContainer.new()
 		add_child(row)
 		for kind in group:
@@ -46,13 +46,14 @@ func setup(app) -> void:
 	add_child(HSeparator.new())
 	side.add_item("Front     /     F.SilkS")
 	side.add_item("Back     /     B.SilkS")
+	side.add_item("Drawing   /   Dwgs.User")
 	add_child(side)
 	side.item_selected.connect(func(i):
 		if not draft.is_empty():
 			draft.layer=SIDES[i]
 			editor.layer_checks[draft.layer].button_pressed=true
 			modified())
-	for key in ["Text","Height","Angle °","Stroke","X","Y","End X","End Y"]:
+	for key in ["Text","Height","Angle °","Stroke","Offset","X","Y","End X","End Y"]:
 		var row := HBoxContainer.new()
 		add_child(row)
 		editor.label(row,"  "+key).custom_minimum_size.x=82
@@ -147,10 +148,13 @@ func begin(kind: String) -> void:
 	if pending!="" or not view.board.get("silkEnabled",false): return
 	select_item("")
 	draft={"kind":kind,"layer":SIDES[side.selected],"width":"150000","editable":true}
+	if kind=="dimension":
+		draft.layer="Dwgs.User"
+		draft.offset="3000000"
 	editor.layer_checks[draft.layer].button_pressed=true
 	if kind=="text":
 		draft.merge({"text":"PCB","height":"1200000","angle":"0"})
-	elif kind!="line": draft.filled=kind=="poly"
+	elif kind not in ["line","dimension"]: draft.filled=kind=="poly"
 	drawing=true
 	changed=true
 	populate()
@@ -162,6 +166,7 @@ func populate() -> void:
 		fields.Text.text=draft.get("text","")
 		fields.Height.text=fmt(int(draft.get("height",0)))
 		fields["Angle °"].text=draft.get("angle","0")
+		fields.Offset.text=fmt(int(draft.get("offset",0)))
 		fields.Stroke.text=fmt(int(draft.get("width",0)))
 		fill.set_pressed_no_signal(draft.get("filled",false))
 	update_coords()
@@ -182,6 +187,7 @@ func typed(key: String) -> void:
 	var value := roundi(clampf(s.to_float()*UNIT,-2147483647,2147483647))
 	match key:
 		"Text": draft.text=s
+		"Offset": draft.offset=str(value)
 		"Stroke": draft.width=str(value)
 		"Height": draft.height=str(value)
 		"Angle °": draft.angle=s
@@ -202,13 +208,14 @@ func controls() -> void:
 	var enabled: bool=view.board.get("silkEnabled",false)
 	for b in tools: b.disabled=not enabled or pending!=""
 	picker.disabled=pending!=""
-	side.disabled=not enabled or pending!="" or kind=="reference" or (kind!="" and not ready)
+	side.disabled=not enabled or pending!="" or kind in ["reference","dimension"] or (kind!="" and not ready)
 	fill.visible=kind in ["circle","rect","poly"]
 	fill.disabled=not ready
 	for key in fields:
 		var show_field := false
 		match key:
 			"Text","Height","Angle °": show_field=kind=="text"
+			"Offset": show_field=kind=="dimension"
 			"Stroke": show_field=kind!="" and kind!="reference"
 			"X","Y": show_field=not points.is_empty() and kind!="poly"
 			_: show_field=points.size()==2 and kind!="poly"
@@ -249,6 +256,7 @@ func apply() -> void:
 	else:
 		if selected=="": op.kind=draft.kind
 		op.layer=draft.layer
+		if draft.kind=="dimension": op.offset=draft.offset+"nm"
 		op.width=draft.width+"nm"
 		if draft.kind=="poly": op.points=points.map(Route.coords)
 		else: op.position=Route.coords(points[0])
@@ -290,9 +298,12 @@ static func path(kind: String, pts: Array) -> PackedVector2Array:
 		for p in pts: result.append(Vector2(p)/UNIT)
 	return result
 
-func pixels(kind: String, pts: Array) -> PackedVector2Array:
-	var shape := path(kind,pts)
+func pixels(item: Dictionary, pts: Array) -> PackedVector2Array:
+	var shape := path(item.kind,pts)
 	for i in shape.size(): shape[i]=view.screen(shape[i])
+	if item.kind=="dimension" and shape.size()==2:
+		var delta: Vector2 = (shape[1]-shape[0]).normalized().rotated(PI/2)*float(item.offset)*view.factor()/UNIT
+		return PackedVector2Array([shape[0],shape[0]+delta,shape[1]+delta,shape[1]])
 	return shape
 
 func shown(item: Dictionary) -> bool:
@@ -304,7 +315,7 @@ func pick(at: Vector2) -> String:
 	var id := ""
 	for item in items.values():
 		if not shown(item): continue
-		var shape := pixels(item.kind,vertices(item))
+		var shape := pixels(item,vertices(item))
 		if shape.size()==1:
 			var pos := (at-shape[0]).rotated(deg_to_rad(float(item.angle))).abs()
 			var h := maxf(10,float(item.height)*view.factor()/UNIT)
@@ -316,7 +327,7 @@ func pick(at: Vector2) -> String:
 		if item.get("filled",false) and Geometry2D.is_point_in_polygon(at,shape) and best>1:
 			id=item.id
 			best=1
-		if item.kind!="line": shape.append(shape[0])
+		if item.kind not in ["line","dimension"]: shape.append(shape[0])
 		for i in range(1,shape.size()):
 			var d := at.distance_to(Geometry2D.get_closest_point_to_segment(at,shape[i-1],shape[i]))
 			if d<best:
@@ -361,7 +372,7 @@ func pointer(event: InputEvent) -> void:
 	if id!="" and draft.editable: handle=-2
 
 func paint(item: Dictionary, pts: Array, ink: Color) -> void:
-	var shape := pixels(item.kind,pts)
+	var shape := pixels(item,pts)
 	if shape.is_empty(): return
 	if item.has("text"):
 		var font: Font=view.get_theme_default_font()
@@ -378,7 +389,19 @@ func paint(item: Dictionary, pts: Array, ink: Color) -> void:
 	elif shape.size()>1:
 		if item.get("filled",false) and shape.size()>=3 and not Geometry2D.triangulate_polygon(shape).is_empty():
 			view.draw_colored_polygon(shape,ink)
-		if item.kind!="line": shape.append(shape[0])
+		if item.kind not in ["line","dimension"]: shape.append(shape[0])
+		if item.kind=="dimension" and shape.size()==4:
+			var axis := (shape[2]-shape[1]).normalized()
+			for i in [1,2]:
+				var v := axis*(8 if i==1 else -8)
+				for angle in [-0.4,0.4]:
+					view.draw_line(shape[i],shape[i]+v.rotated(angle),ink,1.5,true)
+			var label := "%.3f mm" % (Vector2(pts[0]).distance_to(Vector2(pts[1]))/UNIT)
+			var center := (shape[1]+shape[2])*0.5
+			var font: Font=view.get_theme_default_font()
+			var pos := center-Vector2(font.get_string_size(label,0,-1,14).x*0.5,5)
+			view.draw_string_outline(font,pos,label,0,-1,14,4,Color("17212f"))
+			view.draw_string(font,pos,label,0,-1,14,ink)
 		view.draw_polyline(shape,ink,maxf(1,float(item.width)*view.factor()/UNIT),true)
 
 func overlay() -> void:

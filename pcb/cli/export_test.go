@@ -95,7 +95,7 @@ func TestExportValidation(t *testing.T) {
 	if _, err := verifyFiles(temp, "a", []string{"step"}, nil, false, nil); err == nil {
 		t.Fatal("accepted truncated STEP")
 	}
-	if checkJob([]byte(`{"FilesAttributes":[{"Path":"a-F_Cu.gbr","FileFunction":"Copper"}]}`), []string{"F.Cu", "B.Cu"}, "a") {
+	if checkJob([]byte(`{"FilesAttributes":[{"Path":"a-F_Cu.gbr","FileFunction":"Copper"}]}`), []string{"F.Cu", "B.Cu"}, "a", nil) != nil {
 		t.Fatal("accepted missing layer")
 	}
 	stage, other := filepath.Join(temp, "stage"), filepath.Join(temp, "output")

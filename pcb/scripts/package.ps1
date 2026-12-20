@@ -53,10 +53,10 @@ try {
     & $Godot --headless --path desktop --export-release $preset (Join-Path $stage $app)
     Assert-BinaryTarget (Join-Path $stage $app)
     if (!(Test-Path "$stage/PCB Studio.pck")) { throw 'Missing exported project' }
-    Copy-Item tests/fixtures/orbit.kicad_pcb,README.md $stage
+    Copy-Item tests/fixtures/orbit.kicad_pcb,README.md,review-requirements.txt $stage
     Copy-Item licenses,skills,contracts -Recurse $stage
     $null = New-Item -ItemType Directory "$stage/docs"
-    Copy-Item docs/stackup.png,docs/sync.png,docs/symbol-library.png,docs/sheets.png,docs/circuit.png,docs/beacon-export.png,docs/integrated-cad.ja.md,docs/silk.png,docs/silk-3d.png,docs/projects.png,docs/nets.png,docs/library.png,docs/outline.png,docs/outline-3d.png,docs/zone-guides.png,docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
+    Copy-Item docs/step-review.png,docs/gerber-review.png,docs/stackup.png,docs/sync.png,docs/symbol-library.png,docs/sheets.png,docs/circuit.png,docs/beacon-export.png,docs/integrated-cad.ja.md,docs/silk.png,docs/silk-3d.png,docs/projects.png,docs/nets.png,docs/library.png,docs/outline.png,docs/outline-3d.png,docs/zone-guides.png,docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
     Copy-Item ../LICENSE.txt,../COPYRIGHT.txt,../AUTHORS.md "$stage/licenses/"
     $base = Join-Path $root "out/PCB-Studio-$version-$Target-$Architecture"
     if ($Target -eq 'windows') {

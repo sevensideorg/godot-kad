@@ -56,6 +56,10 @@
       "properties": {"id": {"$ref": "#/$defs/id"}},
       "oneOf": [
         {
+          "required": ["path"],
+          "properties": {"op": {"const": "setModel"}, "path": {"type": "string", "maxLength": 2048, "pattern": "^(?:.+[.][sS][tT][eE]?[pP])?$"}}
+        },
+        {
           "required": ["x", "y"],
           "properties": {"op": {"const": "move"}, "x": {"$ref": "#/$defs/length"}, "y": {"$ref": "#/$defs/length"}}
         },

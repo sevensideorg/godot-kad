@@ -4,6 +4,7 @@ const Client = preload("res://client.gd")
 const FORMATS := {"gerber":"Gerber X2","drill":"Excellon drill","step":"STEP","bom":"Bill of materials  ·  CSV","pos":"Pick and place  ·  mm CSV","schematic":"KiCad schematic"}
 const KINDS := {"gerber":"Gerber X2","drill":"Excellon","step":"STEP body","bom":"BOM","pos":"Pick and place","schematic":"Schematic","job":"Gerber job","drc":"KiCad DRC","manifest":"Manifest","project":"Project","footprint":"Footprint","symbols":"Symbols","library":"Library table","erc":"KiCad ERC"}
 var editor
+var plots := preload("res://plot_viewer.gd").new()
 var worker := Client.new()
 var chooser := FileDialog.new()
 var folder := LineEdit.new()
@@ -32,6 +33,8 @@ func text(box: Control, value: String, color := "b9c4ce") -> Label:
 func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	editor=app
 	add_child(worker)
+	add_child(plots)
+	plots.setup(app)
 	worker.reply.connect(receive)
 	worker.unavailable.connect(fail)
 	add_child(chooser)
@@ -91,6 +94,7 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	var bar := HBoxContainer.new()
 	editor.add(outputs,bar)
 	summary=editor.label(bar,"  No export yet",true)
+	editor.button(bar,"Gerbers","",func(): plots.open_folder(result.get("output","")),"Open plots and check the fabrication folder")
 	review=editor.button(bar,"Review DRC","DRC",review_drc)
 	reveal=editor.button(bar,"Open folder","Folder",open_output)
 	tree.columns=4
@@ -125,6 +129,7 @@ func suggest(dir: String) -> void:
 	folder.caret_column=suggestion.length()
 
 func clear() -> void:
+	plots.reset()
 	worker.close()
 	set_busy(false)
 	result={}
@@ -140,13 +145,16 @@ func clear() -> void:
 
 func refresh(first: bool) -> void:
 	header.text="Fabrication output   ·   rev %d%s" % [editor.revision,"  *" if editor.dirty else ""]
+	if plots.checked>=0 and plots.checked!=editor.revision:
+		plots.failed("Board changed. Reload the plots to compare against the new revision.")
+		plots.checked=-1
+	var enabled: Array=editor.view.board.gerberLayers
+	layers.text="  ·  ".join(enabled)
+	var missing := []
+	for l in ["F.Mask","B.Mask"]:
+		if l not in enabled: missing.append(l)
+	if not missing.is_empty(): layers.text+="\nDisabled: "+", ".join(missing)
 	if first:
-		var enabled: Array=editor.view.board.gerberLayers
-		layers.text="  ·  ".join(enabled)
-		var missing := []
-		for l in ["F.Mask","B.Mask"]:
-			if l not in enabled: missing.append(l)
-		if not missing.is_empty(): layers.text+="\nDisabled: "+", ".join(missing)
 		suggest(editor.board_path.get_base_dir())
 	elif not busy and folder.text==suggestion:
 		suggest(suggestion.get_base_dir())

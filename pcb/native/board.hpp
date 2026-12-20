@@ -110,6 +110,16 @@ struct Board {
 				fp["lockable"] = !grouped && !e.find("group");
 				for (const auto &item : e.children) {
 					const auto &type = item.at(0);
+					if (type == "model") {
+						Json model = { { "path", item.at(1) }, { "hidden", item.value("hide") == "yes" } };
+						for (auto key : { "offset", "scale", "rotate" }) {
+							if (auto field = item.find(key); field && field->find("xyz")) {
+								auto &xyz = field->get("xyz");
+								model[key] = { xyz.at(1), xyz.at(2), xyz.at(3) };
+							}
+						}
+						fp["models"].push_back(model);
+					}
 					if ((type.starts_with("fp_") && !graphics.contains(type)) || type == "image" || type == "dimension") {
 						simple = false;
 					}
@@ -197,6 +207,16 @@ struct Board {
 			if (p != pose(original(id))) {
 				auto &original_part = footprints.at(id);
 				patches.footprint(original_part, p);
+				if (p.contains("modelPath")) {
+					auto model = original_part.find("model");
+					if (p.at("modelPath") == "") {
+						patches.erase(*model);
+					} else if (model) {
+						patches.set(model->atoms.at(1), zones::quote(p.at("modelPath")));
+					} else {
+						patches.insert(original_part.end - 1, "\n    (model " + zones::quote(p.at("modelPath")) + ")");
+					}
+				}
 				if (p.contains("value")) {
 					for (auto &item : original_part.children) {
 						if (item.at(0) == "property" && item.at(1) == "Value") {

@@ -39,6 +39,7 @@ struct Board {
 		pours.init(root, copper, data);
 		mechanics.init(root, copper, data);
 		const bool zones = root.find("zone") && !pours.enabled;
+		data["partsEnabled"] = !grouped && !zones;
 		if (zones) {
 			copper.enabled = false;
 			data["routingEnabled"] = false;

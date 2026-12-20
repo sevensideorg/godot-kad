@@ -2,6 +2,18 @@
 
 Use query with a reference filter, then match exact reference and UUID. Keep the original board origin. Positive X points right and positive Y down. Returned coordinates are integer nanometres encoded as decimal strings. Angles are decimal degree strings normalized to [0, 360). Positive rotation is counterclockwise.
 
+## Add, duplicate and delete
+
+Check `partsEnabled` on inspect. Find a package with `pcb library --filter 0603 --json`. Preview the exact name with `pcb library --package Starter:R_0603 --json`. The following example uses a fresh board at revision 0.
+
+```json
+{"baseRevision":0,"operations":[{"op":"addFootprint","package":"Starter:R_0603","ref":"R40","value":"47k","position":["10mm","5mm"]}]}
+```
+
+The CLI stores the selected KiCad 9 module in the plan. Review the module before applying. For `duplicateFootprint`, replace package with `source` set to the original footprint UUID. Omit value to retain the original. Both operations generate fresh IDs and require an unused reference. Copies retain side and angle, start unlocked and have no net or schematic assignments. For `deleteFootprint`, supply only op and id. Deleting a part leaves all copper tracks and vias in place. Check connectivity and clearance afterwards. See `contracts/v1/parts.schema.json`.
+
+## Placement
+
 Use the current boardId, baseRevision and an operations array. Use 1–1000 distinct target IDs. Single-part commands include op and id. Group commands use op and ids. Check the matching contracts/v1/placement.schema.json in the package.
 
 | op | Additional fields | Effect |

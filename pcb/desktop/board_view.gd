@@ -42,6 +42,7 @@ var routing
 var guides
 var zones
 var edges
+var library
 var highlight := ""
 var proposed := {}
 var overlap := {}
@@ -172,6 +173,9 @@ func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		pointer_changed.emit(world(event.position))
+		if not panning and not library.draft.is_empty():
+			library.pointer(event)
+			return
 		if not panning and tool in ["zone","edge"] and not board.is_empty():
 			if tool=="zone": zones.pointer(event)
 			else: edges.pointer(event)
@@ -245,6 +249,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
+		return
+	if not library.draft.is_empty():
+		library.pointer(event)
 		return
 	if tool in ["zone","edge"]:
 		grab_focus()
@@ -366,6 +373,7 @@ func _draw() -> void:
 		routing.draw_overlay()
 		guides.draw_clearance()
 		edges.overlay()
+		library.overlay()
 		zones.draw_outline()
 		draw_drc()
 		return
@@ -403,6 +411,7 @@ func _draw() -> void:
 	routing.draw_overlay()
 	guides.draw_clearance()
 	edges.overlay()
+	library.overlay()
 	zones.draw_outline()
 	draw_drc()
 
@@ -452,7 +461,7 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 	var k := factor()
 	var pt := screen(point)
 	var angle := -deg_to_rad(float(fp.angle))
-	var extent: Vector2 = bodies[fp.id]*k
+	var extent: Vector2 = (bodies[fp.id] if bodies.has(fp.id) else body(fp))*k
 	var header: bool = not fp.pads.is_empty() and fp.pads[0].kind == "thru_hole"
 	draw_set_transform(pt,angle)
 	if not header:

@@ -12,6 +12,7 @@ var layer_checks := {}
 var net_filter := CheckBox.new()
 var view := View.new()
 var spatial := preload("res://preview_3d.gd").new()
+var library := preload("res://part_library.gd").new()
 var edges := preload("res://edge_editor.gd").new()
 var zones := preload("res://zones.gd").new()
 var routing_submitted := false
@@ -57,7 +58,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Add":KEY_A,"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -143,6 +144,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
 func _ready() -> void:
+	view.library=library
 	view.edges=edges
 	view.zones=zones
 	view.routing=routing
@@ -203,6 +205,8 @@ func _ready() -> void:
 			open_board(paths[0]))
 	build_settings()
 	docks.restore()
+	add_child(library)
+	library.setup(self)
 	var args := OS.get_cmdline_user_args()
 	if args.size()>0 and not args[0].begins_with("--"):
 		open_board(args[0])
@@ -221,7 +225,7 @@ func top(root: Control) -> void:
 	add(root,row)
 	label(row,"   PCB Studio     ")
 	menu(row,"File",{"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
-	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Preferences…":preferences})
+	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Add footprint…":library.open,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
 	menu(row,"View",{"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
 	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
 	menu(row,"Help",{"About PCB Studio":about})
@@ -236,6 +240,7 @@ func top(root: Control) -> void:
 	button(toolbar,"","UndoRedo",travel.bind("undo"),"Undo  Ctrl+Z")
 	button(toolbar,"","Redo",travel.bind("redo"),"Redo  Ctrl+Y")
 	add(toolbar,Control.new(),true)
+	button(toolbar,"Add","BoxMesh",library.open,"Add footprint from library")
 	actions.left = button(toolbar,"","RotateLeft",transform_parts.bind("rotate",90),"Rotate +90°")
 	actions.right = button(toolbar,"","RotateRight",transform_parts.bind("rotate",-90),"Rotate −90°")
 	actions.flip = button(toolbar,"Flip","MirrorX",transform_parts.bind("flip"),"Reflect left/right and swap board sides")
@@ -349,6 +354,7 @@ func build_library(tabs: TabContainer) -> void:
 	var dirs := VBoxContainer.new()
 	dirs.custom_minimum_size.x = 185
 	add(row,dirs)
+	button(dirs,"Footprint Library…","BoxMesh",library.open)
 	for category in ["All footprints","Surface mount","Through hole"]:
 		button(dirs,category,"Folder",populate_cards.bind(category))
 	var scroll := ScrollContainer.new()
@@ -480,6 +486,7 @@ func about() -> void:
 		if not box.visible: box.queue_free())
 
 func set_tool(t: String) -> void:
+	if not library.draft.is_empty(): library.cancel()
 	if t=="via" and not routing.steps.is_empty():
 		routing.insert_via()
 		tools.via.button_pressed=false
@@ -501,6 +508,10 @@ func set_tool(t: String) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if library.visible: return
+	if not library.draft.is_empty():
+		if event.keycode==KEY_ESCAPE: library.cancel()
 		return
 	if event.keycode==KEY_F6:
 		spatial.toggle()
@@ -560,14 +571,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_A:
 				if not get_viewport().gui_get_focus_owner() is LineEdit:
 					set_selection(tree_items.keys())
+			KEY_D:
+				if not get_viewport().gui_get_focus_owner() is LineEdit: library.copy_selection()
 			KEY_S: save()
 			KEY_O: choose()
 			KEY_Z: travel("undo")
 			KEY_Y: travel("redo")
 	elif not get_viewport().gui_get_focus_owner() is LineEdit:
+		if event.keycode==KEY_DELETE:
+			library.delete_selection()
+			return
 		for action in shortcuts:
 			if event.keycode==shortcuts[action]:
 				match action:
+					"Add": library.open()
 					"Frame": view.fit()
 					"Rotate": transform_parts("rotate",-90 if event.shift_pressed else 90)
 					"Flip": transform_parts("flip")
@@ -578,7 +595,7 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return not library.draft.is_empty() or not library.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
@@ -590,6 +607,9 @@ func open_board(path: String) -> void:
 	if exporter.busy:
 		report("Finish or cancel the export before switching boards.")
 		return
+	if library.visible: library.close()
+	library.confirm.hide()
+	library.incoming.clear()
 	exporter.clear()
 	drc.close()
 	spatial.clear()
@@ -684,7 +704,14 @@ func on_reply(command: String, response: Dictionary) -> void:
 			drc.invalidate(revision)
 			if not routing.steps.is_empty() and routing.base!=revision and not routing_submitted:
 				report("Board changed. Route draft cleared.")
+			if not library.draft.is_empty() and library.base!=revision:
+				library.cancel()
+				report("Board changed. Placement cancelled.")
+			var changed: bool=data.footprints.size()!=view.by_id.size() or data.footprints.any(func(fp): return not view.by_id.has(fp.id))
 			view.update(data,revision,first)
+			if changed or first:
+				rebuild_tree()
+				populate_cards()
 			exporter.refresh(first)
 			routing.refresh(first)
 			guides.refresh()
@@ -692,8 +719,6 @@ func on_reply(command: String, response: Dictionary) -> void:
 			edges.refresh(first)
 			routing_submitted=false
 			if first:
-				rebuild_tree()
-				populate_cards()
 				nets.add_item("All nets")
 				nets.set_item_metadata(0,"")
 				for net in data.nets:
@@ -703,7 +728,8 @@ func on_reply(command: String, response: Dictionary) -> void:
 				if not data.footprints.is_empty():
 					select(data.footprints[0].id)
 			else:
-				set_selection(view.selection.keys())
+				set_selection(library.incoming if not library.incoming.is_empty() else view.selection.keys())
+			library.incoming.clear()
 			spatial.refresh()
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
@@ -725,6 +751,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				routing.preview.clear()
 				zones.preview.clear()
 				edges.preview.clear()
+				library.preview.clear()
 			if first:
 				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge)])
 		"plan","diff":
@@ -738,6 +765,12 @@ func on_reply(command: String, response: Dictionary) -> void:
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
+				if change.has("afterFootprint"):
+					library.preview.append(change)
+					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
+					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
+					view.queue_redraw()
+					continue
 				if change.has("afterMechanical"):
 					edges.preview.append(change)
 					review.add_text("%s   %s   %s\n" % [change.op,change.ref,change.id])
@@ -756,7 +789,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed[change.id]=change.afterPose
 			set_selection(view.proposed.keys())
 		_:
-			if command=="apply": zones.after_apply(response)
+			if command=="apply":
+				zones.after_apply(response)
+				for change in data.get("changes",[]):
+					if change.get("afterFootprint")!=null: library.incoming.append(change.id)
 			routing_submitted=command=="apply" and not routing.steps.is_empty()
 			clear_plan()
 			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Recheck DRC before use.")
@@ -800,7 +836,7 @@ func rebuild_tree() -> void:
 		return
 	var groups := {}
 	for fp in view.board.footprints:
-		if not search.text.is_empty() and (fp.ref+" "+fp.value).findn(search.text)<0:
+		if not search.text.is_empty() and (fp.ref+" "+fp.value+" "+fp.package).findn(search.text)<0:
 			continue
 		var category := "Components"
 		if fp.ref.begins_with("J"):
@@ -1010,6 +1046,7 @@ func apply_layout() -> void:
 
 # Capture arrows only over the board. A short burst is a single undo step.
 func _input(event: InputEvent) -> void:
+	if library.visible or not library.draft.is_empty(): return
 	if not event is InputEventKey or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
 	if event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
@@ -1091,6 +1128,9 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if not library.draft.is_empty():
+		report("Finish or cancel placement first.")
+		return
 	if edges.changed:
 		report("Finish the outline draft before saving.")
 		return
@@ -1107,6 +1147,7 @@ func save() -> void:
 		report("Session busy. Save was not submitted.")
 
 func clear_plan() -> void:
+	library.preview.clear()
 	edges.preview.clear()
 	zones.preview.clear()
 	routing.preview.clear()
@@ -1199,6 +1240,17 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--library-preview"):
+		docks.focus("Scene")
+		docks.focus("Project")
+		docks.focus("Inspector")
+		await get_tree().process_frame
+		view.fit()
+		library.search.text="SOIC-8_"
+		library.open()
+		for i in 300:
+			if not library.part.is_empty(): break
+			await get_tree().create_timer(0.02).timeout
 	if OS.get_cmdline_user_args().has("--edge-preview"):
 		docks.focus("Scene")
 		docks.focus("Project")

@@ -6,6 +6,8 @@ Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision a
 pcb version --json
 pcb schema --json
 pcb doctor --json
+pcb library --filter "Starter 0603" --json
+pcb library --package "Starter:R_0603" --json
 pcb inspect --board $board --json --non-interactive
 pcb query --board $board --filter U1 --limit 20 --offset 0 --json
 pcb query --board $board --type segments --limit 20 --json
@@ -21,6 +23,8 @@ pcb history --board $board --json
 pcb save --board $board --revision $revision --json
 pcb export --board $board --revision $revision --format gerber,drill,step --output $newFolder --drc --json
 ```
+
+Use `--library-dir` with library or plan to select a .pretty directory or its parent. Search results include the six bundled Starter footprints. See [placement](placement.md) for part operations.
 
 For the 3D view, inspect returns data.preview3D with thickness (nullable), board edges, copper arcs and an incomplete flag for unsupported outline objects. Each pad includes drillSize as a width and height pair or null. Distances are decimal strings in nm. These fields are read-only. The desktop infers package shapes and heights for visualization only. STEP exports still contain only the board.
 

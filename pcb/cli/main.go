@@ -64,9 +64,9 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad PCB path")
-	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "library", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
-		var input, output, tx, filter, itemType, engine, clearance, format string
+		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var includeDRC bool
 		var revision, limit, offset int
 		f := command.Flags()
@@ -75,6 +75,7 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&input, "input", "", "JSON path or - for stdin")
 			command.MarkFlagRequired("input")
 			if name == "plan" {
+				f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 				f.StringVar(&output, "output", "", "write an applicable plan to a new file")
 			}
 		case "undo", "redo", "save", "refill":
@@ -94,6 +95,12 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&engine, "engine", "internal", "internal or kicad (KiCad 9 project rules)")
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
 			f.IntVar(&revision, "revision", -1, "require this revision")
+		case "library":
+			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
+			f.StringVar(&packageName, "package", "", "preview a Library:Footprint")
+			f.StringVar(&filter, "filter", "", "case-insensitive search terms")
+			f.IntVar(&offset, "offset", 0, "first match")
+			f.IntVar(&limit, "limit", 100, "page size")
 		case "query":
 			f.StringVar(&itemType, "type", "footprints", "footprints, segments, vias, zones or mechanical")
 			f.StringVar(&filter, "filter", "", "reference, value, net, layer or ID substring")
@@ -108,7 +115,7 @@ func execute(ctx context.Context, args []string) int {
 				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.0.1.0"}, "errors": []obj{}}
 				return nil
 			}
-			if name != "doctor" && name != "schema" && board == "" {
+			if name != "doctor" && name != "schema" && name != "library" && board == "" {
 				return errors.New("--board is required")
 			}
 			req := obj{"command": name}
@@ -125,10 +132,24 @@ func execute(ctx context.Context, args []string) int {
 					val["transaction"] = hex.EncodeToString(id[:])
 					// Persist the generated IDs in the plan, so diff, retries and undo use the same objects.
 					ops, _ := val["operations"].([]any)
+					var catalogIndex catalog
 					for _, entry := range ops {
 						op, ok := entry.(obj)
-						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addCutout") {
+						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addCutout" && op["op"] != "addFootprint" && op["op"] != "duplicateFootprint") {
 							continue
+						}
+						if op["op"] == "addFootprint" && op["module"] == nil {
+							if catalogIndex == nil {
+								catalogIndex, err = scanLibrary(directory)
+								if err != nil {
+									return err
+								}
+							}
+							key, _ := op["package"].(string)
+							op["module"], err = catalogIndex.module(key)
+							if err != nil {
+								return err
+							}
 						}
 						if _, exists := op["id"]; !exists {
 							if _, err := rand.Read(id[:]); err != nil {
@@ -162,7 +183,9 @@ func execute(ctx context.Context, args []string) int {
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
-			if name == "refill" {
+			if name == "library" {
+				result, err = library(ctx, obj{"directory": directory, "package": packageName, "filter": filter, "limit": limit, "offset": offset})
+			} else if name == "refill" {
 				result, err = runRefill(ctx, board, req)
 			} else if name == "drc" {
 				req["engine"], req["clearance"] = engine, clearance

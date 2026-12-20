@@ -166,11 +166,11 @@ class Parser {
 public:
 	explicit Parser(const string &bytes) :
 			s(bytes) {}
-	Expr parse() {
+	Expr parse(const string &kind = "kicad_pcb") {
 		whitespace();
 		Expr e = read(0);
 		whitespace();
-		require(i == s.size() && e.at(0) == "kicad_pcb", "expected a single KiCad board");
+		require(i == s.size() && e.at(0) == kind, "expected a single KiCad " + kind);
 		return e;
 	}
 };

@@ -4,9 +4,9 @@ PCB Studio is a Windows-first editor for KiCad 9 boards built on [Godot 4.8](htt
 
 ![Live clearance warning over a GND pour on the Orbit sample board](pcb/docs/zone-guides.png)
 
-Use **O** for [board outlines and mounting holes](pcb/docs/outline.png), **Z** for [copper zones](pcb/docs/zones.png) and **J** to jump to a clearance warning. Use **F6** for 3D, **F7** for design checks and **F8** for Gerber, Excellon and board-only STEP exports. Full DRC and exports require KiCad 9. Zone refill uses its Python module `pcbnew`.
+Use **A** to [find and place footprints](pcb/docs/library.png), **O** for [board outlines and mounting holes](pcb/docs/outline.png), **Z** for [copper zones](pcb/docs/zones.png) and **J** to jump to a clearance warning. Use **F6** for 3D, **F7** for design checks and **F8** for Gerber, Excellon and board-only STEP exports. Full DRC and exports require KiCad 9. Zone refill uses its Python module `pcbnew`.
 
-**v0.0.1.0 preview · Windows x64 and ARM64** — Work on a copy. Moving a component leaves its tracks in place.
+**v0.0.1.0 preview · Windows x64 and ARM64** — Work on a copy. New and duplicated parts have unassigned pads. Moving or deleting a part leaves its tracks in place.
 
 ## Run the sample on Windows
 

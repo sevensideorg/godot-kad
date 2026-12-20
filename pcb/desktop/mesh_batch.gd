@@ -9,6 +9,13 @@ var pose := Transform3D.IDENTITY
 static func v(p: Vector2, h: float) -> Vector3:
 	return Vector3(p.x,h,p.y)
 
+static func pad_radius(pad: Dictionary, span: Vector2) -> float:
+	var short := minf(span.x,span.y)
+	match pad.shape:
+		"oval","circle": return short*0.5
+		"roundrect": return short*float(pad.roundRatio)
+	return 0.0
+
 static func rounded(center: Vector2, span: Vector2, radius: float, angle := 0.0, steps := 4) -> PackedVector2Array:
 	var half := span*0.5
 	var r := clampf(radius,0,minf(half.x,half.y))
@@ -125,3 +132,20 @@ func instance(parent: Node3D, material: Material, shadows := false) -> MeshInsta
 	if not shadows: obj.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(obj)
 	return obj
+
+static func arc(a: Vector2, mid: Vector2, b: Vector2) -> PackedVector2Array:
+	var u := mid-a
+	var w := b-a
+	var det := 2*u.cross(w)
+	if absf(det)<0.0000001: return PackedVector2Array([a,b])
+	var origin := a+(w.orthogonal()*u.length_squared()-u.orthogonal()*w.length_squared())/det
+	var radius := a.distance_to(origin)
+	var theta := (a-origin).angle()
+	var sweep := fposmod((b-origin).angle()-theta,TAU)
+	if det<0: sweep-=TAU
+	var steps := clampi(ceili(absf(sweep)*sqrt(radius/0.08)),4,256)
+	var path := PackedVector2Array([a])
+	for i in range(1,steps):
+		path.append(origin+Vector2.from_angle(theta+sweep*i/steps)*radius)
+	path.append(b)
+	return path

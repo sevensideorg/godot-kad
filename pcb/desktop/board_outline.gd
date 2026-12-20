@@ -3,23 +3,6 @@ extends RefCounted
 const View = preload("res://board_view.gd")
 const Batch = preload("res://mesh_batch.gd")
 
-static func arc(a: Vector2, mid: Vector2, b: Vector2) -> PackedVector2Array:
-	var u := mid-a
-	var w := b-a
-	var det := 2*u.cross(w)
-	if absf(det)<0.0000001: return PackedVector2Array([a,b])
-	var origin := a+(w.orthogonal()*u.length_squared()-u.orthogonal()*w.length_squared())/det
-	var radius := a.distance_to(origin)
-	var theta := (a-origin).angle()
-	var sweep := fposmod((b-origin).angle()-theta,TAU)
-	if det<0: sweep-=TAU
-	var steps := clampi(ceili(absf(sweep)*sqrt(radius/0.08)),4,256)
-	var path := PackedVector2Array([a])
-	for i in range(1,steps):
-		path.append(origin+Vector2.from_angle(theta+sweep*i/steps)*radius)
-	path.append(b)
-	return path
-
 static func loops(data: Dictionary, offset: Vector2) -> Array:
 	if data.incomplete: return []
 	var result := []
@@ -37,7 +20,7 @@ static func loops(data: Dictionary, offset: Vector2) -> Array:
 				var r := a.distance_to(b)
 				result.append(Batch.rounded(a,Vector2.ONE*r*2,r,0,24))
 			"gr_poly": result.append(points)
-			"gr_arc": paths.append(arc(a,points[1],b))
+			"gr_arc": paths.append(Batch.arc(a,points[1],b))
 			"gr_line": paths.append(points)
 	# KiCad edge segments may be unordered or point in opposite directions.
 	while not paths.is_empty():

@@ -1,7 +1,7 @@
 extends ConfirmationDialog
 
 const COUNTS := [2,4,6,8]
-const COLORS := ["49a680","deac54","bf83da","54bed0","dc7763","97ba64","d785ad","558ee6"]
+const COLORS := ["f25c55","eda949","ad85fa","49d1bf","f984aa","99c650","65ccf7","518bff"]
 
 var editor
 var rows := VBoxContainer.new()

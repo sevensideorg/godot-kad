@@ -475,7 +475,7 @@ func mesh(z: Dictionary) -> ArrayMesh:
 	meshes[z.id]=result
 	return result
 
-func draw_fills() -> void:
+func draw_fills(canvas: CanvasItem) -> void:
 	for z in view.board.zoneItems.values():
 		if not shown(z) or not z.editable: continue
 		var tint: Color=view.colors.get(z.layer,Color.GRAY)
@@ -484,13 +484,13 @@ func draw_fills() -> void:
 		if not z.fills.is_empty() and not (visible and selected==z.id and changed):
 			var m := mesh(z)
 			if m.get_surface_count()>0:
-				view.draw_mesh(m,null,Transform2D(0,Vector2.ONE*view.factor(),0,view.screen(Vector2.ZERO)),tint)
+				canvas.draw_mesh(m,null,Transform2D(0,Vector2.ONE*view.factor(),0,view.screen(Vector2.ZERO)),tint)
 		if visible and selected==z.id and editable(): continue
 		var line := PackedVector2Array()
 		for pt in loop_mm(z.points): line.append(view.screen(pt))
 		if line.size()<3: continue
 		line.append(line[0])
-		view.draw_polyline(line,Color("72ddca") if z.filled else Color("ffc16c"),1.2,true)
+		canvas.draw_polyline(line,Color("72ddca") if z.filled else Color("ffc16c"),1.2,true)
 
 func draw_outline() -> void:
 	for change in preview:

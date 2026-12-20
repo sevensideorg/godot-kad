@@ -323,24 +323,11 @@ func draw_pads() -> void:
 		var wh := View.mm(pad.size)*k
 		drawing.draw_set_transform(pos,-deg_to_rad(float(pad.angle)))
 		var ink := Color("f0c879") if pad.number=="1" else Color("d8b782")
-		var ratio := float(pad.roundRatio) if pad.shape=="roundrect" else (0.0 if pad.shape=="rect" else 0.5)
-		pad_shape(wh,ink,ratio)
-		if pad.drillSize!=null:
-			pad_shape(View.mm(pad.drillSize)*k,Color("202326"),0.5)
+		View.paint_pad(drawing,pad,wh,k,ink)
 		drawing.draw_set_transform(Vector2.ZERO)
 		if minf(wh.x,wh.y)>14:
 			drawing.draw_string(get_theme_default_font(),pos+Vector2(-22,4),pad.number,HORIZONTAL_ALIGNMENT_CENTER,44,12,Color.WHITE if pad.drillSize!=null else Color("202326"))
 	drawing.draw_string(get_theme_default_font(),Vector2(8,area.y-9),"Pad span    %.2f × %.2f mm" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("bdc5cc"))
-
-func pad_shape(wh: Vector2, ink: Color, ratio: float) -> void:
-	var rect := Rect2(-wh/2,wh)
-	if ratio<=0 or minf(wh.x,wh.y)<3:
-		drawing.draw_rect(rect,ink)
-		return
-	var shape := StyleBoxFlat.new()
-	shape.bg_color=ink
-	shape.set_corner_radius_all(roundi(minf(wh.x,wh.y)*minf(ratio,0.5)))
-	drawing.draw_style_box(shape,rect)
 
 func start() -> void:
 	validate(reference.text)
@@ -386,7 +373,6 @@ func begin(items: Array, at: Vector2) -> void:
 	editor.set_tool("move")
 	editor.set_selection([])
 	view.grab_focus()
-	view.collect_targets()
 	base=editor.revision
 	cursor=view.snapped_point(at)
 	draft=items

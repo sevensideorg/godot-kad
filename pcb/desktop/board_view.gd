@@ -1,5 +1,21 @@
 extends Control
 
+const Grid = preload("res://board_index.gd")
+const Copper = preload("res://copper_batch.gd")
+const Batch = preload("res://mesh_batch.gd")
+const BACKGROUND := Color("0e131c")
+const BORE := Color("060b11")
+const ACTIVE := Color("fff06e")
+var net_names := {}
+var batches := {}
+var copper_style := []
+var max_track := 0.0
+var max_body_squared := 0.0
+var moving := []
+const DETAIL_PX_SQUARED := 32.0
+const RASTER_BORDER := 160
+const MAX_RASTER_PIXELS := 8*1024*1024
+
 signal picked(ids: Array)
 signal moved(ids: Array, dx: int, dy: int, base_revision: int)
 signal pointer_changed(point: Vector2)
@@ -25,20 +41,34 @@ var snap_points := false
 var filter_net := false
 var measuring := false
 var ruler := PackedVector2Array()
-var targets := PackedVector2Array()
 var grid_mm := 0.25
 var copper_layers := []
 var colors := {}
-var layers := {"Tracks":true, "Vias":true, "Footprints":true, "References":true, "F.SilkS":true, "B.SilkS":true, "Dwgs.User":true, "Zones":true, "Edge.Cuts":true}
+var layers := {"Tracks":true, "Vias":true, "Footprints":true, "References":true, "Net labels":true, "F.SilkS":true, "B.SilkS":true, "Dwgs.User":true, "Zones":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
+var base_scale := 0.0
+var zoom_box := false
+var hover_layer := Control.new()
+var base_image: SubViewport
+var dense := false
+var raster_style := []
+var raster_origin := Vector2.ZERO
+var draw_bounds := Rect2()
+var hovered := {}
+var hover_pad := {}
+var parts := Grid.new()
+var tracks := Grid.new()
+var vias := Grid.new()
+var pads := Grid.new()
 var pan := Vector2.ZERO
 var panning := false
 var dragging := ""
 var grab := Vector2.ZERO
 var candidate := Vector2.ZERO
 var drag_revision := 0
+const HANDLE := 56.0
 var axis := -1
 var routing
 var guides
@@ -53,8 +83,17 @@ var bodies := {}
 
 func _ready() -> void:
 	clip_contents = true
+	var shader := ShaderMaterial.new()
+	shader.shader=preload("res://copper.gdshader")
+	material=shader
 	focus_mode = FOCUS_CLICK
-	resized.connect(queue_redraw)
+	resized.connect(func():
+		if base_scale==0 and not board.is_empty(): fit()
+		else: clear_hover())
+	hover_layer.mouse_filter=MOUSE_FILTER_IGNORE
+	add_child(hover_layer)
+	hover_layer.draw.connect(draw_hover)
+	mouse_exited.connect(clear_hover)
 
 static func mm(pair: Array) -> Vector2:
 	return Vector2(float(pair[0]),float(pair[1])) / 1000000.0
@@ -68,17 +107,53 @@ static func body(fp: Dictionary) -> Vector2:
 		extent = extent.max(mm(pad.local).abs()+half_box)
 	return extent
 
-func update(data: Dictionary, rev: int, first: bool) -> void:
-	board = data
-	revision = rev
+func reset_geometry() -> void:
+	raster_style.clear()
+	dense=false
+	if base_image:
+		base_image.queue_free()
+		base_image=null
+	batches.clear()
+	copper_style.clear()
 	bodies.clear()
 	by_id.clear()
+	max_track=0
+	max_body_squared=0
+	parts=Grid.new()
+	tracks=Grid.new()
+	vias=Grid.new()
+	pads=Grid.new()
+
+func update(data: Dictionary, rev: int, first: bool) -> void:
+	board = data
+	net_names.clear()
+	for net in data.nets: net_names[net.id]=net.name
+	reset_geometry()
+	revision = rev
+	clear_hover()
+	for item in data.segments:
+		var a := mm(item.start)
+		var width := float(item.width)/1e6
+		max_track=maxf(max_track,width)
+		tracks.add(item,Rect2(a,mm(item.end)-a).abs().grow(width/2))
+	for item in data.vias:
+		vias.add(item,Rect2(mm(item.position),Vector2.ZERO).grow(float(item.size)/2e6))
+	for pad in data.padCenters:
+		pads.add(pad,Rect2(mm(pad.position),Vector2.ZERO))
+	dense=pads.items.size()+tracks.items.size()+vias.items.size()>=2000
 	var pts := PackedVector2Array()
 	for edge in data.preview3D.edges:
 		for p in edge.points: pts.append(mm(p))
 	for fp in data.footprints:
 		by_id[fp.id] = fp
-		bodies[fp.id] = body(fp)
+		var extent := body(fp)
+		bodies[fp.id]=extent
+		max_body_squared=maxf(max_body_squared,extent.length_squared())
+		var center := mm(fp.position)
+		var box := Rect2(center,Vector2.ZERO).grow(extent.length()+0.4)
+		if fp.has("reference") and fp.reference.visible:
+			box=box.expand(center+mm(fp.reference.local).rotated(-deg_to_rad(float(fp.angle))))
+		parts.add(fp,box)
 	if pts.is_empty():
 		for fp in data.footprints:
 			pts.append(mm(fp.position))
@@ -93,12 +168,17 @@ func update(data: Dictionary, rev: int, first: bool) -> void:
 	queue_redraw()
 
 func fit() -> void:
+	# Only a fit command changes the reference scale. Dock resizing moves the
+	# screen origin while preserving the board coordinate at the center.
+	base_scale=0.0
+	if size.x>118 and size.y>94:
+		base_scale=minf((size.x-118)/maxf(bounds.size.x,1),(size.y-94)/maxf(bounds.size.y,1))
 	zoom = 1
 	pan = Vector2.ZERO
-	queue_redraw()
+	clear_hover()
 
 func factor() -> float:
-	return maxf(0.01,minf((size.x-118)/maxf(bounds.size.x,1),(size.y-94)/maxf(bounds.size.y,1))) * zoom
+	return maxf(0.01,base_scale) * zoom
 
 func screen(p: Vector2) -> Vector2:
 	return size/2 + pan + (p-bounds.get_center())*factor()
@@ -110,7 +190,7 @@ func magnify(ratio: float, at: Vector2) -> void:
 	var fixed := world(at)
 	zoom = clampf(zoom*ratio,0.15,80)
 	pan += at - screen(fixed)
-	queue_redraw()
+	clear_hover()
 
 func visible_part(fp: Dictionary) -> bool:
 	if not layers.Footprints or not layers.get(fp.layer,true):
@@ -124,27 +204,22 @@ func show_copper(item: Dictionary) -> bool:
 		return layers.Tracks and layers.get(item.layer,false)
 	return layers.Vias and copper_layers.any(func(key): return layers[key])
 
-func collect_targets() -> void:
-	targets.clear()
-	if not snap_points:
-		return
-	for line in board.segments:
+func snapped_point(point: Vector2) -> Vector2:
+	var result := point.snapped(Vector2.ONE*grid_mm) if snap else point
+	if not snap_points or tool not in ["move","measure"]: return result
+	var radius := 9.0/factor()
+	var area := Rect2(point,Vector2.ZERO).grow(radius)
+	var targets := PackedVector2Array()
+	for line in tracks.query(area):
 		if show_copper(line):
 			targets.append(mm(line.start))
 			targets.append(mm(line.end))
-	for via in board.vias:
-		if show_copper(via):
-			targets.append(mm(via.position))
-	for fp in board.footprints:
-		if not visible_part(fp) or (dragging!="" and fp.id in selection):
-			continue
-		for pad in fp.pads:
-			if not filter_net or active_net=="" or pad.net==active_net:
-				targets.append(mm(fp.position)+mm(pad.local).rotated(-deg_to_rad(float(fp.angle))))
-
-func snapped_point(point: Vector2) -> Vector2:
-	var result := point.snapped(Vector2.ONE*grid_mm) if snap else point
-	var radius := 9.0/factor()
+	for via in vias.query(area):
+		if show_copper(via): targets.append(mm(via.position))
+	for pad in pads.query(area):
+		if dragging!="" and pad.footprint in selection: continue
+		if filter_net and active_net!="" and pad.net!=active_net: continue
+		if visible_part(by_id[pad.footprint]): targets.append(mm(pad.position))
 	for target in targets:
 		var distance := point.distance_to(target)
 		if distance<radius:
@@ -152,14 +227,52 @@ func snapped_point(point: Vector2) -> Vector2:
 			result=target
 	return result
 
+func part_at(point: Vector2) -> Dictionary:
+	var nearest := INF
+	var hit := {}
+	for fp in parts.query(Rect2(point,Vector2.ZERO)):
+		if not visible_part(fp): continue
+		var delta := (point-mm(fp.position)).rotated(deg_to_rad(float(fp.angle))).abs()
+		var limit: Vector2=bodies[fp.id]+Vector2.ONE*0.25
+		if delta.x<=limit.x and delta.y<=limit.y and delta.length_squared()<nearest:
+			nearest=delta.length_squared()
+			hit=fp
+	return hit
+
+func clear_hover() -> void:
+	hovered={}
+	hover_pad={}
+	queue_redraw()
+
+func hover_at(pos: Vector2) -> void:
+	var point := world(pos)
+	var hit := part_at(point) if tool!="copper" else {}
+	var pad := {}
+	if hit.is_empty():
+		if not tracks.items.is_empty() or not vias.items.is_empty(): hit=routing.copper_at(pos)
+	else:
+		var origin := mm(hit.position)
+		for item in hit.pads:
+			var diff := point-origin-mm(item.local).rotated(-deg_to_rad(float(hit.angle)))
+			var local := diff.rotated(deg_to_rad(float(item.angle))).abs()
+			var half := mm(item.size)*0.5
+			var radius := Batch.pad_radius(item,half*2)
+			if (local-half+Vector2.ONE*radius).max(Vector2.ZERO).length_squared()<=radius*radius:
+				pad=item
+				break
+	if hovered.get("id")==hit.get("id") and hover_pad.get("id")==pad.get("id"): return
+	hovered=hit
+	hover_pad=pad
+	hover_layer.queue_redraw()
+
 func cancel() -> void:
+	zoom_box = false
 	measuring = false
 	ruler.clear()
-	targets.clear()
 	marquee = false
 	dragging = ""
 	panning = false
-	queue_redraw()
+	clear_hover()
 
 func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 	if not movable:
@@ -168,7 +281,6 @@ func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 	start = pos
 	axis = constraint
 	dragging = fp.id
-	collect_targets()
 	drag_revision = revision
 	candidate = mm(fp.position)
 	grab = candidate - world(pos)
@@ -191,7 +303,7 @@ func _gui_input(event: InputEvent) -> void:
 			pan += event.relative
 		elif measuring:
 			ruler[1] = snapped_point(world(event.position))
-		elif marquee:
+		elif marquee or zoom_box:
 			finish = event.position
 		elif dragging != "":
 			if event.position.distance_to(start)<3:
@@ -204,13 +316,22 @@ func _gui_input(event: InputEvent) -> void:
 			if axis != 0:
 				candidate.y = pos.y
 		else:
+			if not board.is_empty() and tool in ["select","move"]: hover_at(event.position)
 			return
 		queue_redraw()
 		return
 	if not event is InputEventMouseButton:
 		return
 	if not event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]: return
 		panning = false
+		if zoom_box and event.button_index==MOUSE_BUTTON_RIGHT:
+			zoom_box=false
+			var rect := Rect2(start,event.position-start).abs()
+			if minf(rect.size.x,rect.size.y)>5:
+				frame_rect(Rect2(world(rect.position),rect.size/factor()),16)
+			queue_redraw()
+			return
 		if tool in ["zone","edge","silk"]:
 			if tool=="zone": zones.pointer(event)
 			elif tool=="silk": silk.pointer(event)
@@ -252,6 +373,13 @@ func _gui_input(event: InputEvent) -> void:
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		magnify(1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1/1.15,event.position)
 		return
+	clear_hover()
+	if zoom_box: return
+	if event.button_index==MOUSE_BUTTON_RIGHT and event.ctrl_pressed and tool in ["move","select"] and library.draft.is_empty() and dragging=="" and not marquee and not board.is_empty():
+		zoom_box=true
+		start=event.position
+		finish=start
+		return
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
 		return
@@ -271,7 +399,6 @@ func _gui_input(event: InputEvent) -> void:
 	if board.is_empty() or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if tool=="measure":
-		collect_targets()
 		var pt := snapped_point(world(event.position))
 		ruler = PackedVector2Array([pt,pt])
 		measuring = true
@@ -280,27 +407,17 @@ func _gui_input(event: InputEvent) -> void:
 	if not layers.Footprints:
 		return
 	additive = event.shift_pressed or event.ctrl_pressed or event.meta_pressed
-	if tool == "move" and movable and not additive:
-		for fp in board.footprints:
-			if fp.id == selected:
-				var v: Vector2 = event.position - screen(mm(fp.position))
-				if absf(v.y)<6 and v.x>8 and v.x<98:
-					begin_drag(fp,event.position,0)
-					return
-				if absf(v.x)<6 and v.y < -8 and v.y > -98:
-					begin_drag(fp,event.position,1)
-					return
-	var hit = null
-	var nearest := INF
-	for fp in board.footprints:
-		if not visible_part(fp):
-			continue
-		var distance := (world(event.position)-mm(fp.position)).rotated(deg_to_rad(float(fp.angle))).abs()
-		var limit: Vector2 = bodies[fp.id]+Vector2.ONE*0.25
-		if distance.x<=limit.x and distance.y<=limit.y and distance.length()<nearest:
-			nearest = distance.length()
-			hit = fp
-	if hit == null:
+	if tool == "move" and movable and not additive and by_id.has(selected):
+		var fp: Dictionary=by_id[selected]
+		var v: Vector2=event.position-screen(mm(fp.position))
+		if absf(v.y)<6 and v.x>8 and v.x<HANDLE+2:
+			begin_drag(fp,event.position,0)
+			return
+		if absf(v.x)<6 and v.y < -8 and v.y > -HANDLE-2:
+			begin_drag(fp,event.position,1)
+			return
+	var hit := part_at(world(event.position))
+	if hit.is_empty():
 		marquee = true
 		start = event.position
 		finish = start
@@ -317,11 +434,11 @@ func _gui_input(event: InputEvent) -> void:
 		if tool == "move":
 			begin_drag(hit,event.position)
 
-func outline(half_size: Vector2, pos: Vector2, angle: float, color: Color) -> void:
+func outline(half_size: Vector2, pos: Vector2, angle: float, color: Color, canvas: Control=self) -> void:
 	var extent := half_size*factor()+Vector2.ONE*4
-	draw_set_transform(pos,-deg_to_rad(angle))
-	draw_rect(Rect2(-extent,extent*2),color,false,2)
-	draw_set_transform(Vector2.ZERO)
+	canvas.draw_set_transform(pos,-deg_to_rad(angle))
+	canvas.draw_rect(Rect2(-extent,extent*2),color,false,2)
+	canvas.draw_set_transform(Vector2.ZERO)
 
 func draw_ruler() -> void:
 	if ruler.size()!=2:
@@ -340,58 +457,215 @@ func draw_ruler() -> void:
 	draw_rect(Rect2(origin,Vector2(width,24)),Color("15232a"))
 	draw_string(font,origin+Vector2(8,16),text,HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
 
-func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO,size),Color("202326"))
+# Hover and drafts are transient screen-space shapes.
+static func trace(canvas: Control, a: Vector2, b: Vector2, width: float, ink: Color) -> void:
+	var diameter := maxf(1,width)
+	if a!=b: canvas.draw_line(a,b,ink,diameter,true)
+	canvas.draw_circle(a,diameter*0.5,ink,true,-1,true)
+	if a!=b: canvas.draw_circle(b,diameter*0.5,ink,true,-1,true)
+
+func via_ring(loc: Vector2, diameter: float, drill: float, ink: Color) -> void:
+	draw_circle(loc,maxf(1,diameter*factor()/2),ink,true,-1,true)
+	draw_circle(loc,drill*factor()/2,BORE,true,-1,true)
+
+func copper_color(layer: String, net: String) -> Color:
+	return net_color(colors.get(layer,Color("a0afc0")),net)
+
+func net_color(ink: Color, net: String) -> Color:
+	if highlight=="": return ink
+	return ACTIVE if net==highlight else ink.darkened(0.48)
+
+func draw_grid(canvas: CanvasItem) -> void:
+	var step := factor()*grid_mm
+	if step<=0: return
+	while step<13: step*=2
+	var origin := draw_bounds.position+(screen(Vector2.ZERO)-draw_bounds.position).posmod(step)
+	var dots := PackedVector2Array()
+	for i in range(ceili(draw_bounds.size.x/step)):
+		var x := origin.x+i*step
+		for j in range(ceili(draw_bounds.size.y/step)):
+			var y := origin.y+j*step
+			dots.append(Vector2(x,y))
+			dots.append(Vector2(x+1.4,y))
+	if not dots.is_empty(): canvas.draw_multiline(dots,Color("42536a"),1.4)
+
+func build_copper() -> void:
+	batches.clear()
+	for key in copper_layers: batches[key]=Copper.new()
+	for item in board.segments:
+		if show_copper(item):
+			batches[item.layer].track(mm(item.start),mm(item.end),float(item.width)/1e6,copper_color(item.layer,item.net))
+	for arc in board.preview3D.arcs:
+		if not show_copper(arc): continue
+		var path := Batch.arc(mm(arc.points[0]),mm(arc.points[1]),mm(arc.points[2]))
+		for i in range(1,path.size()):
+			batches[arc.layer].track(path[i-1],path[i],float(arc.width)/1e6,copper_color(arc.layer,arc.net))
+	var rings := Copper.new()
+	batches.Vias=rings
+	for via in board.vias:
+		if not show_copper(via): continue
+		var p := mm(via.position)
+		var outer := float(via.size)/1e6
+		var bore := float(via.drill)/1e6
+		rings.shape(p,Vector2.ONE*outer,0,net_color(Color("e9b767"),via.net),outer/2,2)
+		rings.shape(p,Vector2.ONE*bore,0,BORE,bore/2)
+	for batch in batches.values(): batch.upload()
+
+func build_pads() -> void:
+	var lands := Copper.new()
+	batches.Pads=lands
+	if not layers.Footprints: return
+	for fp in board.footprints:
+		if not moving.is_empty() and fp.id in selection: continue
+		var center := mm(fp.position)
+		var angle := -deg_to_rad(float(fp.angle))
+		for pad in fp.pads:
+			if not show_pad(pad,layers.get(fp.layer,true)): continue
+			var loc := center+mm(pad.local).rotated(angle)
+			var rotation := -deg_to_rad(float(pad.angle))
+			var span := mm(pad.size)
+			if pad.kind!="np_thru_hole":
+				lands.shape(loc,span,rotation,pad_color(fp,pad),Batch.pad_radius(pad,span))
+			if pad.drillSize!=null:
+				var drill := mm(pad.drillSize)
+				lands.shape(loc,drill,rotation,BORE,minf(drill.x,drill.y)/2)
+	lands.upload()
+
+func prepare_copper(delta: Vector2) -> void:
+	var style := [colors,highlight,active_net if filter_net else "",layers.Tracks,layers.Vias,layers.Footprints]
+	for key in copper_layers: style.append(layers[key])
+	if copper_style!=style:
+		copper_style=style.duplicate(true)
+		build_copper()
+	# Exclude moving pads once per drag, then only redraw the moving selection.
+	var ids := [] if delta==Vector2.ZERO else selection.keys()
+	if not batches.has("Pads") or moving!=ids:
+		moving=ids
+		build_pads()
+
+func draw_base(canvas: CanvasItem) -> void:
+	canvas.draw_rect(draw_bounds,BACKGROUND)
+	edges.draw_board(canvas)
+	if show_grid: draw_grid(canvas)
+	zones.draw_fills(canvas)
+	var order := copper_layers.duplicate()
+	order.reverse()
+	if routing.visible and routing.layer.selected>=0:
+		var active: String=routing.layer.get_item_text(routing.layer.selected)
+		order.erase(active)
+		order.append(active)
 	var k := factor()
-	if show_grid:
-		var step := k*grid_mm
-		while step < 13:
-			step *= 2
-		var zero := screen(Vector2.ZERO)
-		for i in range(ceili(size.x/step)+1):
-			var x := fposmod(zero.x,step)+i*step
-			draw_line(Vector2(x,0),Vector2(x,size.y),Color("303438"))
-		for i in range(ceili(size.y/step)+1):
-			var y := fposmod(zero.y,step)+i*step
-			draw_line(Vector2(0,y),Vector2(size.x,y),Color("303438"))
+	var labels := {}
+	if layers.Tracks and layers["Net labels"] and max_track*k>=12:
+		for item in tracks.query(visible_area(100)):
+			if float(item.width)*k/1e6>=12 and show_copper(item):
+				labels.get_or_add(item.layer,[]).append(item)
+	for key in order+["Vias","Pads"]:
+		var batch: Copper=batches[key]
+		if not batch.instance_count: continue
+		canvas.draw_set_transform(screen(Vector2.ZERO),0,Vector2.ONE*k)
+		canvas.draw_multimesh(batch,null)
+		canvas.draw_set_transform(Vector2.ZERO)
+		for item in labels.get(key,[]):
+			var a := screen(mm(item.start))
+			var b := screen(mm(item.end))
+			var mid := (a+b)/2
+			if not draw_bounds.grow(100).has_point(mid) or not part_at(world(mid)).is_empty(): continue
+			var width := float(item.width)*k/1e6
+			var span := Vector2(a.distance_to(b)-maxf(width*2,k*1.6),width)
+			copper_label(net_names.get(item.net,""),mid,(b-a).angle(),span,copper_color(key,item.net),canvas)
+
+	if layers.Footprints: draw_bodies(canvas)
+
+# Keep a border of board pixels around the view. Only a change of content,
+# scale or coverage needs another render. Selection and tools stay live.
+func backdrop() -> void:
+	var scale_px := get_screen_transform().get_scale()
+	var pixels := (size*scale_px).ceil()
+	var editing: bool=zones.visible or silk.visible or routing.visible or dragging!=""
+	if not dense or editing or pixels.x*pixels.y>MAX_RASTER_PIXELS or DisplayServer.get_name()=="headless":
+		raster_style.clear()
+		draw_bounds=Rect2(Vector2.ZERO,size)
+		draw_base(self)
+		return
+	if not base_image:
+		base_image=SubViewport.new()
+		base_image.disable_3d=true
+		add_child(base_image)
+		var canvas := Node2D.new()
+		canvas.material=material
+		base_image.add_child(canvas)
+		canvas.draw.connect(draw_base.bind(canvas))
+	# The pad batch changes with the copper colors, highlight and net filter.
+	var style := [factor(),scale_px,batches.Pads,layers,selection,show_grid,grid_mm,
+			zones.hidden_nets,zones.levels,zones.default_alpha]
+	var center := size/2+pan
+	var offset := ((center-raster_origin)*scale_px).round()
+	var cached := Rect2(offset,Vector2(base_image.size))
+	var same := raster_style==style
+	if not same or not cached.encloses(Rect2(Vector2.ZERO,pixels)):
+		var border := Vector2.ONE*RASTER_BORDER
+		var target := pixels+border*2
+		if target.x*target.y>MAX_RASTER_PIXELS:
+			border=Vector2.ZERO
+			target=pixels
+		# Bias the next image along a continuous pan, keeping room to reverse.
+		var travel := cached.get_center()-pixels/2 if same else Vector2.ZERO
+		offset=-border-travel.clamp(-border*0.75,border*0.75).round()
+		raster_style=style.duplicate(true)
+		base_image.size=Vector2i(target).max(Vector2i(2,2))
+		raster_origin=center-offset/scale_px
+		draw_bounds=Rect2(offset/scale_px,target/scale_px)
+		base_image.canvas_transform=Transform2D(0,scale_px,0,-offset)
+		base_image.get_child(0).queue_redraw()
+		base_image.render_target_update_mode=SubViewport.UPDATE_ONCE
+	draw_texture_rect(base_image.get_texture(),Rect2(offset/scale_px,Vector2(base_image.size)/scale_px),false)
+
+func _draw() -> void:
 	if board.is_empty():
+		draw_rect(Rect2(Vector2.ZERO,size),BACKGROUND)
 		draw_string(get_theme_default_font(),size/2-Vector2(105,0),"Open a KiCad 9 board   ·   Ctrl+O")
 		return
 	highlight=guides.highlighted_net()
-	edges.draw_board()
-	zones.draw_fills()
-	for line in board.segments:
-		if not show_copper(line):
-			continue
-		var c: Color = colors[line.layer]
-		if line.net == highlight and highlight != "":
-			c = Color("f9cf58")
-		draw_line(screen(mm(line.start)),screen(mm(line.end)),c,maxf(1,float(line.width)*k/1e6),true)
-	for via in board.vias:
-		if not show_copper(via):
-			continue
-		var loc := screen(mm(via.position))
-		draw_circle(loc,float(via.size)*k/2e6,Color("ff933b") if highlight!="" and via.net==highlight else Color("dfb86a"))
-		draw_circle(loc,float(via.drill)*k/2e6,Color("172729"))
-	if not layers.Footprints:
-		guides.draw_links(Vector2.ZERO)
-		draw_ruler()
-		routing.draw_overlay()
-		guides.draw_clearance()
-		edges.overlay()
-		silk.overlay()
-		library.overlay()
-		zones.draw_outline()
-		draw_drc()
-		return
-	var delta := Vector2.ZERO
-	if dragging != "":
-		delta = candidate-mm(by_id[dragging].position)
-	for fp in board.footprints:
-		if visible_part(fp):
-			draw_part(fp,mm(fp.position)+(delta if fp.id in selection else Vector2.ZERO))
+	var delta := candidate-mm(by_id[dragging].position) if dragging!="" else Vector2.ZERO
+	prepare_copper(delta)
+	backdrop()
+	if layers.Footprints: draw_selection(delta)
+	if marquee or zoom_box:
+		var box := Rect2(start,finish-start).abs()
+		draw_rect(box,Color("559de83b"))
+		draw_rect(box,Color("73baff"),false,1)
+	guides.draw_links(delta)
+	draw_ruler()
+	routing.draw_overlay()
+	guides.draw_clearance()
+	edges.overlay()
+	silk.overlay()
+	library.overlay()
+	zones.draw_outline()
+	draw_drc()
+	draw_hud()
+
+func visible_area(margin: float) -> Rect2:
+	return Rect2(world(draw_bounds.position),draw_bounds.size/factor()).grow(margin/factor())
+
+func draw_bodies(canvas: CanvasItem) -> void:
+	var area := visible_area(50)
+	# Below the detail threshold the pad batch is the entire footprint.
+	var minimum := 0.0 if silk.visible else DETAIL_PX_SQUARED/(factor()*factor())
+	var visible_bodies := parts.query(area) if max_body_squared>=minimum else []
+	for fp in visible_bodies:
+		var extent: Vector2=bodies[fp.id]
+		if extent.length_squared()<minimum or fp.id in selection: continue
+		var center := mm(fp.position)
+		if not area.grow(extent.length()).has_point(center):
+			if not silk.items.has(fp.id) or not area.has_point(mm(silk.items[fp.id].position)): continue
+		draw_part(fp,center,false,canvas)
+
+func draw_selection(delta: Vector2) -> void:
 	for id in selection:
 		var fp: Dictionary = by_id[id]
+		draw_part(fp,mm(fp.position)+delta,not moving.is_empty())
 		var ink := Color("ffa646") if id==selected else Color("7cbcff")
 		outline(bodies[id],screen(mm(fp.position)+delta),float(fp.angle),ink)
 	for id in proposed:
@@ -402,26 +676,71 @@ func _draw() -> void:
 			draw_dashed_line(from,dest,Color("83f1ff"),1.5,5)
 			draw_circle(dest,3,Color("7cecff"))
 		outline(bodies[id],dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
-	if marquee:
-		var box := Rect2(start,finish-start).abs()
-		draw_rect(box,Color("559de83b"))
-		draw_rect(box,Color("73baff"),false,1)
-	elif tool == "move" and movable and proposed.is_empty():
+	if not marquee and not zoom_box and tool == "move" and movable and proposed.is_empty():
 		var pos := screen(mm(by_id[selected].position)+delta)
 		for direction in [Vector2.RIGHT,Vector2.UP]:
-			var c := Color("ff6253") if direction == Vector2.RIGHT else Color("9adb4e")
-			draw_line(pos,pos+direction*80,c,3)
-			draw_colored_polygon([pos+direction*96,pos+direction*78+direction.orthogonal()*6,pos+direction*78-direction.orthogonal()*6],c)
+			var c := Color("ff846d") if direction==Vector2.RIGHT else Color("9adb4e")
+			var base: Vector2=pos+direction*(HANDLE-12)
+			draw_line(pos,base,BACKGROUND,4,true)
+			draw_line(pos,base,c,2,true)
+			draw_colored_polygon([pos+direction*HANDLE,base+direction.orthogonal()*4,base-direction.orthogonal()*4],c)
 		draw_rect(Rect2(pos-Vector2(5,5),Vector2(10,10)),Color("70a4ea"))
-	guides.draw_links(delta)
-	draw_ruler()
-	routing.draw_overlay()
-	guides.draw_clearance()
-	edges.overlay()
-	silk.overlay()
-	library.overlay()
-	zones.draw_outline()
-	draw_drc()
+
+func draw_hud() -> void:
+	var ink := Color("83e4fa")
+	var font := get_theme_default_font()
+	# Use a readable 1, 2, 5 sequence without covering more than 110 px.
+	var span := 110.0/factor()
+	var unit := pow(10.0,floor(log(span)/log(10.0)))
+	var length := unit*(5 if span>=unit*5 else 2 if span>=unit*2 else 1)
+	var p := Vector2(14,size.y-14)
+	var end := p+Vector2(length*factor(),0)
+	draw_line(p,end,ink,2)
+	for tick in [p,end]: draw_line(tick,tick-Vector2(0,5),ink,2)
+	var caption := "%s mm   ·   %d%%" % [str(length),roundi(zoom*100)]
+	draw_string_outline(font,p-Vector2(0,9),caption,HORIZONTAL_ALIGNMENT_LEFT,-1,12,4,Color("15232a"))
+	draw_string(font,p-Vector2(0,9),caption,HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
+	var x := size.x-12
+	for i in range(copper_layers.size()-1,-1,-1):
+		var key: String=copper_layers[i]
+		if not layers[key] or x<180: continue
+		x-=62
+		draw_rect(Rect2(x,size.y-33,60,22),Color("10161ff2"))
+		draw_rect(Rect2(x+5,size.y-27,10,10),colors[key])
+		draw_string(font,Vector2(x+19,size.y-18),key,HORIZONTAL_ALIGNMENT_LEFT,41,11,Color("d4dfed"))
+	hover_layer.queue_redraw()
+
+func draw_hover() -> void:
+	if hovered.is_empty(): return
+	var ink := Color("83e4fa")
+	var font := get_theme_default_font()
+	var caption := ""
+	var item := hovered
+	if item.has("pads"):
+		if not visible_part(item): return
+		caption=item.ref+"  ·  "+item.value+"  ·  "+item.layer
+		if hover_pad.is_empty():
+			outline(bodies[item.id],screen(mm(item.position)),float(item.angle),ink,hover_layer)
+		else:
+			var loc := mm(item.position)+mm(hover_pad.local).rotated(-deg_to_rad(float(item.angle)))
+			item=hover_pad
+			var span := mm(item.size)*factor()
+			var rim := Batch.rounded(screen(loc),span+Vector2(5,5),Batch.pad_radius(item,span)+2.5,-deg_to_rad(float(item.angle)),10)
+			rim.append(rim[0])
+			hover_layer.draw_polyline(rim,ink,2,true)
+			caption+="  ·  Pad "+item.number
+	elif not show_copper(item): return
+	elif item.kind=="via":
+		hover_layer.draw_circle(screen(mm(item.position)),float(item.size)*factor()/2e6+3,ink,false,2,true)
+		caption="Via  ·  %s mm" % str(float(item.size)/1e6)
+	else:
+		trace(hover_layer,screen(mm(item.start)),screen(mm(item.end)),float(item.width)*factor()/1e6+2,ink)
+		caption="Track  ·  %s  ·  %s mm" % [item.layer,str(float(item.width)/1e6)]
+	if item.has("net"):
+		caption+="  ·  "+(net_names.get(item.net,"") if item.net not in ["0",""] else "No net")
+	var w := minf(size.x-16,font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+16)
+	hover_layer.draw_rect(Rect2(8,8,w,23),Color("16252fee"))
+	hover_layer.draw_string(font,Vector2(16,24),caption,HORIZONTAL_ALIGNMENT_LEFT,w-12,12,ink)
 
 func locate(points: PackedVector2Array, color: Color, caption: String) -> void:
 	drc_points=points
@@ -433,10 +752,31 @@ func frame_points(points: PackedVector2Array, detail: bool) -> void:
 	var box := Rect2(points[0],Vector2.ZERO)
 	for p in points: box=box.expand(p)
 	var close_up := detail and box.size.length()<1.0
-	var scale := minf((size.x-128)/maxf(7 if close_up else 25,box.size.x),(size.y-128)/maxf(4 if close_up else 15,box.size.y))
-	zoom=clampf(scale/(factor()/zoom),0.15,80)
+	frame_rect(box,64,Vector2(7,4) if close_up else Vector2(25,15))
+
+func focus_selection() -> void:
+	var item: Dictionary=routing.chosen
+	if not item.is_empty():
+		if item.kind=="via": frame_points([mm(item.position)],true)
+		else: frame_rect(Rect2(mm(item.start),mm(item.end)-mm(item.start)).abs())
+		return
+	if selection.is_empty():
+		fit()
+		return
+	var box := Rect2(mm(by_id[selected].position),Vector2.ZERO)
+	for id in selection:
+		var fp: Dictionary=by_id[id]
+		var half: Vector2=bodies[id]
+		var angle := -deg_to_rad(float(fp.angle))
+		var r := Vector2(half.x,0).rotated(angle).abs()+Vector2(0,half.y).rotated(angle).abs()
+		box=box.merge(Rect2(mm(fp.position)-r,r*2))
+	frame_rect(box)
+
+func frame_rect(box: Rect2, margin := 48, minimum := Vector2(2,2)) -> void:
+	var ratio := (size-Vector2.ONE*margin*2)/box.size.max(minimum)
+	zoom=clampf(minf(ratio.x,ratio.y)/(factor()/zoom),0.15,80)
 	pan=(bounds.get_center()-box.get_center())*factor()
-	queue_redraw()
+	clear_hover()
 
 func draw_drc() -> void:
 	if drc_points.is_empty(): return
@@ -465,62 +805,87 @@ func draw_drc() -> void:
 	draw_string(font,pos+Vector2(8,16),label,HORIZONTAL_ALIGNMENT_LEFT,-1,13,drc_color)
 
 
-func draw_part(fp: Dictionary, point: Vector2) -> void:
+func copper_label(text: String, at: Vector2, angle: float, span: Vector2, ink: Color, canvas: CanvasItem=self) -> void:
+	if text.is_empty(): return
+	var font := get_theme_default_font()
+	var px := clampi(int(span.y*0.65),10,14)
+	var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
+	if width+5>span.x: return
+	canvas.draw_set_transform(at,wrapf(angle,-PI/2,PI/2))
+	var fg := Color("14151b") if ink.get_luminance()>0.29 else Color.WHITE
+	canvas.draw_string(font,Vector2(-width/2,(font.get_ascent(px)-font.get_descent(px))/2),text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,fg)
+	canvas.draw_set_transform(Vector2.ZERO)
+
+static func pad_shape(canvas: Control, span: Vector2, radius: float, ink: Color) -> void:
+	if radius<=0: canvas.draw_rect(Rect2(-span/2,span),ink)
+	elif is_equal_approx(span.x,span.y) and is_equal_approx(radius,span.x/2):
+		canvas.draw_circle(Vector2.ZERO,radius,ink,true,-1,true)
+	else:
+		var rim := Batch.rounded(Vector2.ZERO,span,radius,0,clampi(ceili(sqrt(radius)*1.6),3,32))
+		canvas.draw_colored_polygon(rim,ink)
+		rim.append(rim[0])
+		canvas.draw_polyline(rim,ink,1,true)
+
+static func paint_pad(canvas: Control, pad: Dictionary, span: Vector2, k: float, ink: Color) -> void:
+	if pad.kind!="np_thru_hole":
+		pad_shape(canvas,span,Batch.pad_radius(pad,span),ink)
+	if pad.drillSize!=null:
+		var drill := mm(pad.drillSize)*k
+		pad_shape(canvas,drill,minf(drill.x,drill.y)/2,BORE)
+
+func show_pad(pad: Dictionary, visible_side: bool) -> bool:
+	if filter_net and active_net!="" and pad.net!=active_net: return false
+	return visible_side or (pad.drillSize!=null and copper_layers.any(func(key): return layers[key]))
+
+func pad_color(fp: Dictionary, pad: Dictionary) -> Color:
+	var ink := net_color(Color("f3c66f"),pad.net) if pad.kind=="thru_hole" else copper_color(fp.layer,pad.net)
+	return ink.lightened(0.12)
+
+func draw_part(fp: Dictionary, point: Vector2, draft := true, canvas: CanvasItem=self) -> void:
+	var visible_side: bool=layers.get(fp.layer,true)
+	if not draft and not visible_part(fp): return
 	var k := factor()
 	var pt := screen(point)
 	var angle := -deg_to_rad(float(fp.angle))
 	var extent: Vector2 = (bodies[fp.id] if bodies.has(fp.id) else body(fp))*k
-	var header: bool = not fp.pads.is_empty() and fp.pads[0].kind == "thru_hole"
-	draw_set_transform(pt,angle)
-	if not header:
-		var package_size := extent*0.79
-		var color := Color("282c30")
-		if fp.ref.begins_with("C"):
-			color = Color("b19268")
-		if fp.ref.begins_with("Y") or fp.ref.begins_with("J"):
-			color = Color("adb6ba")
-		draw_rect(Rect2(-package_size+Vector2(2,3),package_size*2),Color("00000044"))
-		draw_rect(Rect2(-package_size,package_size*2),color)
-		if fp.ref.begins_with("U"):
-			draw_circle(-package_size*Vector2(0.73,-0.73 if fp.layer=="B.Cu" else 0.73),minf(3,k*0.2),Color("131519"))
-		if fp.ref.begins_with("J"):
-			for s in [-1,1]:
-				var slot := Vector2(0,s*package_size.y*0.6)
-				draw_rect(Rect2(slot-package_size*Vector2(0.57,0.1),package_size*Vector2(1.14,0.2)),Color("636f72"))
-		if fp.ref.begins_with("D"):
-			draw_rect(Rect2(-package_size*0.8,package_size*1.6),Color("b2f77b"))
-		draw_rect(Rect2(-package_size,package_size*2),Color("687075"),false,1)
-		if fp.ref.begins_with("SW"):
-			draw_circle(Vector2.ZERO,package_size.y*0.85,Color("101214"))
-		if package_size.x>42 and package_size.y>24:
-			draw_string(get_theme_default_font(),Vector2(-package_size.x+4,17),fp.value,HORIZONTAL_ALIGNMENT_CENTER,package_size.x*2-8,10,Color("aab1b6"))
+	var tiny: bool = draft and extent.length_squared()<DETAIL_PX_SQUARED and fp.id not in selection and not silk.visible
+	# A light placement envelope leaves routes under the package visible.
+	if visible_side and not tiny and not fp.pads.is_empty():
+		canvas.draw_set_transform(pt,angle)
+		canvas.draw_rect(Rect2(-extent,extent*2).grow(2),Color("75c5c891" if fp.layer=="F.Cu" else "ac98db91"),false,1,true)
+		canvas.draw_set_transform(Vector2.ZERO)
+	var clip := Rect2(Vector2.ZERO,size) if canvas==self else draw_bounds
 	for pad in fp.pads:
+		var span := mm(pad.size)*k
+		var show_label: bool=pad.drillSize==null and minf(span.x,span.y)>=12
+		if not draft and not show_label: continue
+		if not show_pad(pad,visible_side): continue
 		var loc := pt+mm(pad.local).rotated(angle)*k
-		var wh := mm(pad.size)*k
-		draw_set_transform(loc,-deg_to_rad(float(pad.angle)))
-		var ink := Color("f3cd7c") if header else Color("dec896")
-		if fp.layer=="B.Cu" and not header:
-			ink = Color("74b0ff")
-		if highlight != "" and pad.net == highlight:
-			ink = Color("ff743b")
-		if pad.shape=="circle":
-			draw_circle(Vector2.ZERO,wh.x/2,ink,true,-1,true)
-		else:
-			draw_rect(Rect2(-wh/2,wh),ink)
-			if fp.pads.size()>4 and pad.net!=highlight:
-				draw_rect(Rect2(-wh*0.4,wh*0.8),Color("b6d4ff") if fp.layer=="B.Cu" else Color("e8e6d9"))
-		if pad.kind == "thru_hole":
-			draw_circle(Vector2.ZERO,wh.x*0.28,Color("202326"))
-	draw_set_transform(Vector2.ZERO)
+		if not clip.grow(span.length()/2+2).has_point(loc): continue
+		var rotation := -deg_to_rad(float(pad.angle))
+		var ink := pad_color(fp,pad)
+		if draft:
+			draw_set_transform(loc,rotation)
+			paint_pad(self,pad,span,k,ink)
+			draw_set_transform(Vector2.ZERO)
+		if show_label:
+			if span.y>span.x:
+				span=Vector2(span.y,span.x)
+				rotation+=PI/2
+			var text: String=pad.number
+			var net: String=net_names.get(pad.net,"")
+			if layers["Net labels"] and net!="" and span.x>=(text.length()+net.length()+2)*10: text+="  "+net
+			copper_label(text,loc,rotation,span,ink,canvas)
+	if tiny or not visible_side: return
 	if layers.References and fp.has("reference") and silk.items.has(fp.id):
 		if layers[fp.reference.layer] and (not silk.visible or fp.id!=silk.selected):
 			var label: Dictionary=silk.items[fp.id]
-			var shift := Vector2i(((point-mm(fp.position))*1e6).round())
-			silk.paint(label,[Vector2i(int(label.position[0]),int(label.position[1]))+shift],Color("edf1e7") if label.layer=="F.SilkS" else Color("95c9ff"))
+			var at := screen(mm(label.position)+(point-mm(fp.position)))
+			silk.paint_text(canvas,label,at,Color("edf1e7") if label.layer=="F.SilkS" else Color("95c9ff"))
 	elif layers.References:
 		var caption: String = fp.ref + (" [B]" if fp.layer=="B.Cu" else "") + (" [L]" if fp.locked else "")
 		var label_pos := pt+Vector2(-40,-absf(sin(angle))*extent.x-absf(cos(angle))*extent.y-7)
 		if fp.id==selected and movable and tool=="move":
 			label_pos.x+=20
-		draw_string_outline(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,3,Color("143931"))
-		draw_string(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,Color("edf1e7"))
+		canvas.draw_string_outline(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,3,BACKGROUND)
+		canvas.draw_string(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,Color("edf1e7"))

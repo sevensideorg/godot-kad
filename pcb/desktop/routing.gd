@@ -304,7 +304,8 @@ func nearest(pos: Vector2) -> void:
 	cursor=Vector2i(roundi(p.x*1e6/unit)*unit,roundi(p.y*1e6/unit)*unit)
 	var best := 8.0
 	var side := layer.get_item_text(layer.selected)
-	for pad in view.board.padCenters:
+	var area := Rect2(p,Vector2.ZERO).grow(best/view.factor())
+	for pad in view.pads.query(area):
 		if not view.layers.Footprints or (mode!="via" and side not in pad.layers and "*.Cu" not in pad.layers and not (side in ["F.Cu","B.Cu"] and "F&B.Cu" in pad.layers)):
 			continue
 		if view.filter_net and view.active_net!="" and pad.net!=view.active_net: continue
@@ -314,7 +315,7 @@ func nearest(pos: Vector2) -> void:
 			best=d
 			cursor=loc
 			hit_net=pad.net
-	for via in view.board.vias:
+	for via in view.vias.query(area):
 		if not view.show_copper(via): continue
 		var loc := point(via.position)
 		var d := screen(loc).distance_to(pos)
@@ -322,7 +323,7 @@ func nearest(pos: Vector2) -> void:
 			best=d
 			cursor=loc
 			hit_net=via.net
-	for segment in view.board.segments:
+	for segment in view.tracks.query(area):
 		if (mode!="via" and segment.layer!=side) or not view.show_copper(segment): continue
 		for pair in [segment.start,segment.end]:
 			var loc := point(pair)
@@ -411,27 +412,32 @@ func finish() -> void:
 	if not ops.is_empty():
 		submit.emit(ops,base)
 
-func select_at(pos: Vector2) -> void:
-	chosen={}
-	drag_handle=""
-	drag_start=pos
-	connected.clear()
-	base=view.revision
+func copper_at(pos: Vector2) -> Dictionary:
+	var hit := {}
+	var area := Rect2(view.world(pos),Vector2.ZERO).grow(5/view.factor())
 	var best := INF
-	for item in view.board.vias:
+	for item in view.vias.query(area):
 		if not view.show_copper(item): continue
 		var d := screen(point(item.position)).distance_to(pos)
 		if d<=maxf(5,float(item.size)*view.factor()/2e6+2) and d<best:
 			best=d
-			chosen=item
-	if chosen.is_empty():
-		for item in view.board.segments:
+			hit=item
+	if hit.is_empty():
+		for item in view.tracks.query(area):
 			if not view.show_copper(item): continue
 			var close := Geometry2D.get_closest_point_to_segment(pos,screen(point(item.start)),screen(point(item.end)))
 			var d := pos.distance_to(close)
 			if d<=maxf(4,float(item.width)*view.factor()/2e6+2) and d<best:
 				best=d
-				chosen=item
+				hit=item
+	return hit
+
+func select_at(pos: Vector2) -> void:
+	drag_handle=""
+	drag_start=pos
+	connected.clear()
+	base=view.revision
+	chosen=copper_at(pos)
 	if not chosen.is_empty():
 		editing_via=chosen.kind=="via"
 		net.select(maxi(net_ids.find(chosen.net),0))
@@ -495,7 +501,9 @@ func drag_end(pos: Vector2) -> void:
 
 func pointer(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
-		if mode=="copper": drag_end(event.position)
+		if mode=="copper":
+			if drag_handle.is_empty(): view.hover_at(event.position)
+			else: drag_end(event.position)
 		else: nearest(event.position)
 		return
 	if not event is InputEventMouseButton: return
@@ -522,24 +530,17 @@ func pointer(event: InputEvent) -> void:
 		extend_route(false)
 
 func draw_line_preview(a: Vector2, b: Vector2, width: float, ink: Color) -> void:
-	var r := maxf(1.3,width*view.factor()/2)
-	view.draw_line(a,b,ink,2*r,true)
-	view.draw_circle(a,r,ink)
-	view.draw_circle(b,r,ink)
+	view.trace(view,a,b,width*view.factor(),ink)
 
 func ink(index: int) -> Color:
 	return view.colors[layer.get_item_text(index)].lightened(0.2)
-
-func draw_via(loc: Vector2, size_mm: float, drill: float, ink: Color) -> void:
-	view.draw_circle(loc,maxf(4,size_mm*view.factor()/2),ink)
-	view.draw_circle(loc,maxf(1.4,drill*view.factor()/2),Color("152632"))
 
 func draw_overlay() -> void:
 	for change in preview:
 		var item: Dictionary=change.afterCopper if change.afterCopper!=null else change.beforeCopper
 		var ink := Color("ff7265") if change.afterCopper==null else Color("62e5ff")
 		if item.kind=="via":
-			draw_via(screen(point(item.position)),float(item.size)/1e6,float(item.drill)/1e6,ink)
+			view.via_ring(screen(point(item.position)),float(item.size)/1e6,float(item.drill)/1e6,ink)
 		else:
 			draw_line_preview(screen(point(item.start)),screen(point(item.end)),float(item.width)/1e6,ink)
 	if not visible or view.board.is_empty(): return
@@ -551,7 +552,7 @@ func draw_overlay() -> void:
 					if view.show_copper(line):
 						var fixed: Array=line.end if line.start==chosen.position else line.start
 						draw_line_preview(screen(point(fixed)),a,float(line.width)/1e6,view.colors[line.layer])
-			draw_via(a,clampf(fields.size.text.to_float(),0.01,20),clampf(fields.drill.text.to_float(),0.01,20),Color("ffc865"))
+			view.via_ring(a,clampf(fields.size.text.to_float(),0.01,20),clampf(fields.drill.text.to_float(),0.01,20),Color("ffc865"))
 			view.draw_circle(screen(point(chosen.position)),float(chosen.size)*view.factor()/2e6+4,Color("ffb242"),false,2,true)
 		else:
 			var b := screen(edit_point("end_"))
@@ -569,7 +570,7 @@ func draw_overlay() -> void:
 			draw_line_preview(start,screen(p),width,ink(previous.layer))
 			start=screen(p)
 		if steps[i].via:
-			draw_via(start,diameter,drill,Color("ffd06e"))
+			view.via_ring(start,diameter,drill,Color("ffd06e"))
 	if not hover: return
 	var loc := screen(cursor)
 	if not steps.is_empty():
@@ -577,7 +578,7 @@ func draw_overlay() -> void:
 		for p in path(steps.back().at,cursor,bend.selected):
 			draw_line_preview(start,screen(p),width,ink(layer.selected).lightened(0.3))
 			start=screen(p)
-	if mode=="via": draw_via(loc,diameter,drill,Color("ffd06e"))
+	if mode=="via": view.via_ring(loc,diameter,drill,Color("ffd06e"))
 	view.draw_circle(loc,7,Color("ff8369") if hit_net!="" and net_id()!="" and net_id()!=hit_net else Color("fff5c5"),false,1.5,true)
 	view.draw_line(loc-Vector2(11,0),loc+Vector2(11,0),Color.WHITE)
 	view.draw_line(loc-Vector2(0,11),loc+Vector2(0,11),Color.WHITE)

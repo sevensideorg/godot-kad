@@ -54,7 +54,14 @@ func run() -> void:
 	var model=preview.assembly
 	check(model.packages.size()==15 and model.holes.size()==70,"packages and through holes")
 	check(not model.fallback and model.bounds.size==Vector2(72,40) and model.thickness==1.6,"dimensions")
-	preview.preset(Vector2(0,90))
+	# Use the same face hit test as a click on the projected cube.
+	preview.preset(preview.Cube.ISO)
+	var face := InputEventMouseButton.new()
+	face.button_index=MOUSE_BUTTON_LEFT
+	face.pressed=true
+	face.position=preview.cube.project(Vector3.UP)
+	preview.cube._gui_input(face)
+	check(preview.angles==Vector2(0,90),"cube top view")
 	var center: Vector2=preview.overlay.size/2
 	check(preview.pick(center)==id,"front selection")
 	editor.set_selection([])
@@ -75,6 +82,13 @@ func run() -> void:
 	var before: Vector3=preview.camera.project_position(mouse.position,preview.radius*2)
 	preview.pointer(mouse)
 	check(preview.camera.size<old_size and before.is_equal_approx(preview.camera.project_position(mouse.position,preview.radius*2)),"zoom at pointer")
+	preview.toggle_projection()
+	check(preview.camera.projection==Camera3D.PROJECTION_PERSPECTIVE and preview.pick(center)==id,"perspective picking")
+	var anchor: Vector3=preview.camera.project_position(mouse.position,preview.camera.position.distance_to(preview.target))
+	preview.pointer(mouse)
+	check(preview.camera.unproject_position(anchor).distance_to(mouse.position)<0.01,"perspective cursor zoom")
+	var selected: Vector3=model.packages[id].pose*model.packages[id].box.get_center()
+	var projected: Vector2=preview.camera.unproject_position(selected)
 	for btn in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
 		var last: Vector3=preview.target
 		mouse.button_index=btn
@@ -87,6 +101,18 @@ func run() -> void:
 		mouse.pressed=false
 		preview.pointer(mouse)
 		check(preview.angles.y<90 if btn==MOUSE_BUTTON_LEFT else preview.target!=last,"orbit and pan")
+		if btn==MOUSE_BUTTON_LEFT:
+			check(preview.camera.unproject_position(selected).distance_to(projected)<0.01,"orbit around selection")
+	var saved: Vector3=preview.target
+	var ratio: float=preview.camera.size/preview.overlay.size.y
+	editor.docks.maximize(editor.docks.groups.Workspace)
+	await process_frame
+	await process_frame
+	check(saved==preview.target and is_equal_approx(ratio,preview.camera.size/preview.overlay.size.y),"preserve zoom and pan on resize")
+	editor.docks.maximize(null)
+	await process_frame
+	await process_frame
+	preview.toggle_projection()
 	preview.lift.value=5.5
 	check(model.top.group.position.y==5.5 and model.bottom.group.position.y==-5.5,"lift both sides")
 	preview.flags.Parts.button_pressed=false
@@ -96,6 +122,11 @@ func run() -> void:
 	check(preview.rebuild_count==1,"reuse mesh during navigation")
 	for flag in preview.flags.values(): flag.button_pressed=true
 	preview.lift.value=0
+	editor.layer_checks["Net labels"].button_pressed=false
+	check(preview.rebuild_count==1,"2D labels do not rebuild the 3D assembly")
+	preview.flags.Mask.button_pressed=false
+	check(preview.assembly.copper_color("F.Cu","2")==editor.view.colors["F.Cu"],"unmasked layer color")
+	preview.flags.Mask.button_pressed=true
 	preview.preset(Vector2(180,-90))
 	check(preview.pick(center)=="","substrate occludes top")
 	editor.submit_batch([{"op":"flip","id":id}],0)

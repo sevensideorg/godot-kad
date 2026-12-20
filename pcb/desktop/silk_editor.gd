@@ -371,21 +371,24 @@ func pointer(event: InputEvent) -> void:
 	if id!=selected: select_item(id)
 	if id!="" and draft.editable: handle=-2
 
+func paint_text(canvas: CanvasItem, item: Dictionary, at: Vector2, ink: Color) -> void:
+	var font: Font=view.get_theme_default_font()
+	var size := clampi(roundi(float(item.height)*view.factor()*1.3/UNIT),10,512)
+	var scale := Vector2(-1,1) if item.layer=="B.SilkS" else Vector2.ONE
+	canvas.draw_set_transform(at,-deg_to_rad(float(item.angle)),scale)
+	var span := font.get_string_size(item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
+	var pos := Vector2(-span.x/2,(font.get_ascent(size)-font.get_descent(size))/2)
+	if ink==ACCENT:
+		canvas.draw_rect(Rect2(-span/2,span).grow(3),Color(ACCENT,0.7),false,1)
+	canvas.draw_string_outline(font,pos,item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,2,Color("18362e"))
+	canvas.draw_string(font,pos,item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,ink)
+	canvas.draw_set_transform(Vector2.ZERO)
+
 func paint(item: Dictionary, pts: Array, ink: Color) -> void:
 	var shape := pixels(item,pts)
 	if shape.is_empty(): return
 	if item.has("text"):
-		var font: Font=view.get_theme_default_font()
-		var size := clampi(roundi(float(item.height)*view.factor()*1.3/UNIT),10,512)
-		var scale := Vector2(-1,1) if item.layer=="B.SilkS" else Vector2.ONE
-		view.draw_set_transform(shape[0],-deg_to_rad(float(item.angle)),scale)
-		var span := font.get_string_size(item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size)
-		var pos := Vector2(-span.x/2,(font.get_ascent(size)-font.get_descent(size))/2)
-		if ink==ACCENT:
-			view.draw_rect(Rect2(-span/2,span).grow(3),Color(ACCENT,0.7),false,1)
-		view.draw_string_outline(font,pos,item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,2,Color("18362e"))
-		view.draw_string(font,pos,item.text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,ink)
-		view.draw_set_transform(Vector2.ZERO)
+		paint_text(view,item,shape[0],ink)
 	elif shape.size()>1:
 		if item.get("filled",false) and shape.size()>=3 and not Geometry2D.triangulate_polygon(shape).is_empty():
 			view.draw_colored_polygon(shape,ink)

@@ -159,7 +159,7 @@ func draw_links(delta: Vector2) -> void:
 		if view.filter_net and view.active_net!="" and link.net!=view.active_net: continue
 		if not (int(link.a.layers)&mask) or not (int(link.b.layers)&mask): continue
 		var chosen: bool=link.net==active
-		var ink := Color("ffdf78") if chosen else Color("a9cce59c" if active=="" else "87b3d448")
+		var ink := Color("ffdf78") if chosen else Color("95c9ef70" if active=="" else "87b3d434")
 		var a := endpoint(link.a,delta)
 		var b := endpoint(link.b,delta)
 		if a.distance_to(b)<3:

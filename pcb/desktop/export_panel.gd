@@ -89,8 +89,6 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	progress.hide()
 	message=text(box,"","efbc78")
 	var outputs: VBoxContainer=editor.docks.page(lower,"Outputs",editor.icon("Export"))
-	outputs.visibility_changed.connect(func():
-		lower.custom_minimum_size.y=clampf(editor.size.y*0.29,190,290) if outputs.is_visible_in_tree() and outputs.get_parent()==lower else 184.0)
 	var bar := HBoxContainer.new()
 	editor.add(outputs,bar)
 	summary=editor.label(bar,"  No export yet",true)

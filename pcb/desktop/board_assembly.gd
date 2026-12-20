@@ -1,11 +1,12 @@
 extends RefCounted
 
+const Studio = preload("res://studio.gd")
 const View = preload("res://board_view.gd")
 const Outline = preload("res://board_outline.gd")
 const Batch = preload("res://mesh_batch.gd")
 const Parts = preload("res://preview_parts.gd")
 const GOLD := Color("f9c46b")
-const MASK := Color("08745b")
+const MASK := Color("085341")
 const CORE := Color("b69b65")
 const HIGHLIGHT := Color("ffb432")
 
@@ -32,9 +33,17 @@ var approximation := false
 var view
 var board: Dictionary
 var surface := StandardMaterial3D.new()
-var alloy := StandardMaterial3D.new()
 
-func build(source, meshes := {}) -> void:
+
+var masked := false
+
+func copper_color(layer: String, net: String) -> Color:
+	if net!="" and net==view.active_net: return HIGHLIGHT
+	if masked and layer in ["F.Cu","B.Cu"]: return Color("218463")
+	return view.colors[layer]
+
+func build(source, meshes := {}, use_mask := false) -> void:
+	masked=use_mask
 	view=source
 	board=view.board
 	var data: Dictionary=board.preview3D
@@ -71,11 +80,6 @@ func build(source, meshes := {}) -> void:
 	surface.vertex_color_is_srgb=true
 	surface.roughness=0.66
 	surface.cull_mode=BaseMaterial3D.CULL_DISABLED
-	alloy.vertex_color_use_as_albedo=true
-	alloy.vertex_color_is_srgb=true
-	alloy.metallic=0.25
-	alloy.cull_mode=BaseMaterial3D.CULL_DISABLED
-	alloy.roughness=0.34
 	main.add_child(copper)
 	main.add_child(markings)
 	build_markings()
@@ -109,13 +113,13 @@ func build(source, meshes := {}) -> void:
 		if view.show_copper(item): trace(item,View.mm(item.start)-center,View.mm(item.end)-center)
 	for item in data.arcs:
 		if not view.show_copper(item): continue
-		var path := Outline.arc(View.mm(item.points[0])-center,View.mm(item.points[1])-center,View.mm(item.points[2])-center)
+		var path := Batch.arc(View.mm(item.points[0])-center,View.mm(item.points[1])-center,View.mm(item.points[2])-center)
 		for i in range(1,path.size()): trace(item,path[i-1],path[i])
 	for z in board.zoneItems.values():
 		if not z.editable or not view.zones.matches_filters(z) or z.fills.is_empty(): continue
 		var batch := Batch.new()
 		var s := 1.0 if z.layer=="F.Cu" else -1.0
-		var color: Color=HIGHLIGHT if z.net==view.active_net else view.colors[z.layer]
+		var color: Color=copper_color(z.layer,z.net)
 		for f in z.fills:
 			var ring := PackedVector2Array()
 			for p in f.points: ring.append(View.mm(p)-center)
@@ -135,13 +139,12 @@ func build(source, meshes := {}) -> void:
 	for cut in holes.values(): loops.append(cut.loop)
 	for sign_y in [-1.0,1.0]:
 		substrate.sheet(loops,sign_y*thickness/2,MASK,sign_y)
-	core_mesh=substrate.instance(main,surface)
-	barrels.instance(main,alloy)
-	pads.instance(copper,alloy)
-	traces.instance(copper,surface)
+	core_mesh=substrate.instance(main,Studio.mask)
+	barrels.instance(main,Studio.plating)
+	pads.instance(copper,Studio.plating)
+	traces.instance(copper,Studio.mask)
 	for side in [top,bottom]:
-		side.solid.instance(side.group,surface,true)
-		side.metal.instance(side.group,alloy,true)
+		side.finish()
 		side.ink.instance(side.legends,surface)
 
 func build_markings() -> void:
@@ -193,9 +196,7 @@ func add_pad(fp: Dictionary, pad: Dictionary) -> void:
 	if pad.kind=="np_thru_hole" or not view.layers.Footprints: return
 	if view.filter_net and view.active_net!="" and pad.net!=view.active_net: return
 	var span := View.mm(pad.size)
-	var radius := 0.0
-	if pad.shape in ["oval","circle"]: radius=minf(span.x,span.y)/2
-	elif pad.shape=="roundrect": radius=float(pad.roundRatio)*minf(span.x,span.y)
+	var radius := Batch.pad_radius(pad,span)
 	if not pad.simpleCopper: approximation=true
 	var rim := Batch.rounded(loc,span,radius,angle)
 	for layer in heights:
@@ -219,14 +220,14 @@ func trace(item: Dictionary,a: Vector2,b: Vector2) -> void:
 	var s := 1.0 if item.layer=="F.Cu" else -1.0
 	var h := height(item.layer,0.018)
 	var width := float(item.width)/1e6
-	var tint: Color=HIGHLIGHT if view.active_net!="" and view.active_net==item.net else view.colors[item.layer]
+	var tint: Color=copper_color(item.layer,item.net)
 	var dir := a.direction_to(b)
 	var start_trim: float=holes[a].radius if holes.has(a) else 0.0
 	var end_trim: float=holes[b].radius if holes.has(b) else 0.0
 	if start_trim+end_trim>=a.distance_to(b): return
 	traces.stroke(a+dir*start_trim,b-dir*end_trim,width,h,tint,s)
-	if start_trim==0: traces.cap(Batch.rounded(a,Vector2.ONE*width,width/2,0,2),h,tint,s)
-	if end_trim==0: traces.cap(Batch.rounded(b,Vector2.ONE*width,width/2,0,2),h,tint,s)
+	if start_trim==0: traces.cap(Batch.rounded(a,Vector2.ONE*width,width/2),h,tint,s)
+	if end_trim==0: traces.cap(Batch.rounded(b,Vector2.ONE*width,width/2),h,tint,s)
 
 func configure(parts_on: bool, copper_on: bool, legends_on: bool, lift: float) -> void:
 	copper.visible=copper_on

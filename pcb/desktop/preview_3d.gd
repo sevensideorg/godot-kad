@@ -1,9 +1,12 @@
 extends Node
 
+const Studio = preload("res://studio.gd")
 const Assembly = preload("res://board_assembly.gd")
 const Outline = preload("res://board_outline.gd")
 const Batch = preload("res://mesh_batch.gd")
-const ISO := Vector2(-22,53)
+const Cube = preload("res://view_cube.gd")
+const ISO := Cube.ISO
+const FOV := 35.0
 const TITLE := "3D Preview"
 
 var editor
@@ -21,6 +24,10 @@ var viewport := SubViewport.new()
 var stage := Node3D.new()
 var camera := Camera3D.new()
 var overlay := Control.new()
+var cube := Cube.new()
+var pivot := Vector3.ZERO
+var last_height := 0.0
+var projection: Button
 var assembly: Assembly
 var flags := {}
 var lift := HSlider.new()
@@ -43,10 +50,12 @@ func setup(app, tabs: TabContainer) -> void:
 	page=app.docks.page(tabs,TITLE,app.icon("BoxMesh"))
 	var bar := HFlowContainer.new()
 	app.add(page,bar)
-	for option in [["Iso",ISO],["Front",Vector2(0,90)],["Back",Vector2(180,-90)]]:
-		app.button(bar,option[0],"",preset.bind(option[1]))
-	app.button(bar,"Fit","EditPivot",fit,"Frame the whole board   F")
-	app.button(bar,"Focus","Search",focus_selection,"Frame selected components")
+	var views := {}
+	for name in Cube.VIEWS: views[name]=preset.bind(Cube.VIEWS[name])
+	app.menu(bar,"View ▾",views)
+	projection=app.button(bar,"Ortho","",toggle_projection,"Switch between orthographic and perspective projection")
+	app.button(bar,"Fit","EditPivot",fit,"Frame the whole board   Home")
+	app.button(bar,"Focus","Search",focus_selection,"Frame selected components   F")
 	app.add(bar,VSeparator.new())
 	add_child(worker)
 	worker.ready_data.connect(show_checks)
@@ -65,12 +74,15 @@ func setup(app, tabs: TabContainer) -> void:
 	app.button(bar,"Check 3D","",check_models,"Load local STEP solids and check part-to-part interference")
 	checks=app.button(bar,"Report","",show_report)
 	checks.hide()
-	for key in ["Parts","Copper","Refs","Core"]:
+	for key in ["Parts","Copper","Refs","Core","Mask"]:
 		var b := CheckBox.new()
 		b.text=key
 		b.button_pressed=true
 		b.focus_mode=Control.FOCUS_NONE
-		b.toggled.connect(func(_value): configure())
+		if key=="Mask":
+			b.tooltip_text="Simulate green solder mask on outer tracks and fills. Turn off to see layer colors."
+			b.toggled.connect(func(_value): refresh())
+		else: b.toggled.connect(func(_value): configure())
 		app.add(bar,b)
 		flags[key]=b
 	app.add(bar,VSeparator.new())
@@ -99,15 +111,9 @@ func setup(app, tabs: TabContainer) -> void:
 	viewport.add_child(stage)
 	stage.add_child(camera)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.fov=FOV
 	camera.current=true
-	var env := Environment.new()
-	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color=Color("e7f0ff")
-	env.ambient_light_energy=0.32
-	camera.environment=env
-	light(Vector3(-0.55,1.0,0.45),Color("fff6e7"),0.61,true)
-	light(Vector3(0.65,-1.0,0.3),Color("e1ecff"),0.57,false)
-	light(Vector3(0.9,0.45,-1.0),Color("d9ebff"),0.3,false)
+	Studio.illuminate(stage,camera)
 	app.add(canvas,overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.focus_mode=Control.FOCUS_CLICK
@@ -115,6 +121,8 @@ func setup(app, tabs: TabContainer) -> void:
 	overlay.gui_input.connect(pointer)
 	overlay.draw.connect(draw_overlay)
 	overlay.resized.connect(resize)
+	overlay.add_child(cube)
+	cube.chosen.connect(preset)
 	var foot := HBoxContainer.new()
 	app.add(page,foot)
 	info=app.label(foot,"  Simplified parts",true)
@@ -124,19 +132,6 @@ func setup(app, tabs: TabContainer) -> void:
 	warning.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	warning.add_theme_color_override("font_color",Color("f6bf76"))
 	page.visibility_changed.connect(visibility)
-
-func light(direction: Vector3, color: Color, energy: float, shadows: bool) -> void:
-	var lamp := DirectionalLight3D.new()
-	stage.add_child(lamp)
-	lamp.look_at(-direction,Vector3.UP)
-	lamp.light_color=color
-	lamp.light_energy=energy
-	lamp.shadow_enabled=shadows
-	lamp.shadow_bias=0.12
-	lamp.shadow_normal_bias=0.28
-	lamp.shadow_opacity=0.65
-	lamp.directional_shadow_max_distance=600
-	lamp.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 
 func backdrop(canvas: Control) -> void:
 	var size := canvas.size
@@ -158,6 +153,7 @@ func visibility() -> void:
 		editor.coords.text=""
 		if editor.has_preview(): editor.report("3D shows confirmed edits. Finish or cancel the draft in Scene.")
 		refresh.call_deferred()
+		render.call_deferred()
 	else:
 		viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
 
@@ -240,7 +236,9 @@ func refresh() -> void:
 	var view=editor.view
 	if view.board.is_empty(): return
 	if checked>=0 and checked!=view.revision: reset_models()
-	var signature := [view.revision,view.layers.duplicate(),view.colors.duplicate(),view.filter_net,view.active_net]
+	var layers: Dictionary=view.layers.duplicate()
+	layers.erase("Net labels")
+	var signature := [view.revision,layers,view.colors.duplicate(),view.filter_net,view.active_net,flags.Mask.button_pressed]
 	if cached!=signature:
 		cached=signature
 		if assembly!=null:
@@ -248,7 +246,7 @@ func refresh() -> void:
 			assembly.main.queue_free()
 		assembly=Assembly.new()
 		stage.add_child(assembly.main)
-		assembly.build(view,meshes)
+		assembly.build(view,meshes,flags.Mask.button_pressed)
 		rebuild_count+=1
 		radius=maxf(15,assembly.bounds.size.length()+assembly.thickness)
 		info.text="  Simplified parts   ·   %.2f × %.2f × %.2f mm   ·   rev %d" % [assembly.bounds.size.x,assembly.bounds.size.y,assembly.thickness,view.revision]
@@ -266,7 +264,7 @@ func refresh() -> void:
 		info.tooltip_text="Check 3D loads assigned local STEP models. Other parts are simplified. Red solids indicate collisions."
 		configure()
 	if needs_fit: fit()
-	render()
+	else: overlay.queue_redraw()
 
 func configure() -> void:
 	amount.text="%.1f mm" % lift.value
@@ -278,19 +276,23 @@ func configure() -> void:
 
 func resize() -> void:
 	if not active(): return
+	if overlay.size.y<2: return
 	if auto_fit: fit.call_deferred()
-	else: render()
+	elif last_height>0:
+		camera.size*=overlay.size.y/last_height
+		update_camera()
+	last_height=overlay.size.y
 
 func render() -> void:
 	if not active(): return
 	viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
 	overlay.queue_redraw()
 	# Camera transforms and Label3D uploads may arrive after this frame.
-	if not RenderingServer.frame_post_draw.is_connected(settle):
+	if not drag and not RenderingServer.frame_post_draw.is_connected(settle):
 		RenderingServer.frame_post_draw.connect(settle,CONNECT_ONE_SHOT)
 
 func settle() -> void:
-	if active(): viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
+	if active() and not drag: viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
 
 func preset(value: Vector2) -> void:
 	angles=value
@@ -299,21 +301,43 @@ func preset(value: Vector2) -> void:
 func axes() -> Basis:
 	return Basis(Vector3.UP,deg_to_rad(angles.x))*Basis(Vector3.RIGHT,-deg_to_rad(angles.y))
 
+func toggle_projection() -> void:
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE if camera.projection==Camera3D.PROJECTION_ORTHOGONAL else Camera3D.PROJECTION_ORTHOGONAL
+	projection.text="Perspective" if camera.projection==Camera3D.PROJECTION_PERSPECTIVE else "Ortho"
+	if auto_fit and assembly!=null: fit()
+	else: update_camera()
+
+func slope() -> float:
+	return tan(deg_to_rad(FOV)*0.5) if camera.projection==Camera3D.PROJECTION_PERSPECTIVE else 0.0
+
 func update_camera() -> void:
 	var basis := axes()
-	camera.transform=Transform3D(basis,target+basis.z*radius*2.0)
-	camera.far=radius*5.0
+	# camera.size always denotes the visible height at the target plane.
+	var distance := radius*2.0
+	if slope()>0:
+		# Shorten the field of view for macro inspection before the camera
+		# passes through a package or the board surface.
+		distance=maxf(camera.size/(2*slope()),12.0+lift.value)
+		camera.fov=rad_to_deg(2*atan(camera.size/(2*distance)))
+	camera.transform=Transform3D(basis,target+basis.z*distance)
+	camera.far=distance+radius*3.0
+	cube.orientation=basis
+	cube.queue_redraw()
 	render()
+
+static func extents(points: PackedVector3Array, transform: Basis) -> AABB:
+	var box := AABB(transform*points[0],Vector3.ZERO)
+	for p in points: box=box.expand(transform*p)
+	return box
 
 func frame(points: PackedVector3Array) -> void:
 	if points.is_empty() or overlay.size.x<2 or overlay.size.y<2: return
 	var basis := axes()
-	var inverse := basis.inverse()
-	var box := AABB(inverse*points[0],Vector3.ZERO)
-	for p in points: box=box.expand(inverse*p)
+	var box := extents(points,basis.transposed())
 	target=basis*box.get_center()
 	var aspect := overlay.size.y/overlay.size.x
-	camera.size=maxf(4.0,maxf(box.size.x*aspect,box.size.y)*1.115)
+	camera.size=maxf(4.0,maxf(box.size.x*aspect,box.size.y)*1.115+box.size.z*slope())
+	last_height=overlay.size.y
 	needs_fit=false
 	update_camera()
 
@@ -330,11 +354,15 @@ func fit() -> void:
 			points.append_array(corners(part))
 	frame(points)
 
-func focus_selection() -> void:
-	if assembly==null: return
+func selected_corners() -> PackedVector3Array:
 	var points := PackedVector3Array()
 	for id in editor.view.selection:
 		if assembly.packages.has(id): points.append_array(corners(assembly.packages[id]))
+	return points
+
+func focus_selection() -> void:
+	if assembly==null: return
+	var points := selected_corners()
 	if points.is_empty() or not flags.Parts.button_pressed: fit()
 	else:
 		auto_fit=false
@@ -361,7 +389,7 @@ func pick(screen: Vector2) -> String:
 	if absf(ray.y)>0.0001:
 		var depth := (-signf(ray.y)*assembly.thickness/2-origin.y)/ray.y
 		var p := origin+ray*depth
-		if Outline.contains(Vector2(p.x,p.z),assembly.contours): best=depth+0.001
+		if depth>=0 and Outline.contains(Vector2(p.x,p.z),assembly.contours): best=depth+0.001
 	for key in assembly.packages:
 		var part: Dictionary=assembly.packages[key]
 		var inverse := pose(part).affine_inverse()
@@ -380,11 +408,16 @@ func pointer(event: InputEvent) -> void:
 			overlay.grab_focus()
 			if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 				auto_fit=false
-				var before := camera.project_position(event.position,radius*2.0)
+				var before := camera.size
 				camera.size=clampf(camera.size*(0.84 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/0.84),0.35,radius*5)
-				target+=before-camera.project_position(event.position,radius*2.0)
+				var offset: Vector2=event.position-overlay.size/2
+				target+=camera.basis*Vector3(offset.x,-offset.y,0)*((before-camera.size)/overlay.size.y)
 				update_camera()
 			else:
+				pivot=target
+				if event.button_index==MOUSE_BUTTON_LEFT and flags.Parts.button_pressed:
+					var points := selected_corners()
+					if not points.is_empty(): pivot=extents(points,Basis.IDENTITY).get_center()
 				start=event.position
 				drag=event.button_index
 				moved=false
@@ -392,6 +425,7 @@ func pointer(event: InputEvent) -> void:
 			if drag==MOUSE_BUTTON_LEFT and not moved:
 				select_at(event.position,event.shift_pressed or event.ctrl_pressed)
 			drag=0
+			if moved: render()
 	elif event is InputEventMouseMotion and drag!=0:
 		if not moved and start.distance_to(event.position)<3: return
 		moved=true
@@ -399,6 +433,7 @@ func pointer(event: InputEvent) -> void:
 		if drag==MOUSE_BUTTON_LEFT and not event.shift_pressed:
 			angles.x=wrapf(angles.x-event.relative.x*0.42,-180,180)
 			angles.y=clampf(angles.y+event.relative.y*0.42,-90,90)
+			target=pivot+axes()*camera.basis.transposed()*(target-pivot)
 		else:
 			target+=camera.basis*Vector3(-event.relative.x,event.relative.y,0)*(camera.size/maxf(1,overlay.size.y))
 		update_camera()
@@ -413,7 +448,8 @@ func select_at(pos: Vector2, additive: bool) -> void:
 		if id in ids: ids.erase(id)
 		else: ids.append(id)
 	editor.set_selection(ids)
-	editor.docks.focus("Inspector")
+	if not editor.docks.maximized and editor.docks.pages.Inspector.get_parent()!=page.get_parent().get_parent():
+		editor.docks.focus("Inspector")
 
 func draw_overlay() -> void:
 	if assembly==null: return
@@ -421,23 +457,14 @@ func draw_overlay() -> void:
 	var size := overlay.size
 	var ink := Color("bbc6d2")
 	overlay.draw_string(font,Vector2(14,size.y-12),"Drag  Orbit     Right drag  Pan     Wheel  Zoom     Click  Select",HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
-	var compass := Vector2(size.x-48,48)
-	var inverse := camera.basis.inverse()
-	for axis in [[Vector3.RIGHT,"X","f07b73"],[Vector3.BACK,"Y","85da9d"],[Vector3.UP,"Z","68b4fa"]]:
-		var d: Vector3=inverse*axis[0]
-		var dir := Vector2(d.x,-d.y)
-		if dir.length()<0.1: continue
-		var pos := compass+dir*27
-		overlay.draw_line(compass,pos,Color(axis[2]),2,true)
-		overlay.draw_circle(pos,8,Color(axis[2]))
-		overlay.draw_string(font,pos+Vector2(-4,4),axis[1],HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("19202a"))
-	overlay.draw_circle(compass,3,Color("eeeeee"))
 	if not flags.Parts.button_pressed: return
 	for id in editor.view.selection:
 		if not assembly.packages.has(id): continue
 		var part: Dictionary=assembly.packages[id]
 		if camera.basis.z.y*part.side<0: continue
 		var pixels := PackedVector2Array()
-		for pt in corners(part): pixels.append(camera.unproject_position(pt))
+		for pt in corners(part):
+			if not camera.is_position_behind(pt): pixels.append(camera.unproject_position(pt))
+		if pixels.size()<3: continue
 		var color := Color("ffa74e") if id==editor.view.selected else Color("71bcff")
 		overlay.draw_polyline(Geometry2D.convex_hull(pixels),color,1.8,true)

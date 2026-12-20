@@ -147,10 +147,12 @@ func jump(index: int) -> void:
 	fitted=true
 	queue_redraw()
 
-func fit() -> void:
+func fit(selection_only := false) -> void:
 	if size.x<100 or size.y<100 or editor.revision<0: return
 	var bounds := Rect2()
-	for s in symbols.values():
+	var ids: Array=editor.view.selection.keys().filter(symbols.has) if selection_only else []
+	for id in (ids if not ids.is_empty() else symbols.keys()):
+		var s: Dictionary=symbols[id]
 		var half := Vector2(23,float(s.halfHeight)/1e6+14)
 		var box := Rect2(View.mm(s.position)-half,half*2)
 		bounds=bounds.merge(box) if bounds.has_area() else box
@@ -243,7 +245,6 @@ func key(code: Key) -> bool:
 			elif not busy(): editor.library.delete_selection()
 		KEY_A: editor.library.open()
 		KEY_N: editor.net_editor.open()
-		KEY_F: fit()
 		_: return false
 	return true
 

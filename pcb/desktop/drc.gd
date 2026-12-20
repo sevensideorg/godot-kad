@@ -39,8 +39,6 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	worker.reply.connect(receive)
 	worker.unavailable.connect(fail)
 	var page: VBoxContainer=editor.docks.page(lower,"DRC",editor.icon("DRC"))
-	page.visibility_changed.connect(func():
-		lower.custom_minimum_size.y=clampf(editor.size.y*0.28,184,274) if page.is_visible_in_tree() and page.get_parent()==lower else 184.0)
 	var bar := HFlowContainer.new()
 	editor.add(page,bar)
 	run_button=editor.button(bar,"Run DRC","DRC",run,"Run on the current revision   F7")

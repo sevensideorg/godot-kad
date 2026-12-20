@@ -30,13 +30,16 @@ var hierarchy := Tree.new()
 var search := LineEdit.new()
 var nets := ItemList.new()
 var net_editor := preload("res://net_editor.gd").new()
-var cards := HBoxContainer.new()
+var cards := Control.new()
+var card_ids := []
+const CARD_WIDTH := 120
 var console := RichTextLabel.new()
 var history := ItemList.new()
 var review := RichTextLabel.new()
 var accept: Button
 var info := {}
 var preview := Package.new()
+var portraits := preload("res://package_renderer.gd").new()
 var arrange := preload("res://arrange_panel.gd").new()
 var position_row := HBoxContainer.new()
 var position_mode := OptionButton.new()
@@ -77,33 +80,43 @@ func style(hex: String, margin := 4) -> StyleBoxFlat:
 func studio_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = 12
+	var focus := style("00000000",0)
+	focus.set_border_width_all(1)
+	focus.border_color=Color("65b4ff")
+	for type in ["Button","OptionButton","MenuButton","LineEdit","Tree","ItemList","TabBar"]:
+		t.set_stylebox("focus",type,focus)
 	for type in ["Button","OptionButton","MenuButton"]:
-		var colors := {"normal":"414141","hover":"505050","pressed":"315d89","disabled":"323232"}
+		var colors := {"normal":"383f49","hover":"475567","pressed":"235f99","disabled":"2a3038"}
 		for state in colors:
 			var box := style(colors[state])
 			box.content_margin_left = 8
 			box.content_margin_right = 8
 			t.set_stylebox(state,type,box)
-		t.set_stylebox("focus",type,StyleBoxEmpty.new())
-	var selected := style("3d3d3d",6)
+	for state in ["normal","pressed","disabled"]:
+		t.set_stylebox(state,"CheckBox",style("2a3039",4))
+	t.set_stylebox("hover_pressed","CheckBox",style("38485b",4))
+	t.set_color("icon_pressed_color","CheckBox",Color("81bdff"))
+	var selected := style("353e4b",6)
 	selected.border_width_top = 2
 	selected.border_color = Color("62a4e8")
 	t.set_stylebox("tab_selected","TabContainer",selected)
-	t.set_stylebox("tab_unselected","TabContainer",style("262626",6))
-	t.set_stylebox("tab_hovered","TabContainer",style("454545",6))
-	t.set_stylebox("panel","TabContainer",style("313131",1))
-	t.set_stylebox("normal","LineEdit",style("242424",4))
-	t.set_stylebox("read_only","LineEdit",style("303030",4))
+	t.set_stylebox("tab_unselected","TabContainer",style("20252d",6))
+	t.set_stylebox("tab_hovered","TabContainer",style("3b4859",6))
+	t.set_stylebox("panel","TabContainer",style("2a3039",1))
+	t.set_stylebox("normal","LineEdit",style("1d222a",4))
+	t.set_stylebox("read_only","LineEdit",style("242a32",4))
 	t.set_color("font_uneditable_color","LineEdit",Color("c4c7cb"))
-	t.set_stylebox("title_panel","FoldableContainer",style("404040",5))
-	t.set_stylebox("title_collapsed_panel","FoldableContainer",style("404040",5))
-	t.set_stylebox("panel","PanelContainer",style("383838",4))
+	t.set_stylebox("title_panel","FoldableContainer",style("353e49",5))
+	t.set_stylebox("title_collapsed_panel","FoldableContainer",style("353e49",5))
+	t.set_stylebox("panel","PanelContainer",style("303844",4))
 	for type in ["Tree","ItemList"]:
-		t.set_stylebox("panel",type,style("2b2b2b",2))
-		t.set_stylebox("selected",type,style("2c6094",1))
-		t.set_stylebox("selected_focus",type,style("2c6094",1))
+		t.set_stylebox("panel",type,style("252b34",2))
+		t.set_stylebox("selected",type,style("245b8c",1))
+		t.set_stylebox("selected_focus",type,style("245b8c",1))
 	for type in ["HSplitContainer","VSplitContainer"]:
 		t.set_constant("separation",type,4)
+		t.set_constant("minimum_grab_thickness",type,10)
+		t.set_icon("grabber",type,ImageTexture.new())
 	for type in ["HBoxContainer","VBoxContainer"]:
 		t.set_constant("separation",type,2)
 	t.set_constant("v_separation","Tree",5)
@@ -134,7 +147,7 @@ func button(parent: Control, text: String, glyph: String, action: Callable, hint
 	b.text = text
 	if glyph:
 		b.icon = icon(glyph)
-	b.tooltip_text = hint
+	b.tooltip_text = hint if hint else text
 	b.pressed.connect(action)
 	b.focus_mode = FOCUS_NONE
 	add(parent,b)
@@ -161,7 +174,7 @@ func _ready() -> void:
 	routing.notice.connect(report)
 	view.mouse_exited.connect(func(): routing.hover=false; view.queue_redraw())
 	theme = studio_theme()
-	get_window().min_size = Vector2i(1190,670)
+	get_window().min_size = Vector2i(1000,640)
 	add_child(client)
 	client.reply.connect(on_reply)
 	client.unavailable.connect(report)
@@ -175,15 +188,13 @@ func _ready() -> void:
 	add(outer,center,true,true)
 	var inner := HSplitContainer.new()
 	add(center,inner,true,true)
-	docks.splits = {"outer":outer,"inner":inner,"middle":center}
 	var left := docks.group(inner,"Navigation")
-	left.custom_minimum_size.x = 252
 	var scene := docks.group(inner,"Workspace")
-	scene.size_flags_horizontal = SIZE_EXPAND_FILL
 	var lower := docks.group(center,"Library")
-	lower.custom_minimum_size.y = 184
 	var right := docks.group(outer,"Properties")
-	right.custom_minimum_size.x = 312
+	docks.bind_split(inner,left,160,252)
+	docks.bind_split(center,lower,80,184)
+	docks.bind_split(outer,right,220,312)
 	build_navigation(left)
 	build_scene(scene)
 	add_child(spatial)
@@ -237,13 +248,17 @@ func top(root: Control) -> void:
 	label(row,"   PCB Studio     ")
 	menu(row,"File",{"New Project…    Ctrl+N":projects.open,"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
 	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Net Editor…":net_editor.open,"Add footprint…":library.open,"Change footprint…":library.change_package,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
-	menu(row,"View",{"Schematic    F5":toggle_sheet,"Net classes":docks.focus.bind("Rules"),"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
-	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
+	menu(row,"View",{"Schematic    F5":toggle_sheet,"Net classes":docks.focus.bind("Rules"),"3D Preview    F6":spatial.toggle,"Frame Selection":frame_active.bind(true),"Frame All    Home":frame_active,"Maximize / Restore    Shift+Space":maximize_view,"Reset Layout":docks.reset})
+	var windows := MenuButton.new()
+	windows.text = "Window"
+	windows.flat = true
+	add(row,windows)
+	docks.window_menu = windows.get_popup()
 	menu(row,"Help",{"About PCB Studio":about})
 	add(row,file_label,true)
 	file_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	file_label.clip_text = true
-	button(row,"Default Layout","Panels3",docks.reset)
+	docks.layout_menu(row)
 	var toolbar := HBoxContainer.new()
 	add(root,toolbar)
 	button(toolbar,"Projects","Folder",projects.open,"New and recent projects   Ctrl+N")
@@ -266,12 +281,17 @@ func top(root: Control) -> void:
 	pivot.disabled = true
 	add(toolbar,pivot)
 	add(toolbar,VSeparator.new())
-	button(toolbar,"Frame","EditPivot",frame_active)
+	button(toolbar,"Frame","EditPivot",frame_active,"Frame all   Home")
 	add(toolbar,Control.new(),true)
 	button(toolbar,"Run DRC","DRC",drc.run,"Check copper and connectivity   F7")
 	button(toolbar,"Export","Export",exporter.show_panel,"Fabrication output   F8")
 	button(toolbar,"Layers","GridToggle",docks.focus.bind("Layers"))
 	button(toolbar,"Preferences","Tools",preferences)
+	var captions := {}
+	for item in toolbar.get_children():
+		if item is Button and item.icon and item.text and item!=actions.lock: captions[item]=item.text
+	toolbar.resized.connect(func():
+		for item in captions: item.text="" if toolbar.size.x<1200 else captions[item])
 
 func build_navigation(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Hierarchy",icon("FileTree"))
@@ -317,16 +337,39 @@ func toggle_sheet() -> void:
 	if revision<0: return
 	docks.focus("Scene" if circuit.active() else "Schematic")
 
-func frame_active() -> void:
-	if circuit.active(): circuit.fit()
-	elif spatial.active(): spatial.fit()
+func active_page() -> String:
+	# A detached viewer is visible too, but belongs to a different viewport.
+	var hovered := get_viewport().gui_get_hovered_control()
+	var active := "Scene"
+	for id in ["Schematic","3D Preview","Scene"]:
+		var page: Control=docks.pages[id]
+		if docks.detached.has(id) or not page.is_visible_in_tree(): continue
+		if hovered and page.is_ancestor_of(hovered): return id
+		active=id
+	return active
+
+func maximize_view() -> void:
+	if docks.maximized:
+		docks.maximize(null)
+		return
+	var id := active_page()
+	docks.focus(id)
+	if not docks.detached.has(id): docks.maximize(docks.pages[id].get_parent())
+
+func frame_active(selection_only := false) -> void:
+	var id := active_page()
+	if id=="Schematic": circuit.fit(selection_only)
+	elif id=="3D Preview":
+		if selection_only: spatial.focus_selection()
+		else: spatial.fit()
+	elif selection_only: view.focus_selection()
 	else: view.fit()
 
 func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("GridToggle"))
-	var bar := HBoxContainer.new()
+	var bar := HFlowContainer.new()
 	add(box,bar)
-	bar.add_theme_constant_override("separation",2)
+	bar.add_theme_constant_override("h_separation",2)
 	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone","edge":"Edge","silk":"Label"}
 	for t in glyphs:
 		if t=="route":
@@ -346,12 +389,13 @@ func build_scene(tabs: TabContainer) -> void:
 		b.button_pressed = view[key]
 	for step in ["0.1","0.25","0.5","1.0"]:
 		grid.add_item(step+" mm")
+	grid.tooltip_text="Grid spacing in millimetres"
 	grid.selected = docks.preferences.get_value("editor","grid",1)
 	view.grid_mm = grid.get_item_text(grid.selected).to_float()
 	grid.item_selected.connect(func(i): view.grid_mm=grid.get_item_text(i).to_float();view.queue_redraw())
 	add(bar,grid)
-	button(bar,"","ZoomLess",func(): view.magnify(0.8,view.size/2))
-	button(bar,"","ZoomMore",func(): view.magnify(1.25,view.size/2))
+	button(bar,"","ZoomLess",func(): view.magnify(0.8,view.size/2),"Zoom out")
+	button(bar,"","ZoomMore",func(): view.magnify(1.25,view.size/2),"Zoom in   ·   Ctrl + right drag to frame an area")
 	add(box,view,true,true)
 	view.picked.connect(set_selection)
 	view.moved.connect(move)
@@ -372,6 +416,8 @@ func build_library(tabs: TabContainer) -> void:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add(row,scroll,true,true)
 	add(scroll,cards,false,true)
+	scroll.resized.connect(refresh_cards)
+	scroll.get_h_scroll_bar().value_changed.connect(func(_value): refresh_cards())
 	add(docks.page(tabs,"Console",icon("Terminal")),console,true,true)
 	console.scroll_following = true
 	add(docks.page(tabs,"History",icon("History")),history,true,true)
@@ -448,6 +494,8 @@ func build_inspector(tabs: TabContainer) -> void:
 	label(props,"   Package Preview    ·    Simplified")
 	preview.custom_minimum_size.y = 115
 	preview.caption = false
+	preview.renderer=portraits
+	add_child(portraits)
 	add(props,preview,true,true)
 	button(props,"Review Changes","EditPivot",docks.focus.bind("AI Review"))
 
@@ -539,10 +587,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not library.draft.is_empty():
 		if event.keycode==KEY_ESCAPE: library.cancel()
 		return
+	if not (event.ctrl_pressed or event.meta_pressed or event.alt_pressed or get_viewport().gui_get_focus_owner() is LineEdit):
+		if event.keycode==KEY_HOME or event.keycode==shortcuts.Frame:
+			frame_active(event.keycode==shortcuts.Frame)
+			return
 	if event.keycode==KEY_F5:
 		toggle_sheet()
 		return
-	if circuit.active() and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+	var page := active_page()
+	if page=="Schematic" and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if circuit.key(event.keycode): return
 		if not view.is_visible_in_tree() and event.keycode not in [KEY_F6,KEY_F7,KEY_F8]: return
 	if event.keycode==KEY_F6:
@@ -554,10 +607,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.keycode==KEY_F7:
 		drc.run()
 		return
-	if spatial.active() and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
-		if event.keycode==shortcuts.Frame:
-			spatial.fit()
-			return
+	if page=="3D Preview" and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if not view.is_visible_in_tree() and event.keycode!=KEY_ESCAPE: return
 	if silk.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if silk.key(event.keycode): return
@@ -596,7 +646,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			cancel_placement_preview()
 			report("Placement preview cancelled.")
 			return
-		if view.dragging.is_empty() and not view.marquee and view.ruler.is_empty() and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if view.dragging.is_empty() and not view.zoom_box and not view.panning and not view.marquee and view.ruler.is_empty() and not get_viewport().gui_get_focus_owner() is LineEdit:
 			set_selection([])
 		view.cancel()
 		get_viewport().gui_release_focus()
@@ -621,7 +671,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				match action:
 					"Add": library.open()
 					"Nets": net_editor.open()
-					"Frame": view.fit()
 					"Rotate": transform_parts("rotate",-90 if event.shift_pressed else 90)
 					"Flip": transform_parts("flip")
 					"Lock": toggle_lock()
@@ -663,7 +712,8 @@ func open_board(path: String) -> void:
 	revision = -1
 	view.board = {}
 	view.cancel()
-	view.by_id.clear()
+	view.reset_geometry()
+	populate_cards()
 	tree_items.clear()
 	set_selection([])
 	view.active_net = ""
@@ -675,8 +725,6 @@ func open_board(path: String) -> void:
 	history.clear()
 	preview.part = {}
 	preview.queue_redraw()
-	for card in cards.get_children():
-		card.queue_free()
 	clear_plan()
 	file_label.text = path.get_file()
 	version.text = ""
@@ -987,21 +1035,37 @@ func sync_tree() -> void:
 	syncing = false
 
 func populate_cards(category := "All footprints") -> void:
-	for card in cards.get_children():
-		card.queue_free()
-	if view.board.is_empty():
-		return
-	for fp in view.board.footprints:
+	card_ids.clear()
+	for fp in view.board.get("footprints",[]):
 		var holes: bool=not fp.pads.is_empty() and fp.pads[0].kind=="thru_hole"
-		if (category=="Through hole" and not holes) or (category=="Surface mount" and holes):
-			continue
+		if (category=="Through hole" and not holes) or (category=="Surface mount" and holes): continue
+		card_ids.append(fp.id)
+	cards.custom_minimum_size.x=card_ids.size()*CARD_WIDTH
+	cards.get_parent().scroll_horizontal=0
+	refresh_cards()
+
+# Recycle the visible thumbnails instead of resizing thousands of controls per drag.
+func refresh_cards() -> void:
+	var scroll := cards.get_parent() as ScrollContainer
+	var first := floori(float(scroll.scroll_horizontal)/CARD_WIDTH)
+	var count := mini(card_ids.size()-first,ceili(scroll.size.x/CARD_WIDTH)+1)
+	while cards.get_child_count()<count:
 		var card := Package.new()
-		card.custom_minimum_size.x=118
-		card.part=fp
-		card.selected=fp.id in view.selection
+		card.renderer=portraits
 		card.chosen.connect(select)
-		card.tooltip_text=fp.package
-		add(cards,card,false,true)
+		cards.add_child(card)
+		card.set_anchors_and_offsets_preset(PRESET_LEFT_WIDE)
+		card.offset_right=CARD_WIDTH-2
+	for i in cards.get_child_count():
+		var card := cards.get_child(i) as Package
+		card.visible=i<count
+		if not card.visible: continue
+		var id: String=card_ids[first+i]
+		card.position.x=(first+i)*CARD_WIDTH
+		card.part=view.by_id[id]
+		card.selected=id in view.selection
+		card.tooltip_text=card.part.package
+		card.queue_redraw()
 
 func select(id: String) -> void:
 	if circuit.active() and view.by_id.has(id): circuit.reveal(id)
@@ -1082,11 +1146,7 @@ func set_selection(ids: Array) -> void:
 	circuit.queue_redraw()
 	preview.part=current
 	preview.queue_redraw()
-	for card in cards.get_children():
-		if view.by_id.has(card.part.id):
-			card.part=view.by_id[card.part.id]
-		card.selected=card.part.id in view.selection
-		card.queue_redraw()
+	refresh_cards()
 	sync_tree()
 	view.queue_redraw()
 	spatial.refresh()
@@ -1166,12 +1226,16 @@ func _input(event: InputEvent) -> void:
 	if projects.visible or not projects.pending.is_empty() or library.visible or net_editor.visible or not library.draft.is_empty(): return
 	if not event is InputEventKey or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if event.shift_pressed and event.keycode==KEY_SPACE and not (focus is LineEdit or focus is TextEdit):
+		get_viewport().set_input_as_handled()
+		if not event.echo: maximize_view()
+		return
 	if event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
 		return
-	var focus := get_viewport().gui_get_focus_owner()
 	if (focus!=null and focus!=view) or not view.is_visible_in_tree() or view.tool not in ["move","select"]:
 		return
-	if not view.dragging.is_empty() or view.marquee or view.panning or view.selection.is_empty():
+	if not view.dragging.is_empty() or view.marquee or view.zoom_box or view.panning or view.selection.is_empty():
 		return
 	get_viewport().set_input_as_handled()
 	if not view.movable:

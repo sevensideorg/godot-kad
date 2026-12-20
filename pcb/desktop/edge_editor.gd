@@ -1,6 +1,7 @@
 extends VBoxContainer
 
 const Route = preload("res://routing.gd")
+const Batch = preload("res://mesh_batch.gd")
 const Outline = preload("res://board_outline.gd")
 const UNIT := 1000000
 var editor
@@ -425,7 +426,7 @@ func pointer(event: InputEvent) -> void:
 				return
 		select_item("outline")
 
-func draw_board() -> void:
+func draw_board(canvas: CanvasItem) -> void:
 	# Closed loops are shared with the 3D preview, including arcs and cutouts.
 	for pass_index in 2:
 		for loop in loops:
@@ -436,16 +437,16 @@ func draw_board() -> void:
 			var path := PackedVector2Array()
 			for p in loop: path.append(view.screen(p))
 			if Geometry2D.triangulate_polygon(path).size()>0:
-				view.draw_colored_polygon(path,Color("202326") if inner else Color("0d4f43"))
+				canvas.draw_colored_polygon(path,view.BACKGROUND if inner else Color("141c28"))
 			if view.layers["Edge.Cuts"]:
 				path.append(path[0])
-				view.draw_polyline(path,Color("e8cb74"),1.6,true)
+				canvas.draw_polyline(path,Color("e8cb74"),1.6,true)
 	if loops.is_empty() and view.layers["Edge.Cuts"]:
 		for edge in view.board.outline:
 			var a: Vector2=screen(Route.point(edge.start))
 			var b: Vector2=screen(Route.point(edge.end))
-			if edge.kind=="gr_rect": view.draw_rect(Rect2(a,b-a).abs(),Color("e8cb74"),false,1.5)
-			else: view.draw_line(a,b,Color("e8cb74"),1.5,true)
+			if edge.kind=="gr_rect": canvas.draw_rect(Rect2(a,b-a).abs(),Color("e8cb74"),false,1.5)
+			else: canvas.draw_line(a,b,Color("e8cb74"),1.5,true)
 
 func draw_path(pts: Array, rs: Array, ink: Color, draft: bool, open: bool) -> void:
 	if pts.is_empty(): return
@@ -458,7 +459,7 @@ func draw_path(pts: Array, rs: Array, ink: Color, draft: bool, open: bool) -> vo
 		if not open and r>0 and (a-p).normalized().dot((b-p).normalized())==0 and r<minf(a.distance_to(p),b.distance_to(p)):
 			var u := (a-p).normalized()*r
 			var v := (b-p).normalized()*r
-			for q in Outline.arc(p+u,p+(u+v)*0.29289322,p+v): path.append(q)
+			for q in Batch.arc(p+u,p+(u+v)*0.29289322,p+v): path.append(q)
 		else: path.append(p)
 		if draft:
 			view.draw_rect(Rect2(p-Vector2(4,4),Vector2(8,8)),Color("202326"))

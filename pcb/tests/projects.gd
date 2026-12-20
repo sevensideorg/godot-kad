@@ -102,6 +102,14 @@ func run() -> void:
 	check(editor.dirty and editor.current.angle=="90" and FileAccess.get_sha256(board)==disk,"retain unsaved session without writing")
 	manager.open()
 	check(manager.selected_path()==board and manager.recent.count(board)==1,"recent project deduplication")
+	var copy := base.path_join("recovered.kicad_pcb")
+	manager.recover_copy(copy,false)
+	for i in 150:
+		if manager.pending.is_empty(): break
+		await create_timer(0.03).timeout
+	check(manager.selected_path()==copy and FileAccess.file_exists(copy) and FileAccess.get_sha256(copy)!=disk,"recover unsaved copy")
+	check(editor.board_path==board and editor.dirty and FileAccess.get_sha256(board)==disk,"recovery keeps original session")
+	manager.forget()
 	manager.forget()
 	check(not manager.recent.has(board) and FileAccess.file_exists(board) and FileAccess.file_exists(pro),"remove history only")
 	if not failed: print("Project creation, editing and reopening: PASS")

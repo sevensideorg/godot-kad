@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Set PCB_CLI to the executable under test, with its sibling C++ core.
@@ -175,7 +177,7 @@ func TestBoardWorkflow(t *testing.T) {
 
 // Run the core directly in an isolated state directory. Each request gets a
 // fresh process so passing this test cannot rely on in-memory session state.
-func TestCheckpoint(t *testing.T) {
+func isolatedCore(t *testing.T, b []byte) (string, string, func(obj, int) obj) {
 	cli := os.Getenv("PCB_CLI")
 	if cli == "" {
 		t.Skip("set PCB_CLI")
@@ -183,11 +185,7 @@ func TestCheckpoint(t *testing.T) {
 	exe := filepath.Join(filepath.Dir(cli), "pcb-core"+filepath.Ext(cli))
 	dir := t.TempDir()
 	board := filepath.Join(dir, "checkpoint.kicad_pcb")
-	b, err := os.ReadFile("../tests/fixtures/orbit.kicad_pcb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(board, b, 0600); err != nil {
+	if err := os.WriteFile(board, b, 0600); err != nil {
 		t.Fatal(err)
 	}
 	key := strings.Repeat("6", 64)
@@ -198,15 +196,39 @@ func TestCheckpoint(t *testing.T) {
 		req["apiVersion"] = "1"
 		cmd := exec.Command(exe)
 		cmd.Dir = dir
-		frame, _ := json.Marshal(req)
-		cmd.Stdin = bytes.NewReader(append(frame, '\n'))
-		data, err := cmd.Output()
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		// Deliberately terminate after the acknowledgement, before a clean EOF.
+		defer func() { cmd.Process.Kill(); cmd.Wait() }()
+		if err = json.NewEncoder(in).Encode(req); err != nil {
+			t.Fatal(err)
+		}
 		var result obj
-		if err != nil || json.Unmarshal(data, &result) != nil || codeOf(result) != want {
-			t.Fatalf("checkpoint: %v %.300s", err, data)
+		if err = json.NewDecoder(out).Decode(&result); err != nil || codeOf(result) != want {
+			t.Fatalf("checkpoint: %v %v", err, result["errors"])
 		}
 		return result
 	}
+	return board, key, request
+}
+
+func TestCheckpoint(t *testing.T) {
+	b, err := os.ReadFile("../tests/fixtures/orbit.kicad_pcb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, key, request := isolatedCore(t, b)
+	dir := filepath.Dir(board)
 	parts := request(obj{"command": "inspect"}, 0)["data"].(obj)["footprints"].([]any)
 	move := obj{"op": "move", "id": parts[0].(obj)["id"], "x": "37mm", "y": "20mm"}
 	invalid := obj{"op": "move", "id": "missing", "x": "18mm", "y": "20mm"}
@@ -271,6 +293,80 @@ func TestCheckpoint(t *testing.T) {
 	restored, err = os.ReadFile(board)
 	if err != nil || !bytes.Equal(restored, b) {
 		t.Fatal("mixed undo did not restore original bytes")
+	}
+}
+
+func TestRecovery(t *testing.T) {
+	board, original, run := boardFixture(t)
+	fp := run(0, nil, "inspect")["data"].(obj)["footprints"].([]any)[0].(obj)
+	plan := run(0, obj{"baseRevision": 0, "operations": []obj{{"op": "move", "id": fp["id"], "x": "37mm", "y": "20mm"}}}, "plan", "--input", "-")["data"].(obj)["plan"]
+	run(0, plan, "apply", "--input", "-")
+	external := append(bytes.Clone(original), '\n')
+	writeFixture(t, board, external)
+	run(4, nil, "save", "--revision", "1")
+	copy := board + ".copy.kicad_pcb"
+	run(0, nil, "recover", "--output", copy)
+	run(4, nil, "recover", "--previous", "--output", copy)
+	if b, _ := os.ReadFile(copy); !bytes.Contains(b, []byte("(at 37 20)")) {
+		t.Fatal("pending move missing")
+	}
+	if b, _ := os.ReadFile(board); !bytes.Equal(b, external) {
+		t.Fatal("recovery overwrote external edit")
+	}
+	run(0, nil, "recover", "--previous", "--output", copy+".prior.kicad_pcb")
+	if b, _ := os.ReadFile(copy + ".prior.kicad_pcb"); !bytes.Equal(b, original) {
+		t.Fatal("incorrect previous generation")
+	}
+
+	isolated, key, request := isolatedCore(t, original)
+	plan.(obj)["boardId"] = key
+	request(obj{"command": "apply", "plan": plan}, 0)
+	request(obj{"command": "save", "revision": 1}, 0)
+	writeFixture(t, filepath.Join(filepath.Dir(isolated), key+".json"), []byte("{"))
+	request(obj{"command": "inspect"}, 3)
+	got := request(obj{"command": "recover", "previous": true}, 0)
+	if got["revision"] != 1.0 || !strings.Contains(got["data"].(obj)["source"].(string), "(at 37 20)") {
+		t.Fatal("corrupt checkpoint fallback")
+	}
+}
+
+func TestLargeBoard(t *testing.T) {
+	if os.Getenv("PCB_TEST_LARGE") != "1" {
+		t.Skip("set PCB_TEST_LARGE=1 for release checks")
+	}
+	var b bytes.Buffer
+	b.WriteString(`(kicad_pcb (version 20241229) (generator "pcb_studio_fixture") (layers (0 "F.Cu" signal) (2 "B.Cu" signal))`)
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&b, `(footprint "Test:R" (layer "F.Cu") (uuid "00000000-0000-4000-8000-%012d") (at %d %d) (property "Reference" "R%d" (at 0 -1) (layer "F.SilkS") (effects (font (size 1 1)))) (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu")) (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu")))`, i+1, (i%100)*5, (i/100)*5, i+1)
+	}
+	b.WriteByte(')')
+	board, key, request := isolatedCore(t, b.Bytes())
+	start := time.Now()
+	data := request(obj{"command": "inspect"}, 0)["data"].(obj)
+	parts := data["footprints"].([]any)
+	if len(parts) != 5000 {
+		t.Fatal("missing parts")
+	}
+	t.Log("cold open", time.Since(start))
+	start = time.Now()
+	ids := make([]any, 1000)
+	for i := range ids {
+		ids[i] = parts[i].(obj)["id"]
+	}
+	plan := obj{"transaction": "large", "boardId": key, "baseRevision": 0, "operations": []obj{{"op": "translate", "ids": ids, "dx": "0mm", "dy": "50mm"}}}
+	result := request(obj{"command": "apply", "plan": plan}, 0)
+	if len(result["data"].(obj)["warnings"].([]any)) != 100 {
+		t.Fatal("expected overlap warnings")
+	}
+	t.Log("1000-part move with cold open", time.Since(start))
+	if request(obj{"command": "query", "type": "pads", "limit": 1}, 0)["data"].(obj)["total"] != 10000.0 {
+		t.Fatal("pad count")
+	}
+	request(obj{"command": "save", "revision": 1}, 0)
+	request(obj{"command": "undo", "transaction": "large", "revision": 1}, 0)
+	request(obj{"command": "save", "revision": 2}, 0)
+	if got, _ := os.ReadFile(board); !bytes.Equal(got, b.Bytes()) {
+		t.Fatal("large board round trip")
 	}
 }
 

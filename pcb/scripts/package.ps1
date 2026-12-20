@@ -10,26 +10,7 @@ $root = Split-Path $PSScriptRoot
 $Target = $Target.ToLowerInvariant()
 $Architecture = $Architecture.ToLowerInvariant()
 
-# Check the actual executable headers, including the exported Godot template.
-function Assert-BinaryTarget([string]$File) {
-    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($File))
-    try {
-        if ($Target -eq 'windows') {
-            if ($reader.ReadUInt16() -ne 0x5a4d) { throw "Missing MZ header in $File" }
-            $reader.BaseStream.Position = 0x3c
-            $reader.BaseStream.Position = $reader.ReadUInt32()
-            if ($reader.ReadUInt32() -ne 0x4550) { throw "Missing PE header in $File" }
-            $expected = if ($Architecture -eq 'arm64') {0xaa64} else {0x8664}
-        } else {
-            if ($reader.ReadUInt32() -ne 0x464c457f -or $reader.ReadUInt16() -ne 0x0102) { throw "Expected little-endian ELF64 in $File" }
-            $reader.BaseStream.Position = 18
-            $expected = if ($Architecture -eq 'arm64') {183} else {62}
-        }
-        if ($reader.ReadUInt16() -ne $expected) { throw "Expected $Target $Architecture in $File" }
-    } finally {
-        $reader.Dispose()
-    }
-}
+. "$PSScriptRoot/bundle.ps1"
 
 Push-Location $root
 try {
@@ -47,23 +28,26 @@ try {
         $tools = 'pcb','pcb-core'
     }
     foreach ($tool in $tools) {
-        Assert-BinaryTarget (Join-Path $bin $tool)
         Copy-Item (Join-Path $bin $tool) $stage
     }
     & $Godot --headless --path desktop --export-release $preset (Join-Path $stage $app)
-    Assert-BinaryTarget (Join-Path $stage $app)
-    if (!(Test-Path "$stage/PCB Studio.pck")) { throw 'Missing exported project' }
-    Copy-Item tests/fixtures/orbit.kicad_pcb,README.md,review-requirements.txt $stage
+    Copy-Item tests/fixtures/orbit.kicad_pcb,README.md,review-requirements.txt,scripts/install.ps1,scripts/bundle.ps1,scripts/acceptance.ps1 $stage
     Copy-Item licenses,skills,contracts -Recurse $stage
     $null = New-Item -ItemType Directory "$stage/docs"
-    Copy-Item docs/step-review.png,docs/gerber-review.png,docs/stackup.png,docs/sync.png,docs/symbol-library.png,docs/sheets.png,docs/circuit.png,docs/beacon-export.png,docs/integrated-cad.ja.md,docs/silk.png,docs/silk-3d.png,docs/projects.png,docs/nets.png,docs/library.png,docs/outline.png,docs/outline-3d.png,docs/zone-guides.png,docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
+    Copy-Item docs/release-gates.ja.md,docs/step-review.png,docs/gerber-review.png,docs/stackup.png,docs/sync.png,docs/symbol-library.png,docs/sheets.png,docs/circuit.png,docs/beacon-export.png,docs/integrated-cad.ja.md,docs/silk.png,docs/silk-3d.png,docs/projects.png,docs/nets.png,docs/library.png,docs/outline.png,docs/outline-3d.png,docs/zone-guides.png,docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
     Copy-Item ../LICENSE.txt,../COPYRIGHT.txt,../AUTHORS.md "$stage/licenses/"
+    $files = Get-BundleFiles $stage $Target $Architecture
+    [ordered]@{ version=$version; platform=$Target; architecture=$Architecture; files=$files } |
+        ConvertTo-Json -Depth 3 | Set-Content -LiteralPath "$stage/bundle.json" -Encoding utf8NoBOM
     $base = Join-Path $root "out/PCB-Studio-$version-$Target-$Architecture"
     if ($Target -eq 'windows') {
-        Compress-Archive -Path "$stage/*" -DestinationPath "$base.zip" -Force
+        $archive = "$base.zip"
+        Compress-Archive -Path "$stage/*" -DestinationPath $archive -Force
     } else {
-        tar -czf "$base.tar.gz" -C $stage .
+        $archive = "$base.tar.gz"
+        tar -czf $archive -C $stage .
     }
+    (Get-FileHash -LiteralPath $archive).Hash | Set-Content -LiteralPath "$archive.sha256"
     Write-Output $stage
 } finally {
     Pop-Location

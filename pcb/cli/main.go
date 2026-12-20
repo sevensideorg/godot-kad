@@ -64,14 +64,19 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save", "recover"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
-		var includeDRC, keepExtra bool
+		var includeDRC, keepExtra, previous bool
 		var revision, limit, offset, layers int
 		f := command.Flags()
 		switch name {
+		case "recover":
+			command.Short = "Recover a checkpoint to a new KiCad board without changing the original"
+			f.StringVar(&output, "output", "", "new .kicad_pcb path")
+			command.MarkFlagRequired("output")
+			f.BoolVar(&previous, "previous", false, "recover the preceding checkpoint")
 		case "models", "plots":
 			f.IntVar(&revision, "revision", -1, "require this revision")
 			if name == "models" {
@@ -243,6 +248,8 @@ func execute(ctx context.Context, args []string) int {
 				result, err = symbolLibrary(ctx, req)
 			} else if name == "library" {
 				result, err = library(ctx, obj{"directory": directory, "package": packageName, "filter": filter, "limit": limit, "offset": offset})
+			} else if name == "recover" {
+				result, err = recoverBoard(ctx, board, obj{"output": output, "previous": previous})
 			} else if name == "sync" {
 				result, err = syncSheet(ctx, board, req)
 			} else if name == "refill" {

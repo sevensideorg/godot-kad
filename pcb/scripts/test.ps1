@@ -1,9 +1,17 @@
 #requires -Version 7.3
-param([string]$Godot = 'godot', [switch]$NativeOnly)
+param([string]$Godot = 'godot', [switch]$NativeOnly, [string]$Evidence)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
 $oldCli = $env:PCB_CLI
+$features = 'PCB_TEST_REFILL','PCB_TEST_LARGE','PCB_TEST_REVIEW'
+$original = @{}
+if ($Evidence) {
+    if ($NativeOnly) { throw 'Release verification requires GUI tests' }
+    $Evidence = [IO.Path]::GetFullPath($Evidence)
+    $null = [IO.Directory]::CreateDirectory($Evidence)
+    @{result='INCOMPLETE'} | ConvertTo-Json | Set-Content -LiteralPath "$Evidence/tests.json"
+}
 Push-Location $root
 try {
     $env:PCB_CLI = Join-Path $root $(if ($IsWindows) {'out/pcb.exe'} else {'out/pcb'})
@@ -21,6 +29,16 @@ try {
     foreach ($key in 'file_version','product_version') {
         $matchesFound = Select-String -SimpleMatch -Path desktop/export_presets.cfg -Pattern "application/$key=`"$expected`""
         if ($matchesFound.Count -ne 2) { throw "Check Windows $key for both architectures" }
+    }
+    if ($Evidence) {
+        foreach ($key in $features) {
+            $original[$key] = [Environment]::GetEnvironmentVariable($key)
+            [Environment]::SetEnvironmentVariable($key,'1')
+        }
+        $caps = (& $env:PCB_CLI doctor --json | ConvertFrom-Json).data.kicadCli
+        if (!$caps.drc -or !$caps.exports.gerber -or !$caps.exports.drill -or !$caps.exports.pos -or !$caps.exports.step) {
+            throw 'Release verification requires KiCad 9 DRC and fabrication tools'
+        }
     }
     go -C cli vet ./...
     go -C cli test -count=1 -v ./...
@@ -47,10 +65,11 @@ try {
         if ($manifest.files.Count -ne 2 -or !$manifest.dirty) { throw 'Unexpected drill export' }
     }
     if ($doctor.data.kicadCli.exports.pos -and $doctor.data.kicadCli.drc -and $doctor.data.kicadCli.exports.gerber) {
-        $demo = & ./skills/pcb-cli/templates/led-board.ps1 -Pcb $env:PCB_CLI -Directory (Join-Path $root 'out') -Name "Beacon-$id" -Fabrication -Hierarchy
+        $demo = & ./skills/pcb-cli/templates/led-board.ps1 -Pcb $env:PCB_CLI -Directory (Join-Path $root 'out') -Name "Beacon-$id" -Fabrication -Hierarchy -Layers 4
         $bundle = Join-Path (Split-Path $demo) 'fabrication'
         $erc = Get-Content -Raw (Join-Path $bundle 'erc.json') | ConvertFrom-Json
         $manifest = Get-Content -Raw (Join-Path $bundle 'manifest.json') | ConvertFrom-Json
+        if ($manifest.gerberLayers -notcontains 'In2.Cu') { throw 'Expected four-layer LED example' }
         if ($erc.sheets.Count -ne 3 -or $erc.sheets.violations.Count -or $manifest.warnings.Count) { throw 'Unexpected findings on LED board' }
         foreach ($kind in 'bom','pos') {
             $items = Import-Csv (Join-Path $bundle "Beacon-$id-$kind.csv")
@@ -91,7 +110,14 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/preview.gd') -- (Join-Path $root "out/$id-preview-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/export.gd') -- (Join-Path $root "out/$id-export-test.kicad_pcb")
     }
+    if ($Evidence) {
+        $core = if ($IsWindows) {'out/pcb-core.exe'} else {'out/pcb-core'}
+        @{result='PASS'; version=$expected; checkedAt=[DateTime]::UtcNow.ToString('o')
+          cli=(Get-FileHash $env:PCB_CLI).Hash; core=(Get-FileHash $core).Hash} |
+            ConvertTo-Json | Set-Content -LiteralPath "$Evidence/tests.json"
+    }
 } finally {
+    foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key]) }
     $env:PCB_CLI = $oldCli
     Pop-Location
 }

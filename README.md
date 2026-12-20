@@ -10,6 +10,8 @@ Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](p
 
 ## Run on Windows
 
+For a test bundle, extract the ZIP and run `./install.ps1` in PowerShell 7.3+. Launch `%LOCALAPPDATA%\PCB Studio\PCB Studio.ps1`. Use **Projects → Recover copy** to restore edits to a separate board.
+
 Install the Visual Studio 2022 C++ tools. In PowerShell 7.3+, make sure CMake 3.22+, Go 1.24.5+, and Godot 4.8 (as `godot`) are on your PATH.
 
 ```powershell

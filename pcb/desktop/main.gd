@@ -809,6 +809,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				review.text="Revision conflict. Inspect and replan before applying."
 			if first:
 				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge      %s   Silk" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge),OS.get_keycode_string(shortcuts.Silk)])
+				if dirty: report("Unsaved session restored. Use Projects → Recover copy to save a separate board.")
 		"plan","diff","sync":
 			if command=="sync" and data.get("unchanged",false):
 				review.text="No part or connection changes to apply."

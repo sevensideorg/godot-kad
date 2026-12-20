@@ -48,6 +48,59 @@ func validProjectName(s string) bool {
 		strings.IndexFunc(s, func(r rune) bool { return r < 32 }) < 0 && !reservedProject.MatchString(strings.TrimSpace(stem))
 }
 
+// Recovery always publishes a separate board, even on a disk/session conflict.
+func recoverBoard(ctx context.Context, board string, req obj) (obj, error) {
+	out, _ := req["output"].(string)
+	previous, _ := req["previous"].(bool)
+	if board == "" || !strings.EqualFold(filepath.Ext(out), ".kicad_pcb") {
+		return failure(2, "Choose a board and a new .kicad_pcb output"), nil
+	}
+	dest, err := filepath.Abs(out)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = os.Lstat(dest); err == nil {
+		return failure(4, "Recovery destination already exists"), nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	query := obj{"command": "recover", "previous": previous}
+	result, err := call(ctx, board, query)
+	if err != nil || result["ok"] != true {
+		return result, err
+	}
+	if strings.EqualFold(query["board"].(string), dest) {
+		return failure(4, "Choose a path different from the original"), nil
+	}
+	data := result["data"].(obj)
+	source, ok := data["source"].(string)
+	if !ok || source == "" {
+		return nil, errors.New("empty recovery snapshot")
+	}
+	f, err := os.CreateTemp(filepath.Dir(dest), ".pcb-recover-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(source)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err = publishDir(f.Name(), dest); err != nil {
+		return nil, err
+	}
+	delete(data, "source")
+	data["board"], data["previous"] = dest, previous
+	return result, nil
+}
+
 func boardForProject(path string) (string, error) {
 	ext := filepath.Ext(path)
 	if !strings.EqualFold(ext, ".kicad_pro") {

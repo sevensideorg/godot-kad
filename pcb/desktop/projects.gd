@@ -4,6 +4,8 @@ const LIMIT := 12
 var editor
 var worker := preload("res://client.gd").new()
 var folder := FileDialog.new()
+var recovery := FileDialog.new()
+var recover: Button
 var confirm := ConfirmationDialog.new()
 var name_input := LineEdit.new()
 var location := LineEdit.new()
@@ -36,6 +38,10 @@ func setup(app) -> void:
 	if OS.has_feature("editor"):
 		base=ProjectSettings.globalize_path("res://../tests/fixtures")
 	sample=base.path_join("orbit.kicad_pcb").simplify_path()
+	if not OS.has_feature("editor"):
+		var copy := ProjectSettings.globalize_path("user://orbit.kicad_pcb")
+		if not FileAccess.file_exists(copy): DirAccess.copy_absolute(sample,copy)
+		sample=copy
 	recent=editor.docks.preferences.get_value("projects","recent",[])
 	add_child(worker)
 	worker.reply.connect(receive)
@@ -47,6 +53,13 @@ func setup(app) -> void:
 	folder.dir_selected.connect(func(path):
 		location.text=path
 		validate())
+	add_child(recovery)
+	recovery.title="Recover session to a new board"
+	recovery.access=FileDialog.ACCESS_FILESYSTEM
+	recovery.file_mode=FileDialog.FILE_MODE_SAVE_FILE
+	recovery.filters=PackedStringArray(["*.kicad_pcb ; KiCad board"])
+	recovery.add_option("Checkpoint",PackedStringArray(["Latest","Previous"]),0)
+	recovery.file_selected.connect(func(path): recover_copy(path,recovery.get_selected_options().get("Checkpoint",0)==1))
 	add_child(confirm)
 	confirm.title="Unsaved board"
 	confirm.ok_button_text="Save and continue"
@@ -82,7 +95,10 @@ func setup(app) -> void:
 	left.custom_minimum_size.x=356
 	left.add_theme_constant_override("separation",8)
 	columns.add_child(left)
-	editor.label(left,"Recent projects").add_theme_font_size_override("font_size",14)
+	var heading := HBoxContainer.new()
+	left.add_child(heading)
+	editor.label(heading,"Recent projects",true).add_theme_font_size_override("font_size",14)
+	recover=editor.button(heading,"Recover copy…","History",choose_recovery,"Save the latest or previous checkpoint as a new board")
 	history.hide_root=true
 	history.select_mode=Tree.SELECT_ROW
 	history.item_selected.connect(update_recent)
@@ -218,8 +234,19 @@ func selected_path() -> String:
 func update_recent() -> void:
 	var path := selected_path()
 	remove.disabled=path==""
+	recover.disabled=path==""
 	reopen.disabled=path=="" or not FileAccess.file_exists(path)
 	reveal.disabled=reopen.disabled
+
+func choose_recovery() -> void:
+	if not available() or selected_path()=="": return
+	recovery.current_path=selected_path().get_basename()+"-recovered.kicad_pcb"
+	recovery.popup_centered_ratio(0.7)
+
+func recover_copy(path: String,previous: bool) -> void:
+	if not available() or selected_path()=="": return
+	pending={"command":"recover","path":selected_path(),"output":path,"previous":previous}
+	send_request()
 
 func forget() -> void:
 	recent.erase(selected_path())
@@ -292,7 +319,7 @@ func saved(ok: bool) -> void:
 	else: fail("Could not save the current board. Check the Console before switching.")
 
 func send_request() -> void:
-	message("Creating project…" if pending.command=="new" else "Opening board…")
+	message({"new":"Creating project…","recover":"Recovering copy…"}.get(pending.command,"Opening board…"))
 	worker.open("",false)
 	if not pending.is_empty() and not worker.send(pending): fail("Project service is unavailable.")
 
@@ -313,6 +340,12 @@ func receive(command: String, reply: Dictionary) -> void:
 		name_input.text=""
 	worker.close()
 	pending={}
+	if command=="recover":
+		remember(str(reply.data.board).replace("\\","/"))
+		refresh_recent()
+		validate()
+		message("Recovered revision %d as %s" % [reply.revision,reply.data.board.get_file()])
+		return
 	hide()
 	editor.open_board(str(reply.data.board).replace("\\","/"))
 	if command=="new":

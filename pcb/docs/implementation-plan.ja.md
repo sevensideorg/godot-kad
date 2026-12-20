@@ -31,7 +31,7 @@ Windows 11 x64・ARM64 向けのオフライン基板CAD。KiCad 9 基板の新�
 
 [godotengine/godot](https://github.com/godotengine/godot) を **sevensideorg/godot-kad** としてフォークし、製品も同じリポジトリで管理する。今回の指定に合わせ、先にフォークしてビルドの基準を固定する。Godot の更新差分と CAD の変更を分けるため、製品の追加先を原則として `pcb/` に限定する。
 
-- 基準は [4.8-stable](https://github.com/godotengine/godot/tree/6b1d9928daae3867beddb1110a99468b4b09cf34)。`upstream` は公式、`origin` はフォーク。製品ブランチ `kad/4.8` はこのタグから切り、公式の開発ブランチを自動で取り込まない。
+- 基準は [4.8-stable](https://github.com/godotengine/godot/tree/6b1d9928daae3867beddb1110a99468b4b09cf34)。`upstream` は公式、`origin` はフォーク。製品ブランチ `main` はこのタグから切り、公式の開発ブランチを自動で取り込まない。
 - 公式エディタ、テンプレートを使える間は同じ版で開発する。配布前にフォークの固定コミットからエディタと Windows 用テンプレートを SCons で再現ビルドする。通常の CLI 開発に SCons や Godot のビルドを要求しない。
 - Godot 標準 API → GDExtension → 必要なら SCons の `custom_modules` の順で検討する。エンジン本体を変える際は再現ケース、拡張で解決できない理由、撤去条件を記録し、製品変更と別コミットにする。更新時は新しい安定タグ上で差分を再評価し、Windows 受け入れ試験を通す。
 

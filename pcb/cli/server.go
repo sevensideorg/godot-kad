@@ -38,7 +38,7 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-const greeting = "PCB/19\n"
+const greeting = "PCB/20\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -179,7 +179,13 @@ func call(ctx context.Context, board string, request obj) (obj, error) {
 		if err != nil {
 			return nil, err
 		}
-		path, err = filepath.EvalSymlinks(path)
+		resolved, err := filepath.EvalSymlinks(path)
+		if request["command"] == "recover" && os.IsNotExist(err) {
+			var parent string
+			parent, err = filepath.EvalSymlinks(filepath.Dir(path))
+			resolved = filepath.Join(parent, filepath.Base(path))
+		}
+		path = resolved
 		if err != nil {
 			return nil, err
 		}
@@ -265,6 +271,9 @@ func bridge(board string) error {
 		var err error
 		if req["command"] == "new" {
 			result = newProject(ctx, req)
+		} else if req["command"] == "recover" {
+			path, _ := req["path"].(string)
+			result, err = recoverBoard(ctx, path, req)
 		} else if req["command"] == "openProject" {
 			path, _ := req["path"].(string)
 			var resolved string

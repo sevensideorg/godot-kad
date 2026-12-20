@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <tuple>
 
 namespace pcb {
 inline Nm component(const Json &pair, int axis) {
@@ -67,7 +68,7 @@ inline Json placement_warnings(const Board &board, const Json &poses, const Json
 	Json warnings = Json::array();
 	std::map<string, const Json *> moved;
 	for (const auto &change : changes) {
-		if (change.contains("afterPose") && change.at("op") != "setValue" && change.at("op") != "moveReference" && change.at("op") != "lock" && change.at("op") != "unlock") {
+		if (change.contains("afterPose") && change.at("op") != "setModel" && change.at("op") != "setValue" && change.at("op") != "moveReference" && change.at("op") != "lock" && change.at("op") != "unlock") {
 			moved.emplace(change.at("id").get<string>(), &change.at("afterPose"));
 		}
 	}
@@ -90,12 +91,12 @@ inline Json placement_warnings(const Board &board, const Json &poses, const Json
 		auto fp = materialize(source, changed ? *it->second : poses.at(id));
 		items.push_back({ id, fp.at("ref"), fp.at("layer"), pad_box(fp), changed });
 	}
-	for (const auto &a : items) {
-		if (!a.changed) {
-			continue;
-		}
-		for (const auto &b : items) {
-			if ((b.changed && b.id <= a.id) || a.layer != b.layer || !a.box.overlaps(b.box)) {
+	std::sort(items.begin(), items.end(), [](auto &a, auto &b) { return std::tie(a.box.left, a.id) < std::tie(b.box.left, b.id); });
+	for (size_t i = 0; i < items.size(); ++i) {
+		for (size_t j = i + 1; j < items.size() && items[j].box.left < items[i].box.right; ++j) {
+			const auto &a = items[i].changed ? items[i] : items[j];
+			const auto &b = items[i].changed ? items[j] : items[i];
+			if (!a.changed || a.layer != b.layer || !a.box.overlaps(b.box)) {
 				continue;
 			}
 			warnings.push_back({ { "kind", "padBoundsOverlap" }, { "id", a.id }, { "ref", a.ref }, { "otherId", b.id }, { "otherRef", b.ref } });

@@ -1,9 +1,9 @@
 #requires -Version 7.3
 # Build a new, disposable 5 V indicator example. Never edit an existing board.
-param([string]$Pcb = 'pcb', [Parameter(Mandatory)][string]$Directory, [string]$Name = 'Beacon', [switch]$Fabrication, [switch]$Hierarchy)
+param([string]$Pcb = 'pcb', [Parameter(Mandatory)][string]$Directory, [string]$Name = 'Beacon', [switch]$Fabrication, [switch]$Hierarchy, [ValidateSet(2,4)][int]$Layers = 2)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$design = (& $Pcb new --directory $Directory --name $Name --width 30mm --height 20mm --json | ConvertFrom-Json).data
+$design = (& $Pcb new --directory $Directory --name $Name --layers $Layers --width 30mm --height 20mm --json | ConvertFrom-Json).data
 $board = $design.board
 function Invoke-BoardCommand {
     (& $Pcb @args --board $board --non-interactive --json | ConvertFrom-Json).data
@@ -46,14 +46,23 @@ if ((Invoke-BoardCommand erc).findings.Count) { throw 'Check the LED circuit' }
 Submit-BoardEdits @(@{op='setNetClass';id='Power';nets=@('+5V','GND');width='0.4mm';clearance='0.25mm';size='0.8mm';drill='0.4mm'})
 Submit-BoardEdits @(@{op='rotate';id=$led;degrees='180'})
 $ops = @()
-foreach ($leg in @(
+$legs = @(
     @('1','7.27mm','10mm','14.05mm','10mm'),
     @('2','15.95mm','10mm','23.05mm','10mm'),
     @('3','4.73mm','10mm','4.73mm','15mm'),
-    @('3','4.73mm','15mm','24.95mm','15mm'),
     @('3','24.95mm','15mm','24.95mm','10mm')
-)) {
-    $ops += @{op='addTrack';net=$leg[0];layer='F.Cu';start=$leg[1..2];end=$leg[3..4];width=($leg[0] -eq '2' ? '0.25mm' : '0.4mm')}
+)
+if ($Layers -eq 4) {
+    foreach ($x in '4.73mm','15mm','24.95mm') {
+        $ops += @{op='addVia';net='3';position=@($x,'15mm');size='0.8mm';drill='0.4mm'}
+    }
+    $legs += ,@('3','4.73mm','15mm','15mm','15mm','In1.Cu')
+    $legs += ,@('3','15mm','15mm','24.95mm','15mm','In2.Cu')
+} else {
+    $legs += ,@('3','4.73mm','15mm','24.95mm','15mm')
+}
+foreach ($leg in $legs) {
+    $ops += @{op='addTrack';net=$leg[0];layer=($leg[5] ?? 'F.Cu');start=$leg[1..2];end=$leg[3..4];width=($leg[0] -eq '2' ? '0.25mm' : '0.4mm')}
 }
 $ops += @{op='addSilk';kind='text';layer='F.SilkS';position=@('15mm','4mm');text='BEACON   /   5V';height='1.4mm';width='0.2mm'}
 Submit-BoardEdits $ops
@@ -63,6 +72,6 @@ $null = Invoke-BoardCommand save --revision $revision
 if ($Fabrication) {
     $out = Join-Path $design.directory 'fabrication'
     $result = Invoke-BoardCommand export --format 'gerber,drill,bom,pos,schematic' --revision $revision --output $out --drc
-    if ($result.stale -or $result.drc.unconnected -or $result.drc.clearance) { throw 'Review KiCad DRC before fabrication' }
+    if ($result.stale -or $result.warnings.Count) { throw 'Review KiCad DRC before fabrication' }
 }
 $board

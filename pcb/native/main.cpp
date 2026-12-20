@@ -74,6 +74,12 @@ void replace_file(const fs::path &path, const string &contents, const string *ex
 				"atomic replacement failed", 3);
 #else
 		fs::rename(tmp, path);
+		// Persist the directory entry as well as the new file contents.
+		int parent = open(path.has_parent_path() ? path.parent_path().c_str() : ".", O_RDONLY | O_DIRECTORY);
+		if (parent >= 0) {
+			fsync(parent);
+			close(parent);
+		}
 #endif
 	} catch (...) {
 		std::error_code ignored;
@@ -98,13 +104,19 @@ struct Session {
 		auto old = state.at("stackup") == state.at("savedStack") && members == state.at("members") && state.at("netEdits") == state.at("savedNetEdits") ? nullptr : netlist::build(state, members, state.at("savedNetEdits"), true);
 		return (old ? *old : *board).render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"), state.at("savedSilk"), state.at("savedDesign"));
 	}
-	Session(const string &file, const string &id) :
+	fs::path previous() const { return key + ".previous.json"; }
+	Session(const string &file, const string &id, bool rescue = false, bool older = false) :
 			path(std::u8string(file.begin(), file.end())), checkpoint(id + ".json"), key(id) {
 		require(id.size() == 64 && id.find_first_not_of("0123456789abcdef") == string::npos, "bad session ID", 2);
-		require(fs::is_regular_file(path) && fs::hard_link_count(path) == 1, "board must be a regular file without hard links");
-		auto raw = load(path);
-		if (fs::exists(checkpoint)) {
-			state = Json::parse(load(checkpoint));
+		if (!rescue) {
+			require(fs::is_regular_file(path) && fs::hard_link_count(path) == 1, "board must be a regular file without hard links");
+		}
+		auto raw = rescue ? string() : load(path);
+		auto source = older ? previous() : checkpoint;
+		require(!rescue || fs::exists(source), "No checkpoint for the requested generation", 3);
+		if (fs::exists(source)) {
+			state = Json::parse(load(source), nullptr, false);
+			require(state.is_object() && state.contains("original") && state.contains("revision"), "Damaged checkpoint. Recover the previous generation to a new board.", 3);
 			if (!state.contains("stackup")) {
 				state["stackup"] = state["savedStack"] = nullptr;
 			}
@@ -153,8 +165,8 @@ struct Session {
 			if (!state.contains("design")) {
 				state["design"] = state["savedDesign"] = board->data.at("design");
 			}
-			if (raw != saved_bytes()) {
-				require(raw == current_bytes(), "board changed outside recovered session", 4);
+			if (!rescue && raw != saved_bytes()) {
+				require(raw == current_bytes(), "Board changed outside the session. Use Recover to create a separate board.", 4);
 				mark_saved(state);
 			}
 		} else {
@@ -265,6 +277,8 @@ struct Session {
 		}
 		const auto bytes = next.dump();
 		require(bytes.size() <= 128 * 1024 * 1024, "checkpoint size limit");
+		// Keep the last acknowledged state even if the new checkpoint is damaged.
+		replace_file(previous(), state.dump());
 		replace_file(checkpoint, bytes);
 		if (updated) {
 			board = std::move(updated);
@@ -295,10 +309,7 @@ struct Session {
 			{ "redo", cursor < entries.size() ? entries.at(cursor).at("transaction") : Json(nullptr) } };
 	}
 	Json projected, projected_edges, projected_outline;
-	Json inspect(const Json &req) {
-		if (req.value("since", -1) == revision() && req.value("dirty", !dirty()) == dirty()) {
-			return { { "unchanged", true } };
-		}
+	Json project() {
 		auto data = board->data;
 		const auto &items = state.at("mechanical");
 		if (items != data.at("mechanical")) {
@@ -324,14 +335,21 @@ struct Session {
 		data["silk"] = state.at("silk");
 		data["design"] = state.at("design");
 		data["netRules"] = design::by_net(data);
-		data["circuit"] = design::circuit(data);
-		data["symbolLibrary"] = design::catalog(state.at("design"));
 		for (auto &name : board->legends.missing_layers(state.at("silk"), state.at("placements"))) {
 			data["layers"].push_back(name);
 		}
 		data["gerberLayers"] = board->legends.gerbers(data.at("gerberLayers"), state.at("silk"), state.at("placements"));
 		data["zones"] = state.at("pours").size();
 		data["zoneFillRequired"] = zones::pending(state.at("pours"));
+		return data;
+	}
+	Json inspect(const Json &req) {
+		if (req.value("since", -1) == revision() && req.value("dirty", !dirty()) == dirty()) {
+			return { { "unchanged", true } };
+		}
+		auto data = project();
+		data["circuit"] = design::circuit(data);
+		data["symbolLibrary"] = design::catalog(state.at("design"));
 		data["netUsage"] = netlist::usage(*board, data);
 		data["padCenters"] = routing::anchors(data.at("footprints"));
 		data["dirty"] = dirty();
@@ -349,7 +367,7 @@ struct Session {
 		auto &ops = plan.at("operations");
 		require(ops.is_array() && !ops.empty() && ops.size() <= 1000, "expected 1..1000 operations", 2);
 		if (plan.contains("routing")) {
-			ops = assist::resolve(*board, state, inspect(Json::object()), ops, plan.at("routing"), plan.value("clearance", "0.2mm"));
+			ops = assist::resolve(*board, state, project(), ops, plan.at("routing"), plan.value("clearance", "0.2mm"));
 			plan.erase("routing");
 			plan.erase("clearance");
 		}
@@ -721,6 +739,15 @@ struct Session {
 		}
 		return { { "zones", seen.size() }, { "polygons", polygons }, { "changed", changes.size() }, { "dirty", dirty() } };
 	}
+	string validated_bytes() {
+		auto bytes = current_bytes();
+		auto check = Board(bytes).data;
+		auto current = project();
+		for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical", "silk", "design" }) {
+			require(check.at(field) == current.at(field), string("round trip failed: ") + field);
+		}
+		return bytes;
+	}
 	Json run(const Json &req) {
 		const string command = req.at("command");
 		if (command == "commitRefill") {
@@ -733,14 +760,14 @@ struct Session {
 				{ "zonesEnabled", board->pours.enabled }, { "zoneFillRequired", zones::pending(state.at("pours")) },
 				{ "source", current_bytes() }, { "boardId", key }, { "dirty", dirty() } };
 			if (req.value("circuit", false)) {
-				snap["circuit"] = inspect(Json::object()).at("circuit");
+				snap["circuit"] = design::circuit(project());
 			}
 			return snap;
 		}
 		if (command == "guides") {
 			require(req.at("revision") == revision(), "stale routing preview", 4);
 			if (guide_revision != revision()) {
-				auto data = inspect(Json::object());
+				auto data = project();
 				guide_rules = data.at("netRules");
 				guide_shapes = drc::shapes(data, true);
 				guide_revision = revision();
@@ -751,7 +778,7 @@ struct Session {
 			return inspect(req);
 		}
 		if (command == "erc" || command == "schematic") {
-			auto sheet = inspect(Json::object()).at("circuit");
+			auto sheet = design::circuit(project());
 			if (command == "erc") {
 				sheet.erase("symbols");
 			}
@@ -766,7 +793,7 @@ struct Session {
 				type = "zoneItems";
 			}
 			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "silk" || type == "mechanical", "expected footprints, pads, nets, segments, vias, zones, mechanical or silk", 2);
-			auto data = inspect(Json::object());
+			auto data = project();
 			Json all;
 			if (type == "pads") {
 				all = Json::array();
@@ -780,6 +807,9 @@ struct Session {
 					}
 				}
 			} else {
+				if (type == "nets") {
+					data["netUsage"] = netlist::usage(*board, data);
+				}
 				all = std::move(data.at(type));
 				if (type == "nets") {
 					for (auto &n : all) {
@@ -821,11 +851,13 @@ struct Session {
 		require(req.at("revision") == revision(), "stale revision", 4);
 		if (command == "undo" || command == "redo") {
 			auto target = req.at("transaction").get<string>();
-			require(history().at(command) == target, "transaction is not the current history target", 4);
-			auto next = state;
-			int cursor = next.at("cursor");
+			int cursor = state.at("cursor");
 			bool undo = command == "undo";
-			const auto &changes = next.at("history").at(undo ? cursor - 1 : cursor).at("changes");
+			size_t index = undo ? cursor - 1 : cursor;
+			const auto &entries = state.at("history");
+			require(index < entries.size() && entries[index].at("transaction") == target, "transaction is not the current history target", 4);
+			auto next = state;
+			const auto &changes = entries[index].at("changes");
 			for (auto &c : changes) {
 				write_change(next, c, undo);
 			}
@@ -838,12 +870,7 @@ struct Session {
 			auto expected = saved_bytes();
 			require(load(path) == expected, "external file modification; save refused", 4);
 			if (dirty()) {
-				auto bytes = current_bytes();
-				auto check = Board(bytes).data;
-				auto current = inspect(Json::object());
-				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical", "silk", "design" }) {
-					require(check.at(field) == current.at(field), string("round trip failed: ") + field);
-				}
+				auto bytes = validated_bytes();
 				replace_file(path, bytes, &expected);
 				auto next = state;
 				mark_saved(next);
@@ -903,11 +930,17 @@ Json dispatch(const Json &req) {
 		}
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
-				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
+				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
 				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");
+		if (command == "recover") {
+			// Read a separate snapshot. Never replace the editing session on a conflict.
+			Session copy(req.at("board"), key, true, req.value("previous", false));
+			auto bytes = copy.validated_bytes();
+			return respond({ { "source", bytes }, { "dirty", copy.dirty() } }, 0, "", &copy);
+		}
 		auto &ptr = sessions[key];
 		if (!ptr) {
 			ptr = std::make_unique<Session>(req.at("board").get<string>(), key);

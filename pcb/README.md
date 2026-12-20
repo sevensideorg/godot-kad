@@ -311,9 +311,27 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 
 スキルは [skills/pcb-cli/SKILL.md](skills/pcb-cli/SKILL.md) です。個人環境への自動登録は行いません。操作の JSON 仕様は [placement.schema.json](contracts/v1/placement.schema.json) と [routing.schema.json](contracts/v1/routing.schema.json) にあります。
 
+## 導入と更新
+
+アーカイブの SHA-256 を確認し、別のフォルダーに展開します。署名は付いていません。PowerShell 7.3 以降で展開先から実行します。
+
+```powershell
+./install.ps1 -Action Verify
+./install.ps1
+& "$env:LOCALAPPDATA/PCB Studio/PCB Studio.ps1"
+```
+
+Linux の起動スクリプトは `~/.local/opt/pcb-studio/PCB Studio.ps1` です。導入先を変える場合は `-Root` を指定します。CLI の場所は `./install.ps1 -Action Path` で調べられます。
+
+更新時はアプリと CLI を終了し、新しい展開先から同じ導入先に再度インストールします。旧版に戻すときは起動スクリプトに `-Rollback` を付けます。設計ファイル、セッション、設定には触れません。移行後のデータを旧版で開けるとは限りません。管理対象の versions フォルダーに設計を保存しないでください。
+
+[実機検証と試作の手順](docs/release-gates.ja.md)
+
 ## 制限と復旧
 
-- 対象は KiCad 9 の `20241229` 形式です。表裏の単純な SMD・スルーホール部品に対応します。部品 UUID が必要です。未対応のゾーン・グループを含む基板、カスタムパッド、特殊形状などは配置編集を制限します。ドリルのオフセットや個別の熱接続設定などは反転できません。query で movable、flippable、lockable を確認してください。2D 表示は基板外形、取付穴、直線配線、ビア、パッド、部品の概略です。未対応の曲線やゾーン、内層、実際の機構形状を表示できません。部品プレビューは模式図です。
+**Projects → Recent projects → Recover copy…** で、選んだ基板の最新または直前のチェックポイントを新規ファイルに復旧できます。CLI は `pcb recover --board original.kicad_pcb --output recovered.kicad_pcb` です。直前の世代には `--previous` を指定します。最新版の破損や外部編集との競合時も元ファイルを変更しません。復旧対象は確定済みの基板だけです。モデル本体、ルールファイル、Undo 履歴はコピーされません。
+
+- 対象は KiCad 9 の `20241229` 形式です。表裏の単純な SMD・スルーホール部品に対応します。部品 UUID が必要です。未対応のゾーン・グループを含む基板、カスタムパッド、特殊形状などは配置編集を制限します。ドリルのオフセットや個別の熱接続設定などは反転できません。query で movable、flippable、lockable を確認してください。2D 表示は基板外形、取付穴、直線配線、ビア、パッド、部品の概略です。未対応の曲線やゾーン、実際の機構形状を表示できません。部品プレビューは模式図です。
 - 3D 表示では未対応のゾーンを省略します。内層は **Core** をオフにして確認できます。制約、衝突や電気的な正しさを保証しません。KiCad は同梱していません。
 - 過去の開発版からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。v0.1 形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。配線を含む履歴は旧版で開かないでください。
 - 変更は明示的に保存するまで基板ファイルに書き込みません。ユーザーごとのローカルセッションは終了後も保持されます。Windows は `%APPDATA%\pcb-studio\sessions`、Linux は `$XDG_CONFIG_HOME/pcb-studio/sessions`（既定では ~/.config 配下）に原文と編集履歴を含む平文の復旧ファイルを保存します。プライベートなデータとして管理してください。不要な編集は閉じる前に Undo で取り消してください。

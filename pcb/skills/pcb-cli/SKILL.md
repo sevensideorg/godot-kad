@@ -1,6 +1,6 @@
 ---
 name: pcb-cli
-description: Inspect a local KiCad 9 board and review or apply footprint placement, rotation, side changes, locking, manual routing and via edits with PCB Studio 0.7.0. Use for Gerber, drill and board STEP export, clearance checks, unconnected items, KiCad 9 DRC, placement, shared history and round-trip verification.
+description: Inspect a local KiCad 9 board and review or apply footprint placement, rotation, side changes, locking, manual routing and via edits with PCB Studio 0.8.0. Use for Gerber, drill and board STEP export, clearance checks, unconnected items, KiCad 9 DRC, placement, shared history and round-trip verification.
 ---
 
 Use the matching pcb executable. Start with [commands](references/commands.md).

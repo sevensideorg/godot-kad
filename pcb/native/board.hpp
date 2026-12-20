@@ -1,5 +1,6 @@
 #pragma once
 #include "copper.hpp"
+#include "preview.hpp"
 
 #include <set>
 namespace pcb {
@@ -17,6 +18,7 @@ struct Board {
 		data = { { "units", "nm" }, { "format", "20241229" }, { "footprints", Json::array() },
 			{ "segments", Json::array() }, { "vias", Json::array() }, { "outline", Json::array() },
 			{ "layers", Json::array() }, { "nets", Json::array() }, { "zones", 0 } };
+		data["preview3D"] = preview_geometry(root);
 		data["gerberLayers"] = Json::array();
 		for (const auto &l : root.get("layers").children) {
 			data["layers"].push_back(l.at(1));
@@ -109,7 +111,7 @@ struct Board {
 					fp["pads"].push_back({ { "id", item.value("uuid") }, { "number", item.at(1) },
 							{ "layers", layers }, { "kind", item.at(2) }, { "shape", item.at(3) }, { "local", xy(loc) },
 							{ "angle", degrees(at_angle(loc)) },
-							{ "roundRatio", item.value("roundrect_rratio","0") },
+							{ "drillSize", drill_size(item) }, { "roundRatio", item.value("roundrect_rratio","0") },
 							{ "simpleCopper", types.contains(item.at(2)) && shapes.contains(item.at(3)) && !item.find("padstack") && !item.find("primitives") && !item.find("chamfer") && !(item.find("drill") && item.get("drill").find("offset")) },
 							{ "size", xy(item.get("size")) }, { "net", item.value("net") } });
 				}

@@ -302,7 +302,7 @@ struct Session {
 				auto bytes = board->render(state.at("placements"), state.at("copper"));
 				auto check = Board(bytes).data;
 				auto current = inspect(Json::object());
-				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline" }) {
+				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D" }) {
 					require(check.at(field) == current.at(field), string("round trip failed: ") + field);
 				}
 				replace_file(path, bytes, &expected);
@@ -336,7 +336,7 @@ Json dispatch(const Json &req) {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.7.0" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.8.0" }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
 				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);

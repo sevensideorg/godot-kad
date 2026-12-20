@@ -1,0 +1,165 @@
+extends RefCounted
+
+const View = preload("res://board_view.gd")
+const Outline = preload("res://board_outline.gd")
+const Batch = preload("res://mesh_batch.gd")
+const Parts = preload("res://preview_parts.gd")
+const GOLD := Color("f9c46b")
+const MASK := Color("08745b")
+const TRACK := Color("2a9c72")
+const CORE := Color("b69b65")
+const HIGHLIGHT := Color("ffb432")
+
+var substrate := Batch.new()
+var pads := Batch.new()
+var traces := Batch.new()
+var barrels := Batch.new()
+var main := Node3D.new()
+var copper := Node3D.new()
+var top := Parts.new()
+var bottom := Parts.new()
+var packages := {}
+var contours := []
+var holes := {}
+var center := Vector2.ZERO
+var bounds := Rect2()
+var thickness := 1.6
+var fallback := false
+var approximation := false
+var view
+var board: Dictionary
+var surface := StandardMaterial3D.new()
+var alloy := StandardMaterial3D.new()
+
+func build(source) -> void:
+	view=source
+	board=view.board
+	var data: Dictionary=board.preview3D
+	if data.thickness!=null: thickness=float(data.thickness)/1e6
+	center=view.bounds.get_center()
+	contours=Outline.loops(data,center)
+	if contours.is_empty():
+		fallback=true
+		var extent: Rect2=view.bounds
+		for line in board.segments:
+			extent=extent.expand(View.mm(line.start)).expand(View.mm(line.end))
+		for via in board.vias: extent=extent.expand(View.mm(via.position))
+		center=extent.get_center()
+		contours=[Batch.rounded(Vector2.ZERO,extent.size.max(Vector2.ONE*2),0)]
+	bounds=Rect2(contours[0][0],Vector2.ZERO)
+	for loop in contours:
+		for p in loop: bounds=bounds.expand(p)
+	var offset := bounds.get_center()
+	center+=offset
+	bounds.position-=offset
+	for loop in contours:
+		for i in loop.size(): loop[i]-=offset
+
+	surface.vertex_color_use_as_albedo=true
+	surface.vertex_color_is_srgb=true
+	surface.roughness=0.66
+	alloy.vertex_color_use_as_albedo=true
+	alloy.vertex_color_is_srgb=true
+	alloy.metallic=0.25
+	alloy.roughness=0.34
+	main.add_child(copper)
+	bottom.side=-1
+	for side in [top,bottom]:
+		main.add_child(side.group)
+		main.add_child(side.legends)
+	for fp in board.footprints:
+		for pad in fp.pads: add_pad(fp,pad)
+		if view.visible_part(fp):
+			var part: Dictionary=(top if fp.layer=="F.Cu" else bottom).add(fp,center,thickness)
+			if not part.is_empty(): packages[fp.id]=part
+	for via in board.vias:
+		var loc := View.mm(via.position)-center
+		var radius := float(via.size)/2e6
+		var ring := Batch.rounded(loc,Vector2.ONE*radius*2,radius)
+		var bore := PackedVector2Array()
+		if "F.Cu" in via.layers and "B.Cu" in via.layers:
+			bore=hole(loc,Vector2.ONE*float(via.drill)/1e6,0,true)
+		else:
+			approximation=true
+		if view.show_copper(via):
+			for layer in ["F.Cu","B.Cu"]:
+				if view.layers[layer] and layer in via.layers:
+					land(ring,bore,layer,via.net)
+	for item in board.segments:
+		if view.show_copper(item): trace(item,View.mm(item.start)-center,View.mm(item.end)-center)
+	for item in data.arcs:
+		if not view.show_copper(item): continue
+		var path := Outline.arc(View.mm(item.points[0])-center,View.mm(item.points[1])-center,View.mm(item.points[2])-center)
+		for i in range(1,path.size()): trace(item,path[i-1],path[i])
+	var loops := contours.duplicate()
+	for loop in contours:
+		var inner := false
+		for other in contours:
+			if other!=loop and Geometry2D.is_point_in_polygon(loop[0],other): inner=not inner
+		substrate.side(loop,loop,-thickness/2,thickness/2,CORE,inner)
+	for cut in holes.values(): loops.append(cut.loop)
+	for sign_y in [-1.0,1.0]:
+		substrate.sheet(loops,sign_y*thickness/2,MASK,sign_y)
+	substrate.instance(main,surface)
+	barrels.instance(main,alloy)
+	pads.instance(copper,alloy)
+	traces.instance(copper,surface)
+	for side in [top,bottom]:
+		side.solid.instance(side.group,surface,true)
+		side.metal.instance(side.group,alloy,true)
+		side.ink.instance(side.legends,surface)
+
+func hole(loc: Vector2,size: Vector2,angle: float,plated: bool) -> PackedVector2Array:
+	if holes.has(loc): return holes[loc].loop
+	var r := minf(size.x,size.y)*0.5
+	if r<=0 or not Outline.contains(loc,contours): return PackedVector2Array()
+	var loop := Batch.rounded(loc,size,r,angle)
+	holes[loc]={"loop":loop,"radius":r}
+	barrels.side(loop,loop,-thickness/2-0.04,thickness/2+0.04,Color("bb8647") if plated else CORE,true)
+	return loop
+
+func add_pad(fp: Dictionary, pad: Dictionary) -> void:
+	var loc := View.mm(fp.position)-center+View.mm(pad.local).rotated(-deg_to_rad(float(fp.angle)))
+	var angle := -deg_to_rad(float(pad.angle))
+	var bore := PackedVector2Array()
+	if pad.drillSize!=null:
+		bore=hole(loc,View.mm(pad.drillSize),angle,pad.kind!="np_thru_hole")
+	if pad.kind=="np_thru_hole" or not view.layers.Footprints: return
+	if view.filter_net and view.active_net!="" and pad.net!=view.active_net: return
+	var span := View.mm(pad.size)
+	var radius := 0.0
+	if pad.shape in ["oval","circle"]: radius=minf(span.x,span.y)/2
+	elif pad.shape=="roundrect": radius=float(pad.roundRatio)*minf(span.x,span.y)
+	if not pad.simpleCopper: approximation=true
+	var rim := Batch.rounded(loc,span,radius,angle)
+	for layer in ["F.Cu","B.Cu"]:
+		if view.layers[layer] and (layer in pad.layers or "*.Cu" in pad.layers or "F&B.Cu" in pad.layers):
+			land(rim,bore,layer,pad.net)
+
+func land(rim: PackedVector2Array,bore: PackedVector2Array,layer: String,net: String) -> void:
+	var s := 1.0 if layer=="F.Cu" else -1.0
+	var h := s*(thickness/2+0.04)
+	var color := HIGHLIGHT if view.active_net!="" and view.active_net==net else GOLD
+	pads.side(rim,rim,minf(h,s*thickness/2),maxf(h,s*thickness/2),color)
+	if bore.is_empty(): pads.cap(rim,h,color,s)
+	else: pads.sheet([rim,bore],h,color,s)
+
+func trace(item: Dictionary,a: Vector2,b: Vector2) -> void:
+	var s := 1.0 if item.layer=="F.Cu" else -1.0
+	var h := s*(thickness/2+0.018)
+	var width := float(item.width)/1e6
+	var tint := HIGHLIGHT if view.active_net!="" and view.active_net==item.net else TRACK
+	var dir := a.direction_to(b)
+	var start_trim: float=holes[a].radius if holes.has(a) else 0.0
+	var end_trim: float=holes[b].radius if holes.has(b) else 0.0
+	if start_trim+end_trim>=a.distance_to(b): return
+	traces.stroke(a+dir*start_trim,b-dir*end_trim,width,h,tint,s)
+	if start_trim==0: traces.cap(Batch.rounded(a,Vector2.ONE*width,width/2,0,2),h,tint,s)
+	if end_trim==0: traces.cap(Batch.rounded(b,Vector2.ONE*width,width/2,0,2),h,tint,s)
+
+func configure(parts_on: bool, copper_on: bool, legends_on: bool, lift: float) -> void:
+	copper.visible=copper_on
+	for side in [top,bottom]:
+		side.group.visible=parts_on
+		side.group.position.y=side.side*lift
+		side.legends.visible=legends_on and view.layers.References

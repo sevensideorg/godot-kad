@@ -14,7 +14,7 @@ function Invoke-PcbRequest {
     return ($response | ConvertFrom-Json)
 }
 $schema = Invoke-PcbRequest schema
-if ($schema.data.core -ne '0.7.0' -or $Engine -notin $schema.data.drcEngines) { throw 'Incompatible DRC engine' }
+if ($schema.data.core -ne '0.8.0' -or $Engine -notin $schema.data.drcEngines) { throw 'Incompatible DRC engine' }
 $state = Invoke-PcbRequest inspect --board $Board
 $options = @('drc', '--board', $Board, '--engine', $Engine.ToLowerInvariant(), '--revision', $state.revision)
 if ($Clearance) { $options += @('--clearance', $Clearance) }

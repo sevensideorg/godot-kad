@@ -1,4 +1,4 @@
-# PCB Studio 0.7.0
+# PCB Studio 0.8.0
 
 Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision and IDs from current results.
 
@@ -19,6 +19,8 @@ pcb history --board $board --json
 pcb save --board $board --revision $revision --json
 pcb export --board $board --revision $revision --format gerber,drill,step --output $newFolder --drc --json
 ```
+
+For the 3D view, inspect returns data.preview3D with thickness (nullable), board edges, copper arcs and an incomplete flag for unsupported outline objects. Each pad includes drillSize as a width and height pair or null. Distances are decimal strings in nm. These fields are read-only. The desktop infers package shapes and heights for visualization only. STEP exports still contain only the board.
 
 KiCad mode requires kicad-cli 9. Read [verification](verification.md) for prerequisites and report comparison. Use a new output path. The plan file is the object under data.plan. Inspect it before applying. To undo or redo, run `pcb undo --board $board --transaction $target --revision $revision --json` or the corresponding redo command. Take the target from data.undo or data.redo of a fresh history result.
 

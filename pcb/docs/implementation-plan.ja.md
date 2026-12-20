@@ -1,9 +1,10 @@
 # PCB Studio 実装計画
 
-> [v0.7 の実装と起動方法](../README.md) ・ [検証記録と残作業](verification-v0.7.ja.md) ・ [実際の起動画面](editor-v0.7.png)
+> [v0.8 の実装と起動方法](../README.md) ・ [検証記録と残作業](verification-v0.8.ja.md) ・ [実際の起動画面](editor-v0.8.png)
 
 - [x] v0.6 で内蔵の間隔・接続検査、KiCad 9 DRC、版別の結果一覧、選択位置への移動を実装。
 - [x] v0.7 で Gerber X2、Excellon、基板本体の STEP、同じ版の DRC 添付、成果物検証を実装。
+- [x] v0.8 で基板の3D表示、簡易部品、表裏の切り替え、2Dと連動した部品選択を実装。
 - [ ] Windows 11 実機で KiCad 9 と組み合わせて検証する。
 
 Windows 11 x64 向けのオフライン基板CAD。最初のリリースでは既存の KiCad 基板の編集に絞る。リポジトリ名は **godot-kad**、製品の仮称は **PCB Studio**、CLI は **pcb.exe** とする。

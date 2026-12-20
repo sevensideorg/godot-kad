@@ -11,6 +11,7 @@ var exporter := preload("res://export_panel.gd").new()
 var layer_checks := {}
 var net_filter := CheckBox.new()
 var view := View.new()
+var spatial := preload("res://preview_3d.gd").new()
 var routing_submitted := false
 var routing := preload("res://routing.gd").new()
 var props := VBoxContainer.new()
@@ -170,6 +171,8 @@ func _ready() -> void:
 	right.custom_minimum_size.x = 312
 	build_navigation(left)
 	build_scene(scene)
+	add_child(spatial)
+	spatial.setup(self,scene)
 	build_library(lower)
 	build_inspector(right)
 	var bottom := HBoxContainer.new()
@@ -212,7 +215,7 @@ func top(root: Control) -> void:
 	label(row,"   PCB Studio     ")
 	menu(row,"File",{"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
 	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Preferences…":preferences})
-	menu(row,"View",{"Frame Board":view.fit,"Reset Layout":docks.reset})
+	menu(row,"View",{"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
 	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
 	menu(row,"Help",{"About PCB Studio":about})
 	add(row,file_label,true)
@@ -238,7 +241,7 @@ func top(root: Control) -> void:
 	pivot.disabled = true
 	add(toolbar,pivot)
 	add(toolbar,VSeparator.new())
-	button(toolbar,"Frame","EditPivot",view.fit)
+	button(toolbar,"Frame","EditPivot",frame_active)
 	add(toolbar,Control.new(),true)
 	button(toolbar,"Run DRC","DRC",drc.run,"Check copper and connectivity   F7")
 	button(toolbar,"Export","Export",exporter.show_panel,"Fabrication output   F8")
@@ -288,9 +291,14 @@ func reveal_copper() -> void:
 	net_filter.set_pressed_no_signal(false)
 	view.filter_net=false
 	view.queue_redraw()
+	spatial.refresh()
+
+func frame_active() -> void:
+	if spatial.active(): spatial.fit()
+	else: view.fit()
 
 func build_scene(tabs: TabContainer) -> void:
-	var box := docks.page(tabs,"Scene",icon("BoxMesh"))
+	var box := docks.page(tabs,"Scene",icon("GridToggle"))
 	var bar := HBoxContainer.new()
 	add(box,bar)
 	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper"}
@@ -449,8 +457,8 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.7.0"
-	box.dialog_text="KiCad 9 (20241229) • placement, routing and DRC preview.\nInternal DRC is partial. Use KiCad 9 for project rules.\nBuilt with Godot Engine 4.8 • see bundled licenses."
+	box.title="PCB Studio 0.8.0"
+	box.dialog_text="KiCad 9 (20241229) • placement, routing, DRC, export and 3D preview.\nInternal DRC is partial. Use KiCad 9 for project rules.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
 		if not box.visible: box.queue_free())
@@ -476,12 +484,20 @@ func set_tool(t: String) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if event.keycode==KEY_F6:
+		spatial.toggle()
+		return
 	if event.keycode==KEY_F8:
 		exporter.show_panel()
 		return
 	if event.keycode==KEY_F7:
 		drc.run()
 		return
+	if spatial.active() and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if event.keycode==shortcuts.Frame:
+			spatial.fit()
+			return
+		if not view.is_visible_in_tree() and event.keycode!=KEY_ESCAPE: return
 	if routing.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -548,6 +564,7 @@ func open_board(path: String) -> void:
 		return
 	exporter.clear()
 	drc.close()
+	spatial.clear()
 	layout_waiting = false
 	set_tool("move")
 	board_path = path
@@ -646,6 +663,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 					select(data.footprints[0].id)
 			else:
 				set_selection(view.selection.keys())
+			spatial.refresh()
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
 			version.text="rev %d   |   %d parts   ·   %d tracks   ·   %d vias" % [revision,data.footprints.size(),data.segments.size(),data.vias.size()]
@@ -664,7 +682,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed.clear()
 				routing.preview.clear()
 			if first:
-				report("PCB Studio 0.7   ·   %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
+				report("PCB Studio 0.8   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -863,6 +881,7 @@ func set_selection(ids: Array) -> void:
 		card.queue_redraw()
 	sync_tree()
 	view.queue_redraw()
+	spatial.refresh()
 
 func submit_angle(text: String) -> void:
 	if view.movable and view.selection.size()==1:
@@ -1115,6 +1134,19 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--3d-preview"):
+		docks.focus("Inspector")
+		docks.focus("Project")
+		set_selection([view.board.footprints[0].id])
+		docks.focus("3D Preview")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if spatial.assembly==null or spatial.assembly.packages.is_empty():
+			push_error("3D assembly missing")
+			get_tree().quit(1)
+			return
+		if OS.get_cmdline_user_args().has("--bare-preview"): spatial.flags.Parts.button_pressed=false
+		if OS.get_cmdline_user_args().has("--back-preview"): spatial.preset(Vector2(180,-90))
 	await get_tree().create_timer(0.5).timeout
 	if DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("PCB_SCREENSHOT"))

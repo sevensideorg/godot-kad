@@ -115,5 +115,5 @@ func runRefill(ctx context.Context, board string, req obj) (obj, error) {
 		return nil, ctx.Err()
 	}
 	return call(ctx, board, obj{"command": "commitRefill", "boardId": snap["boardId"], "revision": rev,
-		"transaction": hex.EncodeToString(tx[:]), "source": string(raw)})
+		"transaction": hex.EncodeToString(tx[:]), "source": string(raw), "autoTransaction": req["autoTransaction"]})
 }

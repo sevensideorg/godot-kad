@@ -13,6 +13,7 @@ const HIGHLIGHT := Color("ffb432")
 var substrate := Batch.new()
 var pads := Batch.new()
 var traces := Batch.new()
+var zone_meshes := {}
 var barrels := Batch.new()
 var main := Node3D.new()
 var copper := Node3D.new()
@@ -92,7 +93,8 @@ func build(source) -> void:
 		var path := Outline.arc(View.mm(item.points[0])-center,View.mm(item.points[1])-center,View.mm(item.points[2])-center)
 		for i in range(1,path.size()): trace(item,path[i-1],path[i])
 	for z in board.zoneItems.values():
-		if not z.editable or not view.zones.shown(z): continue
+		if not z.editable or not view.zones.matches_filters(z) or z.fills.is_empty(): continue
+		var batch := Batch.new()
 		var s := 1.0 if z.layer=="F.Cu" else -1.0
 		var color := HIGHLIGHT if z.net==view.active_net else Color("178863")
 		for f in z.fills:
@@ -101,7 +103,10 @@ func build(source) -> void:
 			var cutouts := [ring]
 			for loc in holes:
 				if Geometry2D.is_point_in_polygon(loc,ring): cutouts.append(holes[loc].loop)
-			traces.sheet(cutouts,s*(thickness/2+0.009),color,s)
+			batch.sheet(cutouts,s*(thickness/2+0.009),color,s)
+		var mesh := batch.instance(copper,surface.duplicate())
+		if mesh!=null: zone_meshes[mesh]=z.net
+	update_zone_styles()
 	var loops := contours.duplicate()
 	for loop in contours:
 		var inner := false
@@ -119,6 +124,14 @@ func build(source) -> void:
 		side.solid.instance(side.group,surface,true)
 		side.metal.instance(side.group,alloy,true)
 		side.ink.instance(side.legends,surface)
+
+func update_zone_styles() -> void:
+	for mesh in zone_meshes:
+		var alpha: float=view.zones.alpha(zone_meshes[mesh])
+		mesh.visible=alpha>0
+		var material: StandardMaterial3D=mesh.get_active_material(0)
+		material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA if alpha<1 else BaseMaterial3D.TRANSPARENCY_DISABLED
+		material.albedo_color=Color(1,1,1,alpha)
 
 func hole(loc: Vector2,size: Vector2,angle: float,plated: bool) -> PackedVector2Array:
 	if holes.has(loc): return holes[loc].loop

@@ -282,15 +282,17 @@ func build_navigation(tabs: TabContainer) -> void:
 	var filter := net_filter
 	filter.text = "Only show selected net"
 	add(net_box,filter)
+	zones.build_net_controls(net_box)
 	filter.toggled.connect(func(v):
 		view.filter_net=v
 		set_selection(view.selection.keys()))
 	nets.item_selected.connect(func(i):
 		view.active_net=nets.get_item_metadata(i)
+		zones.sync_net_controls()
 		set_selection(view.selection.keys()))
 
 func reveal_copper() -> void:
-	for key in ["F.Cu","B.Cu","Vias","Footprints","Tracks"]:
+	for key in ["F.Cu","B.Cu","Vias","Footprints","Tracks","Zones"]:
 		view.layers[key]=true
 		layer_checks[key].set_pressed_no_signal(true)
 	net_filter.set_pressed_no_signal(false)
@@ -519,6 +521,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				if view.tool=="copper": routing.edit_item()
 				else: routing.finish()
 				return
+			KEY_J:
+				guides.focus_next()
+				return
 			KEY_SPACE:
 				if view.tool=="route" and routing.bend.selected!=2:
 					routing.bend.select(1-routing.bend.selected)
@@ -730,6 +735,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed[change.id]=change.afterPose
 			set_selection(view.proposed.keys())
 		_:
+			if command=="apply": zones.after_apply(response)
 			routing_submitted=command=="apply" and not routing.steps.is_empty()
 			clear_plan()
 			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Recheck DRC before use.")
@@ -1064,8 +1070,8 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
-	if zones.changed or zones.busy:
-		report("Finish the zone draft or refill before saving.")
+	if zones.changed or zones.busy or not zones.scheduled.is_empty():
+		report("Finish the zone draft or wait for refill before saving.")
 		return
 	if not routing.steps.is_empty():
 		report("Finish or cancel the current route before saving.")
@@ -1176,9 +1182,11 @@ func smoke() -> void:
 		set_selection([])
 		docks.focus("Nets")
 		docks.focus("Project")
-		nets.select(2)
-		nets.item_selected.emit(2)
+		var preview_net := 0 if view.board.zones>0 else 2
+		nets.select(preview_net)
+		nets.item_selected.emit(preview_net)
 		set_tool("route")
+		routing.net.select(2)
 		routing.bend.select(2)
 		routing.nearest(view.screen(Vector2(6,7)))
 		routing.extend_route(false)

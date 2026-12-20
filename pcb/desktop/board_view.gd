@@ -414,9 +414,12 @@ func locate(points: PackedVector2Array, color: Color, caption: String) -> void:
 	drc_points=points
 	drc_color=color
 	drc_caption=caption
+	frame_points(points,caption=="Clearance")
+
+func frame_points(points: PackedVector2Array, detail: bool) -> void:
 	var box := Rect2(points[0],Vector2.ZERO)
 	for p in points: box=box.expand(p)
-	var close_up := caption=="Clearance" and box.size.length()<1.0
+	var close_up := detail and box.size.length()<1.0
 	var scale := minf((size.x-128)/maxf(7 if close_up else 25,box.size.x),(size.y-128)/maxf(4 if close_up else 15,box.size.y))
 	zoom=clampf(scale/(factor()/zoom),0.15,80)
 	pan=(bounds.get_center()-box.get_center())*factor()

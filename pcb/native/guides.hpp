@@ -68,17 +68,21 @@ inline Json clearance(const std::vector<Shape> &all, const Json &req) {
 		Point a = routing::read(Copper::point(leg.at("start")));
 		s.edges = { { a, layer == "via" ? a : routing::read(Copper::point(leg.at("end"))) } };
 		s.bounds();
-		double best = double(limit);
+		double best = std::numeric_limits<double>::infinity();
 		Json hit;
 		for (const auto &other : all) {
-			if (net == other.net || !(s.layers & other.layers) || other.low.x > s.high.x + best ||
-					other.high.x < s.low.x - best || other.low.y > s.high.y + best || other.high.y < s.low.y - best) {
+			const double minimum = std::max(double(limit), other.clearance);
+			const double bound = std::min(best, minimum);
+			if (net == other.net || !(s.layers & other.layers) || other.low.x > s.high.x + bound ||
+					other.high.x < s.low.x - bound || other.low.y > s.high.y + bound || other.high.y < s.low.y - bound) {
 				continue;
 			}
 			auto g = drc::gap(s, other);
-			if (g.distance + 1e-5 < best) {
+			if (g.distance + 1e-5 < bound) {
 				best = g.distance;
-				hit = { { "leg", i }, { "item", other.item(g.b) }, { "actual", std::to_string(Nm(std::floor(best + 1e-5))) } };
+				hit = { { "leg", i }, { "item", other.item(g.b) }, { "zone", other.pour },
+					{ "position", s.item(g.a).at("position") }, { "required", std::to_string(Nm(minimum)) },
+					{ "actual", std::to_string(Nm(std::floor(best + 1e-5))) } };
 				if (best == 0) {
 					break;
 				}

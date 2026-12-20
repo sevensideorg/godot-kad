@@ -44,4 +44,6 @@ Check `zonesEnabled`, `zoneItems` and the net name in `inspect`. This example us
 
 Use `updateZone` with the UUID and changed fields, or `deleteZone` with the UUID alone. Use 3–1024 points in a single simple polygon. Apply through the usual plan and diff workflow. Changes to placement, routing or zones invalidate existing fills in the same transaction.
 
+Desktop edits can trigger automatic refill. Refresh the revision after a desktop change. CLI edits require explicit refill.
+
 Run `pcb refill --board $board --revision $revision --json` on the current revision before DRC or export when `zoneFillRequired` is true. This uses KiCad 9 pcbnew on a temporary copy and updates the session. Set `PCB_KICAD_PYTHON` to the interpreter's absolute path if needed. Check each zone for empty fills, run KiCad DRC and use the new revision for an explicit save.

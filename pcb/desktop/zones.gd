@@ -29,7 +29,78 @@ var cursor := Vector2.ZERO
 var handle := -1
 var drawing := false
 var busy := false
+var automatic := CheckBox.new()
+var scheduled := {}
+var filling_edit := false
+var job_revision := -1
+var idle_until := 0
 var changed := false
+
+# Display settings stay local to this window and never affect connectivity.
+var net_controls := VBoxContainer.new()
+var show_fill := CheckBox.new()
+var opacity := HSlider.new()
+var percent := Label.new()
+var hidden_nets := {}
+var levels := {}
+var default_alpha := 56.0
+
+func build_net_controls(box: Control) -> void:
+	box.add_child(net_controls)
+	net_controls.hide()
+	net_controls.add_child(HSeparator.new())
+	net_controls.add_child(show_fill)
+	show_fill.tooltip_text="Adjust the selected net or choose All nets to reset all overrides."
+	show_fill.toggled.connect(func(on):
+		if view.active_net=="":
+			hidden_nets.clear()
+			if not on:
+				for z in view.board.zoneItems.values(): hidden_nets[z.net]=true
+		elif on: hidden_nets.erase(view.active_net)
+		else: hidden_nets[view.active_net]=true
+		redraw_styles())
+	var row := HBoxContainer.new()
+	net_controls.add_child(row)
+	row.add_child(opacity)
+	opacity.size_flags_horizontal=SIZE_EXPAND_FILL
+	opacity.min_value=0
+	opacity.max_value=100
+	opacity.step=1
+	opacity.tooltip_text="Copper zone opacity"
+	row.add_child(percent)
+	percent.custom_minimum_size.x=45
+	opacity.value_changed.connect(func(value):
+		if view.active_net=="":
+			levels.clear()
+			default_alpha=value
+		else: levels[view.active_net]=value
+		redraw_styles())
+
+func sync_net_controls() -> void:
+	var id: String=view.active_net
+	net_controls.visible=view.board.get("zones",0)>0 and view.board.get("zonesEnabled",false)
+	var present: bool=id=="" or view.board.get("zoneItems",{}).values().any(func(z): return z.net==id)
+	show_fill.disabled=not present
+	opacity.editable=present
+	show_fill.text="Show all zones" if id=="" else "Show net zones" if present else "No zones on this net"
+	show_fill.set_pressed_no_signal(hidden_nets.is_empty() if id=="" else not hidden_nets.has(id))
+	opacity.set_value_no_signal(levels.get(id,default_alpha))
+	percent.text="%d%%" % int(opacity.value)
+
+func redraw_styles() -> void:
+	sync_net_controls()
+	view.queue_redraw()
+	if editor.spatial.assembly!=null:
+		editor.spatial.assembly.update_zone_styles()
+		editor.spatial.render()
+
+func alpha(id: String) -> float:
+	return 0.0 if hidden_nets.has(id) else float(levels.get(id,default_alpha))/100.0
+
+func reveal(id: String) -> void:
+	hidden_nets.erase(id)
+	if alpha(id)<0.2: levels[id]=56.0
+	redraw_styles()
 
 func field(label: String, input: Control) -> void:
 	var row := HBoxContainer.new()
@@ -79,6 +150,10 @@ func setup(app) -> void:
 	actions.apply=editor.button(bar,"Apply","",apply)
 	actions.cancel=editor.button(bar,"Cancel","",cancel)
 	actions.refill=editor.button(bar,"Refill all","",refill)
+	automatic.text="Auto refill after edits"
+	automatic.tooltip_text="Refill after a desktop edit pauses. Undo restores the edit and copper together."
+	automatic.button_pressed=true
+	add_child(automatic)
 	add_child(HSeparator.new())
 	for label in [summary,help]:
 		label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -87,6 +162,12 @@ func setup(app) -> void:
 	visible=false
 
 func reset() -> void:
+	net_controls.hide()
+	hidden_nets.clear()
+	levels.clear()
+	default_alpha=56
+	scheduled.clear()
+	filling_edit=false
 	worker.close()
 	base=-1
 	busy=false
@@ -124,7 +205,10 @@ func refresh(first: bool) -> void:
 			net.add_item(n.name)
 			net.set_item_metadata(net.item_count-1,n.id)
 			if n.name.to_upper() in ["GND","/GND"]: net.select(net.item_count-1)
+	if scheduled.get("revision")!=view.revision or not view.board.zoneFillRequired:
+		scheduled.clear()
 	base=view.revision
+	sync_net_controls()
 	meshes.clear()
 	picker.clear()
 	picker.add_item("New zone")
@@ -173,6 +257,7 @@ func editable() -> bool:
 	return not view.board.is_empty() and view.board.zonesEnabled and net.selected>=0 and not busy
 
 func update_controls() -> void:
+	automatic.disabled=busy
 	var can := editable()
 	var count: int=view.board.get("zones",0)
 	for key in ["new_zone","board","remove","apply","refill"]: actions[key].disabled=not can
@@ -189,6 +274,7 @@ func update_controls() -> void:
 	if stale: summary.text+="   ·   Refill needed"
 	summary.add_theme_color_override("font_color",Color("ffbf71") if stale else Color("94dbcb"))
 	if busy: help.text="Filling the current revision with KiCad 9…"
+	elif not scheduled.is_empty() and not changed: help.text="Auto refill queued. Finish the active edit to start."
 	elif not can: help.text="Requires a named net and a two-layer board with supported, unlocked zones. Complex outlines and keepouts are read only."
 	elif drawing: help.text="Click corners. Enter or right-click to create. Backspace removes the last corner. Esc cancels."
 	elif changed: help.text="Apply the outline, then refill copper. Esc discards this draft."
@@ -235,16 +321,55 @@ func remove() -> void:
 	if actions.remove.disabled: return
 	editor.submit_batch([{"op":"deleteZone","id":selected}],base)
 
-func refill() -> void:
+func after_apply(reply: Dictionary) -> void:
+	scheduled.clear()
+	if not automatic.button_pressed or reply.data.get("duplicate",false): return
+	if not view.board.get("zoneFillRequired",false) and not reply.data.changes.any(func(c): return c.has("afterZone")): return
+	scheduled={"revision":int(reply.revision),"autoTransaction":reply.data.plan.transaction}
+	idle_until=Time.get_ticks_msec()+850
+
+func _process(_delta: float) -> void:
+	if scheduled.is_empty(): return
+	if not automatic.button_pressed:
+		scheduled.clear()
+		update_controls()
+		return
+	if editor.has_preview() or not editor.layout_request.is_empty() or not editor.pending_plan.is_empty():
+		idle_until=Time.get_ticks_msec()+850
+		if filling_edit:
+			worker.close()
+			busy=false
+			filling_edit=false
+			update_controls()
+		return
+	if busy or Time.get_ticks_msec()<idle_until or editor.client.pending!="": return
+	if base!=scheduled.revision or not view.board.zoneFillRequired:
+		scheduled.clear()
+		return
+	refill(true)
+
+func refill(background := false) -> void:
 	if actions.refill.disabled or editor.has_preview(): return
+	var request := {"command":"refill","revision":base}
+	filling_edit=background
+	job_revision=base
+	if background:
+		request.autoTransaction=scheduled.autoTransaction
+	else:
+		scheduled.clear()
 	busy=true
 	update_controls()
 	worker.open(editor.board_path,false)
-	if busy and not worker.send({"command":"refill","revision":base}): fail("Could not start refill.")
+	if busy and not worker.send(request): fail("Could not start refill.")
+
+func finish_job() -> void:
+	worker.close()
+	if scheduled.get("revision")==job_revision and filling_edit: scheduled.clear()
+	filling_edit=false
+	busy=false
 
 func fail(reason: String) -> void:
-	worker.close()
-	busy=false
+	finish_job()
 	update_controls()
 	help.text=reason
 	editor.report(reason)
@@ -253,8 +378,7 @@ func filled(_command: String,reply: Dictionary) -> void:
 	if not reply.ok:
 		fail(str(reply.errors[0].message))
 		return
-	worker.close()
-	busy=false
+	finish_job()
 	update_controls()
 	var msg := "KiCad refill   ·   Zones %d   ·   Copper polygons %d" % [reply.data.zones,reply.data.polygons]
 	if int(reply.data.polygons)==0: msg+="   ·   No copper retained. Check net and island settings."
@@ -281,8 +405,8 @@ func pointer(event: InputEvent) -> void:
 	if not event.pressed:
 		handle=-1
 		return
-	var hidden: bool=not changed and selected!="" and not shown(view.board.zoneItems[selected])
-	var i := -1 if hidden else corner(event.position)
+	var concealed: bool=not changed and selected!="" and not shown(view.board.zoneItems[selected])
+	var i := -1 if concealed else corner(event.position)
 	if event.button_index==MOUSE_BUTTON_RIGHT:
 		if drawing: apply()
 		elif i>=0 and points.size()>3:
@@ -298,7 +422,7 @@ func pointer(event: InputEvent) -> void:
 			edited()
 	elif i>=0:
 		handle=i
-	elif event.double_click and not hidden and not points.is_empty():
+	elif event.double_click and not concealed and not points.is_empty():
 		for j in points.size():
 			var a: Vector2=view.screen(Vector2(points[j-1])/1e6)
 			var b: Vector2=view.screen(Vector2(points[j])/1e6)
@@ -325,6 +449,9 @@ func key(code: Key) -> bool:
 	return true
 
 func shown(z: Dictionary) -> bool:
+	return alpha(z.net)>0 and matches_filters(z)
+
+func matches_filters(z: Dictionary) -> bool:
 	return view.layers.Zones and view.layers.get(z.layer,false) and (not view.filter_net or view.active_net=="" or z.net==view.active_net)
 
 static func loop_mm(pairs: Array) -> PackedVector2Array:
@@ -353,7 +480,8 @@ func draw_fills() -> void:
 	for z in view.board.zoneItems.values():
 		if not shown(z) or not z.editable: continue
 		var tint := Color("299c8790") if z.layer=="F.Cu" else Color("467edf99")
-		if z.net==view.highlight: tint=Color("d7af586a")
+		if z.net==view.highlight: tint=Color("d7af58")
+		tint.a=alpha(z.net)
 		if not z.fills.is_empty() and not (visible and selected==z.id and changed):
 			var m := mesh(z)
 			if m.get_surface_count()>0:

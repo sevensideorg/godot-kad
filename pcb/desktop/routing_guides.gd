@@ -21,6 +21,7 @@ var error := ""
 var check_error := ""
 var minimum := 0.0
 var elapsed := 0.0
+var focused := -1
 
 func setup(app, bar: Control) -> void:
 	editor=app
@@ -57,9 +58,9 @@ func refresh() -> void:
 	check_error=""
 	last_move={}
 	last_delta=Vector2.ZERO
-	toggle.disabled=not view.board.routingEnabled or view.board.zones>0
+	toggle.disabled=not view.board.routingEnabled
 	toggle.text="Ratsnest"
-	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for zones, groups, arcs or multilayer boards"
+	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for unsupported zones, groups, arcs or multilayer boards"
 	if client.child.is_empty() and not toggle.disabled:
 		client.open(editor.board_path,false)
 
@@ -99,6 +100,7 @@ func _process(delta: float) -> void:
 	var request := probe()
 	if request!=completed_check and (not hits.is_empty() or check_error!=""):
 		hits=[]
+		focused=-1
 		check_error=""
 		view.queue_redraw()
 	if not sent.is_empty(): return
@@ -117,6 +119,7 @@ func receive(_command: String, reply: Dictionary) -> void:
 	var reason := "" if reply.ok else str(reply.errors[0].message)
 	if req.has("draft"):
 		if req!=probe(): return
+		focused=-1
 		completed_check=req
 		check_error=reason
 		hits=reply.data.hits if reply.ok else []
@@ -131,6 +134,9 @@ func receive(_command: String, reply: Dictionary) -> void:
 		links=reply.data.links if reply.ok else []
 		toggle.text="Ratsnest  %d" % links.size() if reply.ok else "Ratsnest  —"
 		toggle.tooltip_text="Missing connections across all nets" if reply.ok else reason
+		if reply.ok and view.board.zoneFillRequired:
+			toggle.text+=" *"
+			toggle.tooltip_text="Provisional count. Unfilled zones are excluded."
 	view.queue_redraw()
 
 func highlighted_net() -> String:
@@ -159,12 +165,26 @@ func draw_links(delta: Vector2) -> void:
 		else:
 			view.draw_line(a,b,ink,1.45 if chosen else 1.0,true)
 
+func focus_next() -> void:
+	if hits.is_empty() or completed_check!=probe() or toggle.disabled:
+		editor.report("No current clearance warning to frame.")
+		return
+	focused=(focused+1)%hits.size()
+	var hit: Dictionary=hits[focused]
+	editor.reveal_copper()
+	if hit.zone:
+		var z: Dictionary=view.board.zoneItems[hit.item.id]
+		editor.zones.reveal(z.net)
+	view.frame_points(PackedVector2Array([View.mm(hit.position),View.mm(hit.item.position)]),true)
+	view.queue_redraw()
+
 func draw_clearance() -> void:
 	if not route.visible or (hits.is_empty() and check_error==""): return
 	if completed_check!=probe(): return
 	var text := check_error
 	var ink := Color("ff776c")
 	var closest := INF
+	var index := 0
 	for hit in hits:
 		var leg: Dictionary=completed_check.draft[int(hit.leg)]
 		var a: Vector2=route.screen(Route.point(leg.start))
@@ -175,9 +195,17 @@ func draw_clearance() -> void:
 			view.draw_line(a,route.screen(Route.point(leg.end)),ink,r*2+1,true)
 		view.draw_circle(view.screen(View.mm(hit.item.position)),6,ink,false,2,true)
 		var distance := float(hit.actual)/1e6
-		if distance<closest:
+		if focused==index:
+			var p: Vector2=view.screen(View.mm(hit.position))
+			var q: Vector2=view.screen(View.mm(hit.item.position))
+			view.draw_line(p,q,Color.WHITE,2,true)
+			view.draw_circle(p,10,Color.WHITE,false,2,true)
+			view.draw_circle(q,10,Color.WHITE,false,2,true)
+		if (focused<0 and distance<closest) or focused==index:
 			closest=distance
-			text="Gap %.4f < %.4f mm   ·   %s" % [distance,minimum,hit.item.description]
+			text="Gap %.4f < %.4f mm   ·   %s" % [distance,float(hit.required)/1e6,hit.item.description]
+			text+="   ·   J  "+("Next %d/%d" % [index+1,hits.size()] if focused>=0 else "Focus")
+		index+=1
 	var font: Font=view.get_theme_default_font()
 	var width := minf(view.size.x-24,font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+24)
 	view.draw_rect(Rect2(12,12,width,28),Color("401f23f0"))

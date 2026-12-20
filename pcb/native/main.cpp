@@ -280,6 +280,30 @@ struct Session {
 		publish(std::move(next));
 	}
 
+	// Group a background fill with the exact GUI edit which invalidated it.
+	// Preserve each zone's original before-image for single-step undo.
+	void complete_edit(const string &tx, const Json &changes) {
+		auto &history = state.at("history");
+		require(!history.empty() && state.at("cursor") == history.size() && history.back().at("transaction") == tx &&
+						state.at("applied").contains(tx) && state.at("applied").at(tx).at("revision") == revision(),
+				"Edit changed during automatic refill", 4);
+		Json next = state;
+		auto &previous = next["history"].back()["changes"];
+		for (const auto &c : changes) {
+			auto found = std::find_if(previous.begin(), previous.end(), [&](const Json &p) {
+				return p.contains("afterZone") && p.at("id") == c.at("id");
+			});
+			if (found == previous.end()) {
+				previous.push_back(c);
+			} else {
+				found->at("afterZone") = c.at("afterZone");
+			}
+			write_change(next, c);
+		}
+		next["revision"] = revision() + 1;
+		publish(std::move(next));
+	}
+
 	Json refill(const Json &req) {
 		require(req.at("revision") == revision() && req.at("boardId") == key, "Board changed during refill", 4);
 		require(board->pours.enabled && !state.at("pours").empty(), "No editable zones");
@@ -308,7 +332,11 @@ struct Session {
 		}
 		require(seen.size() == state.at("pours").size(), "KiCad omitted a zone");
 		if (!changes.empty()) {
-			commit(req.at("transaction"), changes, nullptr);
+			if (req.contains("autoTransaction") && !req.at("autoTransaction").is_null()) {
+				complete_edit(req.at("autoTransaction"), changes);
+			} else {
+				commit(req.at("transaction"), changes, nullptr);
+			}
 		}
 		return { { "zones", seen.size() }, { "polygons", polygons }, { "changed", changes.size() }, { "dirty", dirty() } };
 	}
@@ -327,7 +355,7 @@ struct Session {
 		if (command == "guides") {
 			require(req.at("revision") == revision(), "stale routing preview", 4);
 			if (guide_revision != revision()) {
-				guide_shapes = drc::shapes(inspect(Json::object()));
+				guide_shapes = drc::shapes(inspect(Json::object()), true);
 				guide_revision = revision();
 			}
 			return req.contains("draft") ? guides::clearance(guide_shapes, req) : guides::ratsnest(guide_shapes, req);

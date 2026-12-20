@@ -105,7 +105,7 @@ func _ready() -> void:
 	guide.text="  Routing guide"
 	guide.add_theme_color_override("font_color",Color("a4cdfc"))
 	add_child(guide)
-	var keys := [["Route","Start manual route"],["Via","Place via / change side"],["Copper","Edit track or via"],["Space","Swap 45° bend"],["Enter","Finish route"],["Backspace","Remove last step"],["Esc","Cancel"]]
+	var keys := [["Route","Start manual route"],["Via","Place via / change side"],["Copper","Edit track or via"],["J","Focus next gap warning"],["Space","Swap 45° bend"],["Enter","Finish route"],["Backspace","Remove last step"],["Esc","Cancel"]]
 	for pair in keys:
 		var value := Label.new()
 		value.text=pair[1]
@@ -129,7 +129,12 @@ func refresh(first: bool) -> void:
 		layer.select(0)
 		auto_net=false
 	enabled=view.board.routingEnabled
-	details.text="  Zone fills are cleared on edits. Refill and run KiCad DRC. Live warnings off." if view.board.zones>0 else "  Live gap warnings use the internal DRC minimum. Run KiCad DRC before fabrication."
+	if view.board.zoneFillRequired:
+		details.text="  Refill needed. Guides exclude unfilled zones."
+	elif view.board.zones>0:
+		details.text="  Checks current fills and zone gaps. Copper can change on refill. Run KiCad DRC after routing."
+	else:
+		details.text="  Live gap warnings use the internal DRC minimum. Run KiCad DRC before fabrication."
 	if first or base!=view.revision:
 		cancel()
 

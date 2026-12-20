@@ -1,21 +1,74 @@
 #pragma once
 #include "routing_checks.hpp"
 
+#include <array>
 #include <numeric>
 
 namespace pcb::drc {
 using routing::Line;
 using routing::Point;
 
-// A convex core (point, segment or rotated rectangle) expanded by a disk.
-// This represents segments, vias and simple KiCad pads without tessellation.
+// A convex core expanded by a disk, or one connected filled polygon.
+// The latter uses an edge index for repeated queries against the same board.
 struct Shape {
 	string id, net, label, footprint;
 	int layers = 0; // Front = 1, back = 2, plated through = 3.
 	double radius = 0;
 	std::vector<Line> edges;
 	Point low{}, high{};
-	bool via = false, track = false;
+	bool via = false, track = false, pour = false;
+	double clearance = 0;
+	struct Node {
+		Point lo, hi;
+		size_t start, end, right = 0;
+	};
+	std::vector<Node> index;
+
+	void partition(size_t first, size_t end) {
+		Node node{ edges[first].a, edges[first].a, first, end };
+		for (size_t i = first; i < end; ++i) {
+			for (Point p : { edges[i].a, edges[i].b }) {
+				node.lo.x = std::min(node.lo.x, p.x);
+				node.lo.y = std::min(node.lo.y, p.y);
+				node.hi.x = std::max(node.hi.x, p.x);
+				node.hi.y = std::max(node.hi.y, p.y);
+			}
+		}
+		const size_t slot = index.size();
+		index.push_back(node);
+		if (end - first > 12) {
+			const bool x = node.hi.x - node.lo.x > node.hi.y - node.lo.y;
+			auto mid = (first + end) / 2;
+			std::nth_element(edges.begin() + first, edges.begin() + mid, edges.begin() + end, [x](Line a, Line b) {
+				return x ? a.a.x + a.b.x < b.a.x + b.b.x : a.a.y + a.b.y < b.a.y + b.b.y;
+			});
+			partition(first, mid);
+			index[slot].right = index.size();
+			partition(mid, end);
+		}
+	}
+
+	template <typename Visit>
+	void visit(Point lo, Point hi, const double &margin, const Visit &fn, size_t slot = 0) const {
+		if (index.empty()) {
+			for (auto edge : edges) {
+				fn(edge);
+			}
+			return;
+		}
+		auto &n = index[slot];
+		if (n.lo.x > hi.x + margin || n.hi.x < lo.x - margin || n.lo.y > hi.y + margin || n.hi.y < lo.y - margin) {
+			return;
+		}
+		if (n.right) {
+			visit(lo, hi, margin, fn, slot + 1);
+			visit(lo, hi, margin, fn, n.right);
+		} else {
+			for (size_t i = n.start; i < n.end; ++i) {
+				fn(edges[i]);
+			}
+		}
+	}
 	void bounds() {
 		low = high = edges[0].a;
 		for (const auto &e : edges) {
@@ -30,6 +83,15 @@ struct Shape {
 		high = high + Point{ radius, radius };
 	}
 	bool inside(Point p) const {
+		if (pour) {
+			bool odd = false;
+			visit(p, { high.x, p.y }, 0., [&](Line e) {
+				if ((e.a.y > p.y) != (e.b.y > p.y) && p.x < e.a.x + (p.y - e.a.y) * (e.b.x - e.a.x) / (e.b.y - e.a.y)) {
+					odd = !odd;
+				}
+			});
+			return odd;
+		}
 		return edges.size() == 4 && std::all_of(edges.begin(), edges.end(), [p](auto e) { return (e.b - e.a).cross(p - e.a) >= 0; });
 	}
 	bool touches(Point p, double extra) const {
@@ -60,22 +122,30 @@ inline Point nearest(Line l, Point p) {
 }
 
 inline Gap gap(const Shape &s, const Shape &t) {
+	if (s.pour && (!t.pour || s.edges.size() > t.edges.size())) {
+		auto result = gap(t, s);
+		std::swap(result.a, result.b);
+		return result;
+	}
+	// Connected shapes with no crossing edges can intersect only by containment.
+	if (t.inside(s.edges[0].a)) {
+		return { 0, s.edges[0].a, s.edges[0].a };
+	}
+	if (s.inside(t.edges[0].a)) {
+		return { 0, t.edges[0].a, t.edges[0].a };
+	}
 	Gap g;
 	for (auto e : s.edges) {
-		if (t.inside(e.a)) {
-			return { 0, e.a, e.a };
-		}
-		for (auto f : t.edges) {
-			if (s.inside(f.a)) {
-				return { 0, f.a, f.a };
-			}
+		t.visit({ std::min(e.a.x, e.b.x), std::min(e.a.y, e.b.y) },
+				{ std::max(e.a.x, e.b.x), std::max(e.a.y, e.b.y) }, g.distance, [&](Line f) {
 			Point u = e.b - e.a, v = f.b - f.a, w = f.a - e.a;
 			double det = u.cross(v);
 			if (det != 0) {
 				double x = w.cross(v) / det, y = w.cross(u) / det;
 				if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
 					Point p = e.a + u.scaled(x);
-					return { 0, p, p };
+					g = { 0, p, p };
+					return;
 				}
 			}
 			for (auto p : { e.a, e.b }) {
@@ -84,6 +154,9 @@ inline Gap gap(const Shape &s, const Shape &t) {
 			for (auto p : { f.a, f.b }) {
 				g.consider(nearest(e, p), p);
 			}
+		});
+		if (g.distance == 0) {
+			return g;
 		}
 	}
 	if (g.distance <= s.radius + t.radius + 1e-5) {
@@ -94,8 +167,8 @@ inline Gap gap(const Shape &s, const Shape &t) {
 	return { g.distance - s.radius - t.radius, g.a + unit.scaled(s.radius), g.b - unit.scaled(t.radius) };
 }
 
-inline std::vector<Shape> shapes(const Json &data) {
-	require(data.at("routingEnabled") == true && data.at("zones") == 0, "Internal DRC supports two copper layers without zones, groups or arcs. Use KiCad DRC.");
+inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
+	require(data.at("routingEnabled") == true && (include_pours || data.at("zones") == 0), "Unsupported geometry for internal checks. Use KiCad DRC.");
 	std::map<string, string> nets;
 	for (auto &n : data.at("nets")) {
 		nets[n.at("id")] = n.at("name");
@@ -162,6 +235,40 @@ inline std::vector<Shape> shapes(const Json &data) {
 			s.radius = stroke.radius;
 			s.edges = { stroke.line };
 			add(std::move(s));
+		}
+	}
+	if (include_pours) {
+		for (const auto &zone : data.at("zoneItems")) {
+			if (!zone.at("editable").get<bool>() || !zone.at("filled").get<bool>()) {
+				continue;
+			}
+			for (const auto &fill : zone.at("fills")) {
+				Shape s;
+				s.pour = true;
+				s.id = zone.at("id");
+				s.net = zone.at("net");
+				s.layers = zone.at("layer") == "F.Cu" ? 1 : 2;
+				s.clearance = routing::dim(zone, "clearance");
+				s.label = "Zone";
+				// KiCad joins hole contours with retraced bridges. Cancel
+				// opposite edges before measuring distance to the boundary.
+				const auto &points = fill.at("points");
+				std::map<std::array<double, 4>, Line> unique;
+				auto a = routing::read(points.back());
+				for (const auto &point : points) {
+					auto b = routing::read(point);
+					if (a != b && !unique.erase({ b.x, b.y, a.x, a.y })) {
+						unique[{ a.x, a.y, b.x, b.y }] = { a, b };
+					}
+					a = b;
+				}
+				require(unique.size() >= 3, "Invalid copper polygon. Refill zones.");
+				for (auto &entry : unique) {
+					s.edges.push_back(entry.second);
+				}
+				s.partition(0, s.edges.size());
+				add(std::move(s));
+			}
 		}
 	}
 	return out;

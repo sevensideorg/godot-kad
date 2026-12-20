@@ -1,6 +1,6 @@
 #requires -Version 7.3
 # Build a new, disposable 5 V indicator example. Never edit an existing board.
-param([string]$Pcb = 'pcb', [Parameter(Mandatory)][string]$Directory, [string]$Name = 'Beacon', [switch]$Fabrication)
+param([string]$Pcb = 'pcb', [Parameter(Mandatory)][string]$Directory, [string]$Name = 'Beacon', [switch]$Fabrication, [switch]$Hierarchy)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $design = (& $Pcb new --directory $Directory --name $Name --width 30mm --height 20mm --json | ConvertFrom-Json).data
@@ -14,11 +14,22 @@ function Submit-BoardEdits([array]$Operations) {
     $plan = ($request | & $Pcb plan --input - --board $board --json | ConvertFrom-Json).data.plan | ConvertTo-Json -Depth 16 -Compress
     $null = $plan | & $Pcb apply --input - --board $board --json
 }
-Submit-BoardEdits @(
-    @{op='addFootprint';package='Starter:J_PinHeader_1x02';ref='J1';value='5V IN';position=@('6mm','10mm');symbol=@('38.1mm','50.8mm')}
-    @{op='addFootprint';package='Starter:R_0805';ref='R1';value='1k';position=@('15mm','10mm');symbol=@('88.9mm','50.8mm')}
-    @{op='addFootprint';package='Starter:D_LED_0805';ref='D1';value='Red LED';position=@('24mm','10mm');symbol=@('139.7mm','50.8mm')}
+$parts = @(
+    @{op='addFootprint';model='Connector 2';package='Starter:J_PinHeader_1x02';ref='J1';value='5V IN';position=@('6mm','10mm');symbol=@('38.1mm','50.8mm')}
+    @{op='addFootprint';model='Resistor';package='Starter:R_0805';ref='R1';value='1k';position=@('15mm','10mm');symbol=@('88.9mm','50.8mm')}
+    @{op='addFootprint';model='LED';package='Starter:D_LED_0805';ref='D1';value='Red LED';position=@('24mm','10mm');symbol=@('139.7mm','50.8mm')}
 )
+if ($Hierarchy) {
+    $power = [guid]::NewGuid().ToString()
+    $output = [guid]::NewGuid().ToString()
+    $parts[1].sheet = $power
+    $parts[2].sheet = $output
+    $parts = @(
+        @{op='setSheet';id=$power;parent='';name='Power'}
+        @{op='setSheet';id=$output;parent=$power;name='Output'}
+    ) + $parts
+}
+Submit-BoardEdits $parts
 $pins = @{}
 foreach ($part in (Invoke-BoardCommand schematic).symbols) {
     foreach ($pin in $part.pins) { $pins["$($part.ref).$($pin.number)"] = $pin.pads[0] }

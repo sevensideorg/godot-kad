@@ -119,6 +119,52 @@ func run() -> void:
 	editor.travel("undo")
 	await wait_for_revision(10)
 	check(sheet.symbols[id].pins[1].net=="" and sheet.symbols[b.id].pins[0].net=="","single undo removes wire")
+	var bar=sheet.sheets
+	var child: String=sheet.Route.uuid()
+	bar.submit(child,"","Analog",10)
+	await wait_for_revision(11)
+	check(bar.current==child and sheet.symbols.is_empty(),"new sheet")
+	editor.select(id)
+	check(bar.current=="" and sheet.symbols.has(id),"selection reveals sheet")
+	bar.relocate(child)
+	await wait_for_revision(12)
+	check(bar.current==child and sheet.symbols.size()==1 and sheet.symbols.has(id),"move into child")
+	var catalog=sheet.catalog
+	catalog.open()
+	catalog.read(ProjectSettings.globalize_path("res://../tests/fixtures/sensor.kicad_sym"))
+	for i in 150:
+		if catalog.models.has("KiCad:Sensor"): break
+		await create_timer(0.04).timeout
+	check(catalog.chosen=="KiCad:Sensor" and catalog.pins.item_count==2,"KiCad symbol preview "+catalog.summary.text+" "+catalog.chosen+" "+catalog.worker.pending+" "+str(catalog.visible))
+	if failed:
+		quit(1)
+		return
+	catalog.commit(false)
+	await wait_for_revision(13)
+	catalog.open()
+	catalog.filter("Sensor")
+	catalog.commit(true)
+	await wait_for_revision(14)
+	check(sheet.symbols[id].pins[0].type=="power_in" and sheet.symbols[id].pins[1].label=="OUT","symbol rebind")
+	bar.navigate("")
+	for i in sheet.issues.item_count:
+		if sheet.issues.get_item_metadata(i)==id:
+			sheet.jump(i)
+			break
+	check(bar.current==child and editor.view.selected==id,"ERC across sheets")
+	catalog.open()
+	catalog.filter("Resistor")
+	catalog.commit(false)
+	lib.search.text="Starter R_0805"
+	lib.filter(lib.search.text)
+	for i in 160:
+		if not lib.part.is_empty(): break
+		await create_timer(0.04).timeout
+	check(lib.visible and lib.model=="Resistor" and not lib.place.disabled,"symbol first placement")
+	lib.start()
+	tap_sheet(sheet,Vector2(60,40))
+	await wait_for_revision(15)
+	check(sheet.symbols.size()==2 and sheet.symbols.values().any(func(s): return s.model=="Resistor" and s.sheet==child),"place onto active sheet")
 	editor.docks.reset()
 	if not failed: print("Schematic, ERC and net classes: PASS")
 	quit(int(failed))

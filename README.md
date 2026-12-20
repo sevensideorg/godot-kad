@@ -4,7 +4,7 @@ Design a circuit, lay out a two-layer PCB and export KiCad 9 files. PCB Studio r
 
 ![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
 
-Press **F5** for the schematic, **A** to add a part and **N** to edit nets. Use **F6** for 3D, **F7** for DRC and **F8** for manufacturing files, BOM, placement CSV and schematic export. KiCad 9 handles sync, full checks and export. Zone refill requires `pcbnew`.
+Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](pcb/docs/symbol-library.png) and its footprint, then press **N** to edit nets. Use **F6** for 3D, **F7** for DRC and **F8** for manufacturing files, BOM, placement CSV and schematic export. KiCad 9 handles sync, full checks and export. Zone refill requires `pcbnew`.
 
 **v0.0.1.0 preview · Targeting Windows x64 and ARM64** — Work on a copy. Check routing after moving or replacing parts.
 

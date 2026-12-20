@@ -1,5 +1,5 @@
 #pragma once
-#include "zones.hpp"
+#include "symbols.hpp"
 
 namespace pcb::design {
 // Store only data that the board cannot express. References and connections
@@ -10,7 +10,19 @@ struct Metadata {
 	Expr field;
 	static void validate(const Json &data) {
 		const auto &symbols = data.at("symbols"), &classes = data.at("classes");
-		require(data.size() == 2 && symbols.is_object() && classes.is_object(), "Invalid design metadata");
+		require(symbols.is_object() && classes.is_object(), "Invalid design metadata");
+		for (auto &[key, entries] : data.items()) {
+			require((key == "symbols" || key == "classes" || key == "bindings" || key == "sheets" || key == "models") && entries.is_object(), "Invalid design collection");
+		}
+		auto &sheets = records(data, "sheets");
+		validate_sheets(sheets);
+		for (auto &[name, model] : records(data, "models").items()) {
+			validate_model(name, model);
+		}
+		for (auto &[id, binding] : records(data, "bindings").items()) {
+			require(valid_uuid(id), "Invalid symbol UUID");
+			validate_binding(data, sheets, binding);
+		}
 		for (auto &[id, p] : symbols.items()) {
 			require(valid_uuid(id) && p.is_array() && p.size() == 2, "Invalid symbol position");
 			for (auto &v : p) {

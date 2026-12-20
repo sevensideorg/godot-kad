@@ -248,7 +248,7 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 	string package, raw;
 	Json place;
 	if (library) {
-		require(op.size() == 6u + op.contains("value") + op.contains("symbol"), "Expected id, package, module, ref, position and optional value", 2);
+		require(op.size() == 6u + op.contains("value") + op.contains("symbol") + op.contains("model") + op.contains("sheet"), "Expected id, package, module, ref, position and optional value", 2);
 		package = op.at("package").get<string>();
 		raw = op.at("module").get<string>();
 	} else {

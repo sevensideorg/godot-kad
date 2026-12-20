@@ -201,6 +201,20 @@ struct Session {
 				items[id] = value;
 			}
 		};
+		if (c.contains("collection")) {
+			string key = c.at("collection");
+			auto &data = next["design"];
+			if (!data.contains(key)) {
+				data[key] = Json::object();
+			}
+			put(data[key], c.at(undo ? "beforeRecord" : "afterRecord"));
+			if (data[key].empty()) {
+				data.erase(key);
+			}
+			if (!c.contains("afterFootprint")) {
+				return;
+			}
+		}
 		if (c.contains("afterSymbol")) {
 			put(next["design"]["symbols"], c.at(undo ? "beforeSymbol" : "afterSymbol"));
 		}
@@ -305,6 +319,7 @@ struct Session {
 		data["design"] = state.at("design");
 		data["netRules"] = design::by_net(data);
 		data["circuit"] = design::circuit(data);
+		data["symbolLibrary"] = design::catalog(state.at("design"));
 		for (auto &name : board->legends.missing_layers(state.at("silk"), state.at("placements"))) {
 			data["layers"].push_back(name);
 		}
@@ -333,6 +348,8 @@ struct Session {
 		Json members = state.at("members");
 		std::set<string> refs;
 		bool part_batch = false;
+		const auto &design_data = state.at("design");
+		auto sheets = design::records(design_data, "sheets");
 		bool net_batch = std::any_of(ops.begin(), ops.end(), [](const Json &op) { return netlist::accepts(op.at("op")); });
 		// On a blank board, validate an imported netlist against the new
 		// footprints before publishing either half of the transaction.
@@ -345,7 +362,7 @@ struct Session {
 					wiring.push_back(request);
 					continue;
 				}
-				require(request.at("op") == "addFootprint", "Only new parts and connections can be imported", 2);
+				require(request.at("op") == "addFootprint" || request.at("op") == "setSheet", "Only new parts and connections can be imported", 2);
 			} else if (net_batch) {
 				changes = netlist::edit(*board, state, ops);
 				design::follow_nets(changes, state.at("design").at("classes"));
@@ -357,7 +374,37 @@ struct Session {
 				auto ref = op.at("op") == "setOutline" ? string("outline") : op.at("id").get<string>();
 				require(!affected.contains(ref), "duplicate target", 2);
 				affected[ref] = true;
-				auto &design_data = state.at("design");
+				string kind = op.at("op");
+				if (kind == "setSheet" || kind == "deleteSheet" || kind == "defineSymbol" || kind == "setSymbol") {
+					Json change = { { "op", kind }, { "id", ref }, { "ref", ref } };
+					if (kind == "setSymbol") {
+						require(op.size() == 2u + op.contains("sheet") + op.contains("model"), "Expected sheet or model", 2);
+						auto &fp = board->original(ref);
+						change["ref"] = fp.at("ref");
+						design::bind(change, op, design_data, sheets, fp);
+					} else if (kind == "defineSymbol") {
+						require(ops.size() == 1 && op.size() == 3 && !design::records(design_data, "models").contains(ref), "Choose a new project symbol name");
+						design::validate_model(ref, op.at("definition"));
+						design::record(change, "models", nullptr, op.at("definition"));
+					} else {
+						auto old = sheets.value(ref, Json(nullptr));
+						if (kind == "deleteSheet") {
+							require(ops.size() == 1 && op.size() == 2 && sheets.erase(ref) == 1, "Choose a single existing sheet");
+							for (auto &b : design::records(design_data, "bindings")) {
+								require(b.at("sheet") != ref, "Move symbols before removing their sheet");
+							}
+						} else {
+							require(op.size() == 4 && (!importing || old.is_null()), "Expected sheet name and parent", 2);
+							sheets[ref] = { { "name", op.at("name") }, { "parent", op.at("parent") } };
+						}
+						design::validate_sheets(sheets);
+						design::record(change, "sheets", old, sheets.value(ref, Json(nullptr)));
+					}
+					if (change.contains("collection")) {
+						changes.push_back(std::move(change));
+					}
+					continue;
+				}
 				auto &symbols = design_data.at("symbols");
 				if (op.at("op") == "setNetClass" || op.at("op") == "deleteNetClass") {
 					require(ops.size() == 1, "Edit one net class at a time", 2);
@@ -394,6 +441,7 @@ struct Session {
 						part_batch = true;
 					}
 					auto change = parts::edit(*board, state, op, refs);
+					design::bind(change, op, design_data, sheets, change.at("afterFootprint"));
 					if (op.contains("symbol") || (op.at("op") == "deleteFootprint" && symbols.contains(ref))) {
 						change["beforeSymbol"] = symbols.value(ref, Json(nullptr));
 						change["afterSymbol"] = op.contains("symbol") ? Copper::point(op.at("symbol")) : Json(nullptr);
@@ -539,7 +587,7 @@ struct Session {
 		// through a via. Invalidate them in the same undoable transaction.
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) {
 				static const std::set<string> keep_fills = { "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "moveReference", "lock", "unlock", "addNet", "renameNet", "deleteNet" };
-				return !c.contains("afterSilk") && !keep_fills.contains(c.at("op").get_ref<const string &>());
+				return !(c.contains("collection") && !c.contains("afterFootprint")) && !c.contains("afterSilk") && !keep_fills.contains(c.at("op").get_ref<const string &>());
 			})) {
 			for (auto &[id, item] : state.at("pours").items()) {
 				if (!affected.contains(id) && item.at("editable") == true && item.at("filled") == true) {
@@ -777,14 +825,17 @@ Json dispatch(const Json &req) {
 	try {
 		require(req.at("apiVersion") == "1", "incompatible API", 2);
 		string command = req.at("command");
+		if (command == "symbols") {
+			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
+		}
 		if (command=="previewFootprint")return respond({{"footprint",parts::preview(req)}},0,"",nullptr);
 		if (command == "drcInternal") {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
-				{ "commands", { "new", "library", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true } };
+				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
+				{ "operations", { "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,10 +26,47 @@ type terminal struct {
 	Pin string `xml:"pin,attr"`
 }
 
+type sheetPage struct {
+	file, uuid, instance, namePath string
+	lib, body                      strings.Builder
+	children                       int
+}
+
+func childFile(id string) string { return "sheet-" + id + ".kicad_sch" }
+
+// Sheet symbols identify instances. Each child file has its own document UUID.
+func hierarchy(base string, sheets obj) map[string]*sheetPage {
+	root := sheetID(base)
+	pages := map[string]*sheetPage{"": {file: base + ".kicad_sch", uuid: root, instance: "/" + root, namePath: "/"}}
+	var add func(string) *sheetPage
+	add = func(id string) *sheetPage {
+		if p := pages[id]; p != nil {
+			return p
+		}
+		s := sheets[id].(obj)
+		parent := add(s["parent"].(string))
+		name := s["name"].(string)
+		p := &sheetPage{file: childFile(id), uuid: sheetID("doc/" + id), instance: parent.instance + "/" + id, namePath: parent.namePath + name + "/"}
+		pages[id] = p
+		x, y := 15+(parent.children%5)*52, 150+(parent.children/5)*26
+		parent.children++
+		fmt.Fprintf(&parent.body, ` (sheet (at %d %d) (size 44 14) (stroke (width 0) (type default)) (fill (color 0 0 0 0)) (uuid %q)
+ (property "Sheetname" %q (at %d %d 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
+ (property "Sheetfile" %q (at %d %d 0) (effects (font (size 1.27 1.27)) hide))
+ (instances (project %q (path %q (page %q)))))
+`, x, y, id, name, x, y-1, p.file, x, y+15, base, parent.instance, strconv.Itoa(len(pages)))
+		return p
+	}
+	for _, id := range slices.Sorted(maps.Keys(sheets)) {
+		add(id)
+	}
+	return pages
+}
+
 func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 	base := strings.TrimSuffix(filepath.Base(path), ".kicad_sch")
-	root := sheetID(base)
-	var libs, parts strings.Builder
+	pages := hierarchy(base, sheet["sheets"].(obj))
+	starterUsed := false
 	expected := map[terminal]string{}
 	refs := map[string]sheetPart{}
 	mm := func(v any) float64 { n, _ := strconv.ParseInt(v.(string), 10, 64); return float64(n) / 1e6 }
@@ -36,30 +74,35 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 	for _, v := range sheet["symbols"].([]any) {
 		fp := v.(obj)
 		ref, id := fp["ref"].(string), fp["id"].(string)
+		page := pages[fp["sheet"].(string)]
+		libs, parts := &page.lib, &page.body
+		starterUsed = starterUsed || strings.HasPrefix(fp["package"].(string), "Starter:")
 		if _, exists := refs[ref]; exists || ref == "?" || ref == "" {
 			return fmt.Errorf("invalid or duplicate schematic reference %q", ref)
 		}
-		refs[ref] = sheetPart{Ref: ref, Value: fp["value"].(string), Package: fp["package"].(string)}
+		expectedPart := sheetPart{Ref: ref, Value: fp["value"].(string), Package: fp["package"].(string)}
+		expectedPart.Location.Path = page.namePath
+		refs[ref] = expectedPart
 		pos := fp["position"].([]any)
 		x, y, h := mm(pos[0]), mm(pos[1]), mm(fp["halfHeight"])
 		name := "P_" + strings.ReplaceAll(id, "-", "")
 		lib := "PCBStudio:" + name
-		fmt.Fprintf(&libs, " (symbol %q (pin_names (offset 1.27) hide) (in_bom yes) (on_board yes)\n", lib)
-		fmt.Fprintf(&libs, " (property \"Reference\" \"U\" (at 0 %.6f 0) %s) (property \"Value\" %q (at 0 %.6f 0) %s)\n", h+2.54, font, fp["value"], -h-2.54, font)
-		fmt.Fprintf(&libs, " (symbol %q", name+"_0_1")
+		fmt.Fprintf(libs, " (symbol %q (pin_names (offset 0.75)) (in_bom yes) (on_board yes)\n", lib)
+		fmt.Fprintf(libs, " (property \"Reference\" \"U\" (at 0 %.6f 0) %s) (property \"Value\" %q (at 0 %.6f 0) %s)\n", h+2.54, font, fp["value"], -h-2.54, font)
+		fmt.Fprintf(libs, " (symbol %q", name+"_0_1")
 		paths := fp["strokes"].([]any)
 		if len(paths) == 0 {
-			fmt.Fprintf(&libs, " (rectangle (start -7.62 %.6f) (end 7.62 %.6f) (stroke (width 0.254) (type default)) (fill (type background)))", h, -h)
+			fmt.Fprintf(libs, " (rectangle (start -7.62 %.6f) (end 7.62 %.6f) (stroke (width 0.254) (type default)) (fill (type background)))", h, -h)
 		}
 		for _, line := range paths {
 			libs.WriteString(" (polyline (pts")
 			for _, point := range line.([]any) {
 				p := point.([]any)
-				fmt.Fprintf(&libs, " (xy %.6f %.6f)", p[0].(float64)*1.27, -p[1].(float64)*1.27)
+				fmt.Fprintf(libs, " (xy %.6f %.6f)", p[0].(float64)*1.27, -p[1].(float64)*1.27)
 			}
 			libs.WriteString(") (stroke (width 0.254) (type default)) (fill (type none)))")
 		}
-		fmt.Fprintf(&libs, ") (symbol %q\n", name+"_1_1")
+		fmt.Fprintf(libs, ") (symbol %q\n", name+"_1_1")
 		var pins strings.Builder
 		for _, p := range fp["pins"].([]any) {
 			pin := p.(obj)
@@ -76,14 +119,18 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			default:
 				kind = "passive"
 			}
-			fmt.Fprintf(&libs, " (pin %s line (at %.6f %.6f %d) (length 5.08) (name \"~\" %s) (number %q %s))\n", kind, dx, -dy, angle, font, num, font)
+			label := pin["label"].(string)
+			if label == "" {
+				label = "~"
+			}
+			fmt.Fprintf(libs, " (pin %s line (at %.6f %.6f %d) (length 5.08) (name %q %s) (number %q %s))\n", kind, dx, -dy, angle, label, font, num, font)
 			key := id + "/" + num
 			fmt.Fprintf(&pins, " (pin %q (uuid %q))", num, sheetID(key))
 			if net == "" {
 				continue
 			}
 			expected[terminal{ref, num}] = net
-			fmt.Fprintf(&parts, " (global_label %q (shape bidirectional) (at %.6f %.6f %d) (effects (font (size 1.27 1.27)) (justify %s)) (uuid %q))\n", net, x+dx, y+dy, 180-angle, align, sheetID("label/"+key))
+			fmt.Fprintf(parts, " (global_label %q (shape bidirectional) (at %.6f %.6f %d) (effects (font (size 1.27 1.27)) (justify %s)) (uuid %q))\n", net, x+dx, y+dy, 180-angle, align, sheetID("label/"+key))
 		}
 		libs.WriteString(" ))\n")
 		flag := func(v any) string {
@@ -92,16 +139,25 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			}
 			return "no"
 		}
-		fmt.Fprintf(&parts, " (symbol (lib_id %q) (at %.6f %.6f 0) (unit 1) (in_bom %s) (on_board yes) (dnp %s) (uuid %q)\n", lib, x, y, flag(fp["inBom"]), flag(fp["dnp"]), id)
-		fmt.Fprintf(&parts, " (property \"Reference\" %q (at %.6f %.6f 0) %s) (property \"Value\" %q (at %.6f %.6f 0) %s)\n", ref, x, y-h-2.54, font, fp["value"], x, y+h+2.54, font)
-		fmt.Fprintf(&parts, " (property \"Footprint\" %q (at %.6f %.6f 0) (effects (font (size 1.27 1.27)) hide))%s\n", fp["package"], x, y, pins.String())
-		fmt.Fprintf(&parts, " (instances (project %q (path %q (reference %q) (unit 1)))))\n", base, "/"+root, ref)
-	}
-	doc := fmt.Sprintf("(kicad_sch (version 20250114) (generator \"pcb_studio\") (uuid %q) (paper \"A4\")\n (lib_symbols\n%s)\n%s (sheet_instances (path \"/\" (page \"1\"))))\n", root, libs.String(), parts.String())
-	if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
-		return err
+		fmt.Fprintf(parts, " (symbol (lib_id %q) (at %.6f %.6f 0) (unit 1) (in_bom %s) (on_board yes) (dnp %s) (uuid %q)\n", lib, x, y, flag(fp["inBom"]), flag(fp["dnp"]), id)
+		fmt.Fprintf(parts, " (property \"Reference\" %q (at %.6f %.6f 0) %s) (property \"Value\" %q (at %.6f %.6f 0) %s)\n", ref, x, y-h-2.54, font, fp["value"], x, y+h+2.54, font)
+		fmt.Fprintf(parts, " (property \"Footprint\" %q (at %.6f %.6f 0) (effects (font (size 1.27 1.27)) hide))%s\n", fp["package"], x, y, pins.String())
+		fmt.Fprintf(parts, " (instances (project %q (path %q (reference %q) (unit 1)))))\n", base, page.instance, ref)
 	}
 	dir := filepath.Dir(path)
+	var libs strings.Builder
+	for _, id := range slices.Sorted(maps.Keys(pages)) {
+		page := pages[id]
+		index := ""
+		if id == "" {
+			index = ` (sheet_instances (path "/" (page "1")))`
+		}
+		doc := fmt.Sprintf("(kicad_sch (version 20250114) (generator \"pcb_studio\") (uuid %q) (paper \"A4\")\n (lib_symbols\n%s)\n%s%s)\n", page.uuid, page.lib.String(), page.body.String(), index)
+		if err := os.WriteFile(filepath.Join(dir, page.file), []byte(doc), 0600); err != nil {
+			return err
+		}
+		libs.WriteString(page.lib.String())
+	}
 	// A standalone project lets KiCad resolve project-local library tables.
 	project, err := json.Marshal(obj{"meta": obj{"filename": base + ".kicad_pro", "version": 1}})
 	if err != nil {
@@ -117,7 +173,7 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			return err
 		}
 	}
-	if strings.Contains(doc, `"Starter:`) {
+	if starterUsed {
 		if err = writeStarter(dir); err != nil {
 			return err
 		}
@@ -129,7 +185,7 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 	}
 	for ref, part := range partsRead {
 		want, ok := refs[ref]
-		if !ok || want.Package != part.Package || want.Value != part.Value {
+		if !ok || want.Package != part.Package || want.Value != part.Value || want.Location != part.Location {
 			return fmt.Errorf("schematic part mismatch at %s", ref)
 		}
 		delete(refs, ref)

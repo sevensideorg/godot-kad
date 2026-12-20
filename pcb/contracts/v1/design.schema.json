@@ -11,8 +11,8 @@
     "operations": {
       "type": "array", "minItems": 1, "maxItems": 1000,
       "oneOf": [
-        {"items": {"oneOf": [{"$ref":"#/$defs/move"}, {"$ref":"#/$defs/value"}]}},
-        {"maxItems": 1, "items": {"oneOf": [{"$ref":"#/$defs/rule"}, {"$ref":"#/$defs/delete"}]}}
+        {"items": {"oneOf": [{"$ref":"#/$defs/move"}, {"$ref":"#/$defs/value"}, {"$ref":"#/$defs/sheet"}, {"$ref":"#/$defs/bind"}]}},
+        {"maxItems": 1, "items": {"oneOf": [{"$ref":"#/$defs/rule"}, {"$ref":"#/$defs/delete"}, {"$ref":"#/$defs/deleteSheet"}, {"$ref":"#/$defs/define"}]}}
       ]
     }
   },
@@ -21,6 +21,53 @@
     "class": {"type":"string","minLength":1,"maxLength":80,"pattern":"^[^\\r\\n\\t]+$"},
     "length": {"type":"string","pattern":"^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
     "size": {"$ref":"#/$defs/length","pattern":"^[0-9]","description":"Strictly positive."},
+    "sheetId": {"oneOf":[{"const":""},{"$ref":"#/$defs/id"}],"description":"The empty string selects the root sheet."},
+    "sheet": {
+      "type":"object","required":["op","name","parent"],"additionalProperties":false,
+      "properties":{
+        "op":{"const":"setSheet"},
+        "id":{"$ref":"#/$defs/id","description":"Omit to generate an ID with pcb plan."},
+        "parent":{"$ref":"#/$defs/sheetId"},
+        "name":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[^/\\x00-\\x1f]+$"}
+      }
+    },
+    "deleteSheet": {
+      "type":"object","required":["op","id"],"additionalProperties":false,
+      "properties":{"op":{"const":"deleteSheet"},"id":{"$ref":"#/$defs/id"}}
+    },
+    "bind": {
+      "type":"object","required":["op","id"],"minProperties":3,"additionalProperties":false,
+      "properties":{
+        "op":{"const":"setSymbol"},
+        "id":{"$ref":"#/$defs/id"},
+        "sheet":{"$ref":"#/$defs/sheetId"},
+        "model":{"type":"string","maxLength":128,"description":"An empty name restores automatic symbol selection."}
+      }
+    },
+    "define": {
+      "type":"object","required":["op","id","definition"],"additionalProperties":false,
+      "properties":{
+        "op":{"const":"defineSymbol"},
+        "id":{"type":"string","minLength":1,"maxLength":128},
+        "definition":{
+          "type":"object","required":["prefix","pins"],"additionalProperties":false,
+          "properties":{
+            "prefix":{"type":"string","minLength":1,"maxLength":128},
+            "pins":{
+              "type":"object","minProperties":1,"maxProperties":1024,
+              "propertyNames":{"minLength":1,"maxLength":128},
+              "additionalProperties":{
+                "type":"object","required":["label","type"],"additionalProperties":false,
+                "properties":{
+                  "label":{"type":"string","maxLength":128},
+                  "type":{"enum":["input","output","bidirectional","tri_state","passive","free","unspecified","power_in","power_out","open_collector","open_emitter","no_connect"]}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "move": {
       "type":"object","required":["op","id","position"],"additionalProperties":false,
       "properties":{

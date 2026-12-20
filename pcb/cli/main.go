@@ -64,7 +64,7 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "inspect", "erc", "schematic", "sync", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
@@ -113,6 +113,9 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&engine, "engine", "internal", "internal or kicad (KiCad 9 project rules)")
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
 			f.IntVar(&revision, "revision", -1, "require this revision")
+		case "symbols":
+			command.Short = "List built-in symbols or read single-unit KiCad symbols"
+			f.StringVar(&input, "input", "", "KiCad .kicad_sym file")
 		case "library":
 			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 			f.StringVar(&packageName, "package", "", "preview a Library:Footprint")
@@ -140,7 +143,7 @@ func execute(ctx context.Context, args []string) int {
 				result = newProject(obj{"name": projectName, "directory": directory, "width": width, "height": height, "thickness": thickness})
 				return nil
 			}
-			if name != "doctor" && name != "schema" && name != "library" && board == "" {
+			if name != "doctor" && name != "schema" && name != "library" && name != "symbols" && board == "" {
 				return errors.New("--board is required")
 			}
 			if board != "" {
@@ -152,7 +155,7 @@ func execute(ctx context.Context, args []string) int {
 				board = resolved
 			}
 			req := obj{"command": name}
-			if name == "sync" {
+			if name == "sync" || name == "symbols" {
 				req["input"], req["directory"] = input, directory
 			} else if input != "" {
 				val, err := inputFile(input)
@@ -171,7 +174,7 @@ func execute(ctx context.Context, args []string) int {
 					for _, entry := range ops {
 						op, _ := entry.(obj)
 						switch op["op"] {
-						case "addTrack", "addVia", "addZone", "setOutline", "addHole", "addSilk", "addCutout", "addFootprint", "duplicateFootprint", "replaceFootprint":
+						case "setSheet", "addTrack", "addVia", "addZone", "setOutline", "addHole", "addSilk", "addCutout", "addFootprint", "duplicateFootprint", "replaceFootprint":
 						default:
 							continue
 						}
@@ -220,7 +223,9 @@ func execute(ctx context.Context, args []string) int {
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
-			if name == "library" {
+			if name == "symbols" {
+				result, err = symbolLibrary(ctx, req)
+			} else if name == "library" {
 				result, err = library(ctx, obj{"directory": directory, "package": packageName, "filter": filter, "limit": limit, "offset": offset})
 			} else if name == "sync" {
 				result, err = syncSheet(ctx, board, req)

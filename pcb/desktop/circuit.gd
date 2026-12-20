@@ -9,6 +9,8 @@ const HOT := Color("ffbf65")
 var editor
 var page: Control
 var symbols := {}
+var sheets := preload("res://sheet_bar.gd").new()
+var catalog := preload("res://symbol_library.gd").new()
 var issues := ItemList.new()
 var check: Button
 var caption: Label
@@ -29,7 +31,11 @@ func setup(app,tabs: TabContainer,lower: TabContainer) -> void:
 	page=editor.docks.page(tabs,"Schematic",editor.icon("ListSelect"))
 	var bar := HBoxContainer.new()
 	page.add_child(bar)
-	editor.button(bar,"Symbol","BoxMesh",func(): editor.library.open(),"Add a symbol with its footprint")
+	page.add_child(sheets)
+	sheets.setup(editor)
+	add_child(catalog)
+	catalog.setup(editor)
+	editor.button(bar,"Symbol","BoxMesh",catalog.open,"Choose a symbol from the project or import KiCad pin definitions")
 	editor.button(bar,"Nets","",func(): editor.net_editor.open())
 	editor.button(bar,"Sync","",sync_sheet,"Import onto a blank board or review pin connections from a matching schematic")
 	editor.button(bar,"Rules","",editor.docks.focus.bind("Rules"))
@@ -94,10 +100,12 @@ func refresh(first: bool) -> void:
 	if not first and base==editor.revision: return
 	base=editor.revision
 	cancel()
-	symbols.clear()
 	issues.clear()
 	var sheet: Dictionary=editor.view.board.circuit
-	for s in sheet.symbols: symbols[s.id]=s
+	var previous: String=sheets.current
+	sheets.refresh(sheet.sheets,first)
+	if previous!=sheets.current: fitted=false
+	load_visible()
 	for f in sheet.findings:
 		var i := issues.add_item("  "+f.ref+("."+f.pin if f.pin!="" else "")+"    ·    "+f.message)
 		issues.set_item_metadata(i,f.id)
@@ -108,10 +116,29 @@ func refresh(first: bool) -> void:
 		fitted=false
 	if active() and not fitted: fit.call_deferred()
 
+func load_visible() -> void:
+	symbols.clear()
+	for s in editor.view.board.circuit.symbols:
+		if s.sheet==sheets.current: symbols[s.id]=s
+	queue_redraw()
+
+func switch_sheet() -> void:
+	cancel()
+	editor.set_selection([])
+	load_visible()
+	fitted=false
+	fit()
+
+func reveal(id: String) -> void:
+	var binding: Dictionary=editor.view.board.design.get("bindings",{}).get(id,{})
+	if not symbols.has(id): sheets.navigate(binding.get("sheet",""))
+
 func jump(index: int) -> void:
 	var id=issues.get_item_metadata(index)
-	if not symbols.has(id): return
+	if id==null: return
 	editor.docks.focus("Schematic")
+	reveal(id)
+	if not symbols.has(id): return
 	editor.select(id)
 	center=View.mm(symbols[id].position)
 	scale_mm=maxf(scale_mm,4)
@@ -153,9 +180,10 @@ func begin(op: Dictionary) -> void:
 func place() -> void:
 	var board: Rect2=editor.view.bounds
 	var cols := maxi(1,floori(board.size.x/8))
-	var i := symbols.size()
+	var i: int=editor.view.by_id.size()
 	var candidate := board.position+Vector2(4+8*(i%cols),4+8*floori(float(i)/cols))
 	pending.position=Route.coords(Vector2i((candidate.clamp(board.position,board.end)*1e6).round()))
+	if sheets.current!="": pending.sheet=sheets.current
 	pending.symbol=Route.coords(Vector2i((cursor*1e6).round()))
 	if editor.submit_batch([pending],base): cancel()
 
@@ -264,36 +292,37 @@ func _gui_input(event: InputEvent) -> void:
 		editor.set_selection([])
 	queue_redraw()
 
-func text_at(p: Vector2,value: String,ink: Color,px:=13) -> void:
-	var font := get_theme_default_font()
+func text_at(p: Vector2,value: String,ink: Color,px:=13,canvas: Control=self) -> void:
+	var font := canvas.get_theme_default_font()
 	var span := font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px)
-	draw_string(font,p+Vector2(-span.x/2,px*0.32),value,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+	canvas.draw_string(font,p+Vector2(-span.x/2,px*0.32),value,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
 
-func draw_symbol(s: Dictionary) -> void:
-	var c := screen(loc(s))
-	var h := float(s.halfHeight)*scale_mm/1e6
-	var w := 7.62*scale_mm
-	var ink := HOT if editor.view.selection.has(s.id) else INK
+func draw_symbol(canvas: Control,s: Dictionary,c: Vector2,k: float,ink: Color) -> void:
+	var h := float(s.halfHeight)*k/1e6
+	var w := 7.62*k
 	var box := Rect2(c-Vector2(w,h),Vector2(w,h)*2)
 	if not s.strokes.is_empty():
 		for stroke in s.strokes:
 			var line := PackedVector2Array()
-			for p in stroke: line.append(c+Vector2(float(p[0]),float(p[1]))*scale_mm*1.27)
-			draw_polyline(line,ink,2,true)
+			for p in stroke: line.append(c+Vector2(float(p[0]),float(p[1]))*k*1.27)
+			canvas.draw_polyline(line,ink,2,true)
 	else:
-		draw_rect(box,Color("293742"))
-		draw_rect(box,ink,false,1.5)
+		canvas.draw_rect(box,Color("293742"))
+		canvas.draw_rect(box,ink,false,1.5)
 	for pin in s.pins:
-		var p := screen(pin_at(s,pin))
+		var p := c+View.mm(pin.offset)*k
 		var sign_x := signf(p.x-c.x)
 		var q := Vector2(c.x+sign_x*w,p.y)
-		draw_line(p,q,ink,1.5,true)
-		draw_circle(p,clampf(scale_mm*0.7,2,4),LINE if pin.net!="" else HOT)
-		if scale_mm>3:
-			text_at((p+q)/2-Vector2(0,7),pin.number,Color("a6b9c9"),10)
+		canvas.draw_line(p,q,ink,1.5,true)
+		canvas.draw_circle(p,clampf(k*0.7,2,4),LINE if pin.get("net","")!="" else HOT)
+		if k>3:
+			text_at((p+q)/2-Vector2(0,7),pin.number,Color("a6b9c9"),10,canvas)
+			if pin.label!="" and s.strokes.is_empty():
+				text_at(q-Vector2(sign_x*w*0.5,0),pin.label.left(6),ink,10,canvas)
+	if not s.has("ref"): return
 	var dy := h+12 if s.strokes.is_empty() else w*0.4+13
 	text_at(c-Vector2(0,dy),s.ref,ink)
-	if scale_mm>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12)
+	if k>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12)
 
 func draw_net(pins: Array,lane: int) -> int:
 	var a: Vector2=pins[0].at
@@ -310,7 +339,7 @@ func draw_net(pins: Array,lane: int) -> int:
 			var v := b+Vector2(pins[1].dir*scale_mm*5,0)
 			draw_polyline([a,u,Vector2(u.x,mid.y),Vector2(v.x,mid.y),v,b],LINE,2,true)
 		text_at(mid-Vector2(0,11),name,LINE,12)
-	elif scale_mm>=3:
+	elif scale_mm>=1.5:
 		for p in pins: text_at(p.at+Vector2(p.dir*(name.length()*3+9),0),name,LINE,10)
 	return lane
 
@@ -332,7 +361,7 @@ func _draw() -> void:
 			nets[pin.net].append({"at":screen(pin_at(s,pin)),"dir":signf(float(pin.offset[0])),"name":pin.name})
 	var lane := 0
 	for pins in nets.values(): lane=draw_net(pins,lane)
-	for s in symbols.values(): draw_symbol(s)
+	for s in symbols.values(): draw_symbol(self,s,screen(loc(s)),scale_mm,HOT if editor.view.selection.has(s.id) else INK)
 	if not start.is_empty(): draw_line(screen(start.at),screen(cursor),HOT,2,true)
 	if not pending.is_empty():
 		draw_rect(Rect2(screen(cursor)-Vector2(34,22),Vector2(68,44)),HOT,false,2)

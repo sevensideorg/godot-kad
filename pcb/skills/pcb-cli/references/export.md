@@ -12,7 +12,7 @@ Choose a fresh output directory under an existing parent. Formats are comma-sepa
 - Excellon uses metric coordinates with separate plated and non-plated drill files.
 - STEP contains the board body and holes. No component models are included.
 - bom groups populated parts by value and footprint. pos includes KiCad placement, rotation and side in a metric CSV. Both omit DNP parts.
-- schematic writes a single sheet with a local symbol library. KiCad reads it back to verify the netlist. With --drc, inspect erc.json as well.
+- schematic writes a root file, a file per child sheet and a project symbol library. Keep the files together. KiCad reads the root file back to verify component paths and connections. With --drc, inspect erc.json as well.
 - --drc includes the KiCad JSON report from the same copy. Inspect all findings. Successful generation permits DRC violations. A null drc means the report was omitted.
 
 The PowerShell helper inspects and verifies the board identity, revision and file checksums.

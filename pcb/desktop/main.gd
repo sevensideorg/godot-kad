@@ -852,6 +852,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
 					view.queue_redraw()
 					continue
+				if change.has("collection"):
+					review.add_text("%s    %s    %s\n" % [change.op.capitalize(),change.ref,JSON.stringify(change.afterRecord)])
+					continue
 				if change.op=="setValue":
 					var original: String=view.by_id[change.id].value
 					review.add_text("%s    %s → %s\n" % [change.ref,original,change.afterPose.get("value",original)])
@@ -926,6 +929,7 @@ func sync_from_tree() -> void:
 			ids[id] = true
 		else:
 			ids.erase(id)
+	if circuit.active() and ids.size()==1: circuit.reveal(ids.keys()[0])
 	set_selection(ids.keys())
 
 func rebuild_tree() -> void:
@@ -989,6 +993,7 @@ func populate_cards(category := "All footprints") -> void:
 		add(cards,card,false,true)
 
 func select(id: String) -> void:
+	if circuit.active() and view.by_id.has(id): circuit.reveal(id)
 	if view.by_id.has(id) and not view.visible_part(view.by_id[id]):
 		report("Part hidden by layer or net filter.")
 		return

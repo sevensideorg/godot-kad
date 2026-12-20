@@ -41,14 +41,27 @@ The parent directory must exist. The CLI creates a new subdirectory and writes a
 ## Schematics and net classes
 
 ```powershell
+pcb symbols --json
+pcb symbols --input $symbolLibrary --json
 pcb schematic --board $board --json
 pcb erc --board $board --json
 pcb sync --board $board --input $sheet --output $newPlan --json
 ```
 
-Sync uses KiCad 9 to read a .kicad_sch. A blank board gets a preview of parts, provisional positions and connections. Select a compatible footprint library. On populated boards references, values, packages and pin numbers must match. Only pin assignments and new nets are planned. If data.unchanged is true, no plan is written. Review the plan before applying. Existing tracks and vias stay on their original nets.
+Sync uses KiCad 9 to read a .kicad_sch. A blank board gets a preview of sheet paths, parts, provisional positions and connections. Empty branches and the original artwork are omitted. Select a compatible footprint library. On populated boards references, values, packages and pin numbers must match. Only pin assignments and new nets are planned. If data.unchanged is true, no plan is written. Review the plan before applying. Existing tracks and vias stay on their original nets.
 
-Use a separate plan for each class. Width and via sizes are new routing defaults. The internal checker uses the largest applicable clearance. Inspect data.design and data.netRules for current values. Use moveSymbol for independent sheet positions and setValue for a shared part value. See `contracts/v1/design.schema.json`.
+Use `defineSymbol` in a separate plan with a unique id and a definition from `pcb symbols` under data.models. This imports a single unit's pin names and electrical types. Bind an existing part with `setSymbol` or pass model and sheet on `addFootprint`. Pin numbers must match. A blank model restores automatic selection.
+
+Use `setSheet` with name and parent to create a child. Pass its existing UUID to rename or reparent it. The root ID is an empty string. Use `deleteSheet` on a single empty leaf. Moving a part between sheets preserves board coordinates and all net assignments. Net names are global.
+
+```json
+{"baseRevision":0,"operations":[
+  {"op":"setSheet","id":"7d173132-1830-49fa-8d8d-a6c6980021e0","parent":"","name":"Power"},
+  {"op":"setSymbol","id":"80c2b0ae-1b15-435f-a689-763dfc6e7c48","sheet":"7d173132-1830-49fa-8d8d-a6c6980021e0","model":"Resistor"}
+]}
+```
+
+Substitute the current revision and actual part UUID. Use a separate plan for each class. Width and via sizes are new routing defaults. The internal checker uses the largest applicable clearance. Inspect data.design and data.netRules for current values. Use moveSymbol for independent sheet positions and setValue for a shared part value. See `contracts/v1/design.schema.json`.
 
 ```json
 {"baseRevision":0,"operations":[{"op":"setNetClass","id":"Power","nets":["GND"],"width":"0.4mm","clearance":"0.25mm","size":"0.8mm","drill":"0.4mm"}]}

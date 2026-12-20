@@ -16,7 +16,10 @@ import (
 )
 
 type sheetPart struct {
-	Ref        string `xml:"ref,attr"`
+	Ref      string `xml:"ref,attr"`
+	Location struct {
+		Path string `xml:"names,attr"`
+	} `xml:"sheetpath"`
 	Package    string `xml:"footprint"`
 	Value      string `xml:"value"`
 	Properties []struct {
@@ -106,6 +109,7 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 	at := func(lo, hi int64, slot int) string {
 		return strconv.FormatInt(lo+(hi-lo)*int64(2*slot+1)/int64(2*cols), 10) + "nm"
 	}
+	sheets := map[string]string{"": ""}
 	for i, ref := range slices.Sorted(maps.Keys(parts)) {
 		p := parts[ref]
 		for _, prop := range p.Properties {
@@ -123,7 +127,21 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 			return nil, fmt.Errorf("footprint data exceeds session limit")
 		}
 		position := []string{at(minX, maxX, i%cols), at(minY, maxY, i/cols)}
-		ops = append(ops, obj{"id": sheetID(tx + "/" + ref), "op": "addFootprint", "ref": ref, "value": p.Value, "package": p.Package, "module": module, "position": position})
+		op := obj{"id": sheetID(tx + "/" + ref), "op": "addFootprint", "ref": ref, "value": p.Value, "package": p.Package, "module": module, "position": position}
+		path := ""
+		for _, name := range strings.Split(strings.Trim(p.Location.Path, "/"), "/") {
+			if name == "" {
+				continue
+			}
+			parent := sheets[path]
+			path += "/" + name
+			if sheets[path] == "" {
+				sheets[path] = sheetID(tx + "/sheet" + path)
+				ops = append(ops, obj{"op": "setSheet", "id": sheets[path], "name": name, "parent": parent})
+			}
+			op["sheet"] = sheets[path]
+		}
+		ops = append(ops, op)
 	}
 	return ops, nil
 }

@@ -122,6 +122,28 @@ func (c catalog) module(name string) (string, error) {
 	return string(data), nil
 }
 
+func symbolLibrary(ctx context.Context, req obj) (obj, error) {
+	path, _ := req["input"].(string)
+	var source []byte
+	if path != "" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(filepath.Ext(path), ".kicad_sym") || !info.Mode().IsRegular() || info.Size() > 16<<20 || info.Size() == 0 {
+			return failure(2, "Choose a KiCad symbol library up to 16 MiB"), nil
+		}
+		source, err = os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if !utf8.Valid(source) {
+			return failure(2, "Expected UTF-8 symbols"), nil
+		}
+	}
+	return call(ctx, "", obj{"command": "symbols", "source": string(source)})
+}
+
 func library(ctx context.Context, req obj) (obj, error) {
 	dir, _ := req["directory"].(string)
 	c, err := scanLibrary(dir)

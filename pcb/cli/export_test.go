@@ -86,13 +86,13 @@ func TestExport(t *testing.T) {
 
 func TestExportValidation(t *testing.T) {
 	temp := t.TempDir()
-	if _, err := verifyFiles(temp, "a", []string{"step"}, nil, false); err == nil {
+	if _, err := verifyFiles(temp, "a", []string{"step"}, nil, false, nil); err == nil {
 		t.Fatal("accepted missing STEP")
 	}
 	if err := os.WriteFile(filepath.Join(temp, "a.step"), []byte("ISO-10303-21;"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyFiles(temp, "a", []string{"step"}, nil, false); err == nil {
+	if _, err := verifyFiles(temp, "a", []string{"step"}, nil, false, nil); err == nil {
 		t.Fatal("accepted truncated STEP")
 	}
 	if checkJob([]byte(`{"FilesAttributes":[{"Path":"a-F_Cu.gbr","FileFunction":"Copper"}]}`), []string{"F.Cu", "B.Cu"}, "a") {

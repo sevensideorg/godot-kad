@@ -22,6 +22,7 @@ var reference := LineEdit.new()
 var value := LineEdit.new()
 var place: Button
 var replacing := {}
+var model := ""
 var footer_hint: Label
 var confirm := ConfirmationDialog.new()
 var catalog := []
@@ -146,15 +147,19 @@ func change_package() -> void:
 		return
 	open(editor.current)
 
-func open(target: Dictionary={}) -> void:
+func open(target: Dictionary={},symbol_model: String="") -> void:
 	if not available(): return
 	replacing=target
+	model=symbol_model
 	base=editor.revision
 	reference.editable=replacing.is_empty()
 	value.editable=reference.editable
 	footer_hint.text="New pads have no net assignment." if reference.editable else "Matches by pad number. Review routing after replacement."
 	place.text="Place symbol" if editor.circuit.active() else "Place footprint"
 	if not replacing.is_empty(): place.text="Review replacement"
+	if model!="":
+		place.text="Place "+model
+		search.clear()
 	show()
 	search.grab_focus()
 	search.select_all()
@@ -210,8 +215,10 @@ func receive(_command: String, reply: Dictionary) -> void:
 	var prefix := name_only.get_slice("_",0).to_upper()
 	if prefix not in ["C","R","J","D","L","Q","SW","Y","F","LED","TP"]:
 		prefix="J" if requested.begins_with("Connector") else "U"
+	if model!="": prefix=view.board.symbolLibrary[model].prefix
 	reference.text=unique(prefix,used_refs()) if replacing.is_empty() else replacing.ref
 	value.text=part.value if replacing.is_empty() else replacing.value
+	if model!="": value.text=model.trim_prefix("KiCad:")
 	description.text="%s   ·   %d pads   ·   Front" % [requested.get_slice(":",0),part.pads.size()]
 	description.tooltip_text=requested
 	validate(reference.text)
@@ -278,6 +285,14 @@ func validate(text: String) -> void:
 	reference.modulate=Color.WHITE if valid else Color("ff967c")
 	reference.tooltip_text="" if valid else "Enter an unused reference, for example R12."
 	place.disabled=part.is_empty() or not valid
+	if model!="" and not part.is_empty():
+		var required: Array=view.board.symbolLibrary[model].pins
+		var numbers := {}
+		for pad in part.pads:
+			if pad.number!="" and pad.kind!="np_thru_hole": numbers[pad.number]=true
+		var compatible := numbers.size()==required.size() and required.all(func(pin): return numbers.has(pin.number))
+		place.disabled=place.disabled or not compatible
+		footer_hint.text="Matching pin numbers" if compatible else "Choose a package with the same pin numbers."
 
 func draw_pads() -> void:
 	var area := drawing.size
@@ -338,6 +353,7 @@ func start() -> void:
 			editor.docks.focus("AI Review")
 		return
 	var op := {"op":"addFootprint","id":Route.uuid(),"package":requested,"module":module,"ref":reference.text,"value":value.text}
+	if model!="": op.model=model
 	part.ref=op.ref
 	part.value=op.value
 	close()

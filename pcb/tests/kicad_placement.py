@@ -68,8 +68,45 @@ def run(path, ref, steps):
         check(actual.FindFootprintByReference(ref), fp)
 
 
+def check_arrangement(path):
+    def cli(*args, data=None):
+        proc = subprocess.run([CLI, "--board", str(path), "--json", *args],
+                              text=True, input=json.dumps(data), capture_output=True)
+        assert proc.returncode == 0, (proc.stderr, proc.stdout[:400])
+        return json.loads(proc.stdout)["data"]
+
+    expected = k.LoadBoard(str(path))
+    ids = {p["ref"]: p["id"] for p in cli("inspect")["footprints"]}
+    group = [ids["U3"], ids["U1"], ids["U2"]]
+    # Targets in integer nanometres in reference order U1, U2, U3.
+    steps = [
+        (dict(op="align", axis="y", pivotId=ids["U1"]),
+         [(36000000, 20000000), (18000000, 20000000), (53000000, 20000000)]),
+        (dict(op="distribute", axis="x"),
+         [(35500000, 20000000), (18000000, 20000000), (53000000, 20000000)]),
+        (dict(op="distribute", axis="x", pivotId=ids["U1"], pitch="15.000001mm"),
+         [(35500000, 20000000), (20499999, 20000000), (50500001, 20000000)]),
+        (dict(op="translate", dx="1nm", dy="-1nm"),
+         [(35500001, 19999999), (20500000, 19999999), (50500002, 19999999)]),
+    ]
+    for rev, (op, coords) in enumerate(steps):
+        plan = cli("plan", "--input", "-", data={"baseRevision": rev, "operations": [dict(op, ids=group)]})
+        cli("apply", "--input", "-", data=plan["plan"])
+        cli("save", "--revision", str(rev + 1))
+        actual = k.LoadBoard(str(path))
+        for ref, coord in zip(("U1", "U2", "U3"), coords, strict=True):
+            part = expected.FindFootprintByReference(ref)
+            part.SetPosition(k.VECTOR2I(*coord))
+            check(actual.FindFootprintByReference(ref), part)
+        print("Group", op["op"], "revision", rev + 1)
+
+
+
 with tempfile.TemporaryDirectory() as folder:
     base = (ROOT / "tests/fixtures/orbit.kicad_pcb").read_text()
+    group_board = Path(folder) / "arrange.kicad_pcb"
+    group_board.write_text(base)
+    check_arrangement(group_board)
     # Exercise asymmetric local coordinates and non-parallel text/pad angles.
     extra = """(at 18 12 30)
     (fp_line (start 0 2) (end 3 4) (stroke (width 0.1) (type default)) (layer "F.SilkS"))

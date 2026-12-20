@@ -17,6 +17,10 @@ try {
     if ($state.data.items[0].position[0] -ne '19000000') { throw 'Unexpected skill result' }
     $review = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3 -Operation rotate -Plan "out/$id-placement.json" | ConvertFrom-Json
     if ($review.data.changes.Count -ne 2 -or $review.data.changes[0].afterPose.angle -ne '90') { throw 'Unexpected placement diff' }
+    $arrange = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3,U1 -Operation align -Axis y -Plan "out/$id-align.json" | ConvertFrom-Json
+    if ($arrange.data.changes.Count -ne 2 -or $arrange.data.changes[0].after[1] -ne '20000000') { throw 'Unexpected alignment' }
+    $pitch = & ./skills/pcb-cli/templates/plan-placement.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2,U3,U1 -Operation distribute -Axis x -Pitch 15mm -Plan "out/$id-pitch.json" | ConvertFrom-Json
+    if ($pitch.data.changes[0].after[0] -ne '21000000') { throw 'Unexpected pitch' }
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")

@@ -1,4 +1,4 @@
-#include "board.hpp"
+#include "arrange.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -170,21 +170,25 @@ struct Session {
 		require(ops.is_array() && !ops.empty() && ops.size() <= 1000, "expected 1..1000 operations", 2);
 		Json changes = Json::array();
 		Json affected = Json::object();
-		for (auto &op : ops) {
-			auto ref = op.at("id").get<string>();
-			require(!affected.contains(ref), "duplicate target", 2);
-			affected[ref] = true;
-			auto &fp = board->original(ref);
-			const auto &before = state.at("placements").at(ref);
-			Json after = transform_pose(op, before, state.at("placements"), fp);
-			if (before == after) {
-				continue;
+		for (const auto &request : ops) {
+			auto targets = expand_arrangement(request, *board, state.at("placements"));
+			require(affected.size() + targets.size() <= 1000, "at most 1000 targets per batch", 2);
+			for (const auto &op : targets) {
+				auto ref = op.at("id").get<string>();
+				require(!affected.contains(ref), "duplicate target", 2);
+				affected[ref] = true;
+				auto &fp = board->original(ref);
+				const auto &before = state.at("placements").at(ref);
+				Json after = transform_pose(op, before, state.at("placements"), fp);
+				if (before == after) {
+					continue;
+				}
+				changes.push_back({ { "op", request.at("op") }, { "id", ref }, { "ref", fp.at("ref") },
+						{ "before", before.at("position") }, { "after", after.at("position") }, { "beforePose", before }, { "afterPose", after } });
 			}
-			changes.push_back({ { "op", op.at("op") }, { "id", ref }, { "ref", fp.at("ref") },
-					{ "before", before.at("position") }, { "after", after.at("position") }, { "beforePose", before }, { "afterPose", after } });
 		}
 		require(!changes.empty(), "empty transaction", 2);
-		return { { "plan", plan }, { "changes", changes }, { "checks", { "id", "placementLock", "supportedSubset", "coordinateRange" } }, { "fullDrc", false } };
+		return { { "plan", plan }, { "changes", changes }, { "warnings", placement_warnings(*board, state.at("placements"), changes) }, { "checks", { "id", "placementLock", "supportedSubset", "coordinateRange" } }, { "fullDrc", false } };
 	}
 	Json run(const Json &req) {
 		const string command = req.at("command");
@@ -289,9 +293,9 @@ Json dispatch(const Json &req) {
 		require(req.at("apiVersion") == "1", "incompatible API", 2);
 		string command = req.at("command");
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.3.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.4.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "move", "rotate", "flip", "lock", "unlock" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "maxBatch", 1000 }, { "fullDrc", false }, { "exports", false } };
+				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", false } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

@@ -1,7 +1,7 @@
 extends Control
 
 signal picked(ids: Array)
-signal moved(ids: Array, delta: Vector2, base_revision: int)
+signal moved(ids: Array, dx: int, dy: int, base_revision: int)
 signal pointer_changed(point: Vector2)
 signal notice(text: String)
 
@@ -36,6 +36,7 @@ var candidate := Vector2.ZERO
 var drag_revision := 0
 var axis := -1
 var proposed := {}
+var overlap := {}
 var bodies := {}
 
 func _ready() -> void:
@@ -203,10 +204,20 @@ func _gui_input(event: InputEvent) -> void:
 			cancel()
 			picked.emit(ids.keys())
 		elif dragging != "":
-			var delta := candidate-mm(by_id[dragging].position)
+			var origin: Array = by_id[dragging].position
+			var delta := candidate-mm(origin)
+			var dx := roundi(delta.x*1e6)
+			var dy := roundi(delta.y*1e6)
+			if snap and not snap_points and not delta.is_zero_approx():
+				# Recover the exact grid index rather than rounding a float32 difference.
+				var step := roundi(grid_mm*1e6)
+				if axis!=1:
+					dx = roundi(candidate.x/grid_mm)*step-int(origin[0])
+				if axis!=0:
+					dy = roundi(candidate.y/grid_mm)*step-int(origin[1])
 			cancel()
-			if not delta.is_zero_approx():
-				moved.emit(selection.keys(),delta,drag_revision)
+			if dx!=0 or dy!=0:
+				moved.emit(selection.keys(),dx,dy,drag_revision)
 		return
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		magnify(1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1/1.15,event.position)
@@ -341,12 +352,17 @@ func _draw() -> void:
 		outline(id,screen(mm(fp.position)+delta),float(fp.angle),ink)
 	for id in proposed:
 		var after: Dictionary = proposed[id]
-		outline(id,screen(mm(after.position)),float(after.angle),Color("60e9ff"))
+		var dest := screen(mm(after.position))
+		var from := screen(mm(by_id[id].position))
+		if dest.distance_to(from)>3:
+			draw_dashed_line(from,dest,Color("83f1ff"),1.5,5)
+			draw_circle(dest,3,Color("7cecff"))
+		outline(id,dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
 	if marquee:
 		var box := Rect2(start,finish-start).abs()
 		draw_rect(box,Color("559de83b"))
 		draw_rect(box,Color("73baff"),false,1)
-	elif tool == "move" and movable:
+	elif tool == "move" and movable and proposed.is_empty():
 		var pos := screen(mm(by_id[selected].position)+delta)
 		for direction in [Vector2.RIGHT,Vector2.UP]:
 			var c := Color("ff6253") if direction == Vector2.RIGHT else Color("9adb4e")

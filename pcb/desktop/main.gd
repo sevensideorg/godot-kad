@@ -19,6 +19,14 @@ var review := RichTextLabel.new()
 var accept: Button
 var info := {}
 var preview := Package.new()
+var arrange := preload("res://arrange_panel.gd").new()
+var position_row := HBoxContainer.new()
+var position_mode := OptionButton.new()
+var layout_plan := {}
+var layout_request := ""
+var layout_waiting := false
+var nudge_nm := Vector2i.ZERO
+var nudge_deadline := 0
 var tools := {}
 var status := Label.new()
 var coords := Label.new()
@@ -327,6 +335,13 @@ func build_inspector(tabs: TabContainer) -> void:
 		add(props,fold)
 		var content := VBoxContainer.new()
 		add(fold,content)
+		if heading=="Transform":
+			add(content,position_row)
+			label(position_row,"  Coordinates").custom_minimum_size.x = 104
+			position_mode.add_item("Active position")
+			position_mode.add_item("Move by")
+			position_mode.item_selected.connect(func(_i): refresh_coordinates())
+			add(position_row,position_mode,true)
 		for key in fields[heading]:
 			var row := HBoxContainer.new()
 			add(content,row)
@@ -339,6 +354,12 @@ func build_inspector(tabs: TabContainer) -> void:
 				input.text_submitted.connect(submit_angle)
 			add(row,input,true)
 			info[key]=input
+		if heading=="Transform":
+			add(props,arrange)
+			arrange.anchor_changed.connect(change_anchor)
+			arrange.preview_requested.connect(request_layout)
+			arrange.apply_requested.connect(apply_layout)
+			arrange.dismiss_requested.connect(dismiss_layout)
 	label(props,"   Package Preview    ·    Simplified")
 	preview.custom_minimum_size.y = 115
 	preview.caption = false
@@ -386,13 +407,14 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.3.0"
+	box.title="PCB Studio 0.4.0"
 	box.dialog_text="KiCad 9 (20241229) • footprint placement preview.\nTracks are not rerouted. Run external DRC after editing.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
 		if not box.visible: box.queue_free())
 
 func set_tool(t: String) -> void:
+	cancel_placement_preview()
 	view.cancel()
 	view.tool=t
 	for id in tools:
@@ -402,6 +424,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.keycode==KEY_ESCAPE:
+		if not layout_request.is_empty() or not layout_plan.is_empty() or nudge_nm!=Vector2i.ZERO:
+			cancel_placement_preview()
+			report("Placement preview cancelled.")
+			return
 		if view.dragging.is_empty() and not view.marquee and view.ruler.is_empty() and not get_viewport().gui_get_focus_owner() is LineEdit:
 			set_selection([])
 		view.cancel()
@@ -432,6 +458,7 @@ func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
 		report("Finish the current operation first.")
 		return
+	layout_waiting = false
 	board_path = path
 	current={}
 	revision = -1
@@ -463,6 +490,31 @@ func report(message: String) -> void:
 	console.add_text(message+"\n")
 
 func on_reply(command: String, response: Dictionary) -> void:
+	if command=="diff" and layout_waiting:
+		layout_waiting = false
+		if layout_request.is_empty():
+			return
+		if not response.ok:
+			dismiss_layout()
+			var reason := str(response.errors[0].message)
+			report("Parts already in position." if reason=="empty transaction" else reason)
+			return
+		var resolved: Dictionary = response.data.plan
+		if resolved.transaction!=layout_request or int(resolved.baseRevision)!=revision:
+			dismiss_layout()
+			report("Board changed. Preview the arrangement again.")
+			return
+		layout_request = ""
+		layout_plan = resolved
+		for change in response.data.changes:
+			view.proposed[change.id]=change.afterPose
+		arrange.show_preview(view.proposed.size(),response.data.warnings)
+		for warning in response.data.warnings:
+			view.overlap[warning.id]=true
+			view.overlap[warning.otherId]=true
+		view.queue_redraw()
+		report("Preview   ·   Apply to commit or Esc to cancel. Check clearances before saving.")
+		return
 	if not response.ok:
 		report(str(response.errors[0].message))
 		if command=="inspect":
@@ -479,6 +531,8 @@ func on_reply(command: String, response: Dictionary) -> void:
 			if data.get("unchanged",false):
 				return
 			var first := revision<0
+			if revision!=int(response.revision) and not layout_plan.is_empty():
+				report("Board changed. Arrangement preview discarded.")
 			revision=int(response.revision)
 			dirty=data.dirty
 			view.update(data,revision,first)
@@ -512,7 +566,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				review.text="Revision conflict. Inspect and replan before applying."
 				view.proposed.clear()
 			if first:
-				report("PCB Studio 0.3   ·   Shift+click or drag a box to select parts   ·   Tracks stay fixed.")
+				report("PCB Studio 0.4   ·   Shift+click or drag a box to select parts   ·   Tracks stay fixed.")
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -521,6 +575,8 @@ func on_reply(command: String, response: Dictionary) -> void:
 			accept.disabled=false
 			review.text="Revision %d   ·   Placement checks only. Tracks stay fixed.\n" % revision
 			view.proposed.clear()
+			for warning in data.get("warnings",[]):
+				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
 				review.add_text("%s %s    %s → %s\n" % [change.op.capitalize(),change.ref,describe(change.beforePose),describe(change.afterPose)])
 				view.proposed[change.id]=change.afterPose
@@ -528,9 +584,14 @@ func on_reply(command: String, response: Dictionary) -> void:
 		_:
 			clear_plan()
 			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Tracks fixed. Recheck DRC before use.")
+			if not data.get("warnings",[]).is_empty():
+				var warning: Dictionary=data.warnings[0]
+				report("Check pad bounds overlap   %s / %s   ·   Run DRC before use." % [warning.ref,warning.otherRef])
 			client.send({"command":"inspect"})
 
 func _process(delta: float) -> void:
+	if nudge_nm!=Vector2i.ZERO and Time.get_ticks_msec()>=nudge_deadline:
+		commit_nudge()
 	poll+=delta
 	if poll>0.45 and revision>=0 and client.pending=="":
 		poll=0
@@ -616,6 +677,7 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
+	cancel_placement_preview()
 	view.cancel()
 	view.selection.clear()
 	view.selected = ""
@@ -649,6 +711,8 @@ func set_selection(ids: Array) -> void:
 	var multi := count>1
 	view.movable = can_edit and count>0
 	pivot.disabled = not multi
+	position_row.visible = multi
+	arrange.update_selection(view.selection.keys(),view.by_id,view.movable)
 	actions.left.disabled = not view.movable
 	actions.right.disabled = not view.movable
 	actions.flip.disabled = not view.movable or not can_flip
@@ -667,17 +731,18 @@ func set_selection(ids: Array) -> void:
 		values = {"Reference":current.ref,"Value":current.value,"Package":current.package,"UUID":current.id,
 			"Layer":current.layer if layers.size()==1 else "Mixed","Rotation":current.angle+"°" if angles.size()==1 else "Mixed",
 			"Pads":str(pads),"Nets":str(net_ids.size()),"Placement":"Editable" if can_edit else "Read only",
-			"X (mm)":"%.6f" % (float(current.position[0])/1e6),"Y (mm)":"%.6f" % (float(current.position[1])/1e6)}
+			"X (mm)":"","Y (mm)":""}
 		if locked:
 			values.Placement = "Locked" if all_locked else "%d of %d locked" % [locked,count]
 		if multi:
-			for key in ["Value","Package","UUID","X (mm)","Y (mm)"]:
+			for key in ["Value","Package","UUID"]:
 				values[key]="—"
 			values.Reference=", ".join(view.selection.keys().map(func(id): return view.by_id[id].ref))
 	for key in info:
 		info[key].text=values.get(key,"")
 		info[key].tooltip_text=info[key].text
-		info[key].editable=view.movable and not multi and key in ["X (mm)","Y (mm)","Rotation"]
+		info[key].editable=view.movable and (key in ["X (mm)","Y (mm)"] or (key=="Rotation" and not multi))
+	refresh_coordinates()
 	preview.part=current
 	preview.queue_redraw()
 	for card in cards.get_children():
@@ -692,15 +757,113 @@ func submit_angle(text: String) -> void:
 	if view.movable and view.selection.size()==1:
 		submit_batch([{"op":"rotate","id":current.id,"angle":text.strip_edges().trim_suffix("°")}],revision)
 
-func submit_position() -> void:
-	if view.movable and view.selection.size()==1:
-		submit_batch([{"op":"move","id":current.id,"x":info["X (mm)"].text+"mm","y":info["Y (mm)"].text+"mm"}],revision)
+func change_anchor(id: String) -> void:
+	var ids := view.selection.keys()
+	if id in ids:
+		ids.erase(id)
+		ids.append(id)
+		set_selection(ids)
 
-func move(ids: Array, delta: Vector2, base: int) -> void:
-	var ops := []
-	for id in ids:
-		ops.append({"op":"move","id":id,"dx":str(roundi(delta.x*1e6))+"nm","dy":str(roundi(delta.y*1e6))+"nm"})
-	submit_batch(ops,base)
+func refresh_coordinates() -> void:
+	if current.is_empty():
+		return
+	var relative := position_row.visible and position_mode.selected==1
+	for i in 2:
+		var field: LineEdit = info[["X (mm)","Y (mm)"][i]]
+		field.text = "0" if relative else "%.6f" % (float(current.position[i])/1e6)
+		field.tooltip_text = "Offset for the whole selection in mm" if relative else "Position of "+current.ref+" in mm"
+
+func submit_position() -> void:
+	if not view.movable:
+		return
+	var x: String = info["X (mm)"].text.strip_edges()+"mm"
+	var y: String = info["Y (mm)"].text.strip_edges()+"mm"
+	var ids := view.selection.keys()
+	if ids.size()==1:
+		submit_batch([{"op":"move","id":current.id,"x":x,"y":y}],revision)
+	elif position_mode.selected==1:
+		submit_batch([{"op":"translate","ids":ids,"dx":x,"dy":y}],revision)
+	else:
+		submit_batch([{"op":"translate","ids":ids,"pivotId":current.id,"x":x,"y":y}],revision)
+
+func dismiss_layout() -> void:
+	if not layout_plan.is_empty() or not layout_request.is_empty():
+		layout_plan = {}
+		layout_request = ""
+		view.proposed.clear()
+		view.overlap.clear()
+		arrange.show_preview(0)
+		view.queue_redraw()
+
+func cancel_placement_preview() -> void:
+	dismiss_layout()
+	if nudge_nm!=Vector2i.ZERO:
+		nudge_nm=Vector2i.ZERO
+		view.proposed.clear()
+		view.queue_redraw()
+
+func request_layout(op: Dictionary) -> void:
+	if not view.movable or layout_waiting:
+		return
+	get_viewport().gui_release_focus()
+	clear_plan()
+	var tx := Crypto.new().generate_random_bytes(16).hex_encode()
+	var plan := {"transaction":tx,"baseRevision":revision,"boardId":view.board.boardId,"operations":[op]}
+	if client.send({"command":"diff","plan":plan}):
+		layout_request = tx
+		layout_waiting = true
+	else:
+		report("Session busy. Could not preview arrangement.")
+
+func apply_layout() -> void:
+	if layout_plan.is_empty():
+		return
+	if client.send({"command":"apply","plan":layout_plan}):
+		dismiss_layout()
+	else:
+		report("Session busy. Arrangement was not submitted.")
+
+# Capture arrows only over the board. A short burst is a single undo step.
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return
+	if event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if (focus!=null and focus!=view) or not view.is_visible_in_tree() or view.tool not in ["move","select"]:
+		return
+	if not view.dragging.is_empty() or view.marquee or view.panning or view.selection.is_empty():
+		return
+	get_viewport().set_input_as_handled()
+	if not view.movable:
+		report("Selection contains locked or unsupported parts. Placement unchanged.")
+		return
+	if not layout_plan.is_empty() or layout_waiting or not accept.disabled or client.pending not in ["","inspect"]:
+		report("Finish the current operation before nudging.")
+		return
+	var direction: Vector2i = {KEY_LEFT:Vector2i.LEFT,KEY_RIGHT:Vector2i.RIGHT,KEY_UP:Vector2i.UP,KEY_DOWN:Vector2i.DOWN}[event.keycode]
+	var step := 10000 if event.shift_pressed else roundi(view.grid_mm*1e6)
+	nudge_nm += direction*step
+	nudge_deadline = Time.get_ticks_msec()+160
+	view.proposed.clear()
+	if nudge_nm!=Vector2i.ZERO:
+		for id in view.selection:
+			var part: Dictionary = view.by_id[id]
+			view.proposed[id] = {"position":[str(int(part.position[0])+nudge_nm.x),str(int(part.position[1])+nudge_nm.y)],"angle":part.angle}
+	view.queue_redraw()
+
+func commit_nudge() -> void:
+	move(view.selection.keys(),nudge_nm.x,nudge_nm.y,revision)
+
+func move(ids: Array, dx: int, dy: int, base: int) -> void:
+	var op := {"dx":str(dx)+"nm","dy":str(dy)+"nm"}
+	if ids.size()==1:
+		op.op="move"
+		op.id=ids[0]
+	else:
+		op.op="translate"
+		op.ids=ids
+	submit_batch([op],base)
 
 func toggle_lock() -> void:
 	if not actions.lock.disabled:
@@ -724,12 +887,14 @@ func transform_parts(kind: String, degrees := 0) -> void:
 	submit_batch(ops,revision)
 
 func submit_batch(ops: Array, base: int) -> void:
+	cancel_placement_preview()
 	var transaction := Crypto.new().generate_random_bytes(16).hex_encode()
 	var plan := {"transaction":transaction,"baseRevision":base,"operations":ops}
 	if not client.send({"command":"plan","plan":plan}):
 		report("Session busy. Edit was not submitted.")
 
 func travel(action: String) -> void:
+	cancel_placement_preview()
 	if revision<0:
 		return
 	var transaction = view.board.history[action]
@@ -739,10 +904,14 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if not layout_request.is_empty() or not layout_plan.is_empty() or nudge_nm!=Vector2i.ZERO:
+		report("Finish the placement preview before saving.")
+		return
 	if revision>=0 and not client.send({"command":"save","revision":revision}):
 		report("Session busy. Save was not submitted.")
 
 func clear_plan() -> void:
+	cancel_placement_preview()
 	pending_plan={}
 	view.proposed.clear()
 	accept.disabled=true
@@ -789,6 +958,8 @@ func smoke() -> void:
 		return
 	if view.board.footprints.size()>=3:
 		set_selection([view.board.footprints[1].id,view.board.footprints[2].id,view.board.footprints[0].id])
+		if OS.get_cmdline_user_args().has("--arrange-preview"):
+			arrange.align_selection("y","origin")
 	await get_tree().create_timer(0.5).timeout
 	if DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("PCB_SCREENSHOT"))

@@ -12,7 +12,8 @@ import (
 )
 
 // Set PCB_CLI to the executable under test, with its sibling C++ core.
-func TestBoardWorkflow(t *testing.T) {
+func boardFixture(t *testing.T) (string, []byte, func(int, any, ...string) obj) {
+	t.Helper()
 	exe := os.Getenv("PCB_CLI")
 	if exe == "" {
 		t.Skip("set PCB_CLI for cross-process tests")
@@ -46,6 +47,12 @@ func TestBoardWorkflow(t *testing.T) {
 		}
 		return v
 	}
+	return board, original, run
+}
+
+func TestBoardWorkflow(t *testing.T) {
+	board, original, run := boardFixture(t)
+	dir := filepath.Dir(board)
 	run(2, nil, "query", "--bad-argument")
 	run(2, nil, "apply")
 	run(124, nil, "inspect", "--timeout", "1ns")
@@ -160,7 +167,9 @@ func TestBoardWorkflow(t *testing.T) {
 	}
 	run(0, nil, "save", "--revision", "14")
 
-	write(board, append(original, '\n'))
+	if err := os.WriteFile(board, append(original, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
 	run(4, nil, "save", "--revision", "14")
 }
 
@@ -242,5 +251,83 @@ func TestCheckpoint(t *testing.T) {
 	restored, err := os.ReadFile(board)
 	if err != nil || !bytes.Equal(restored, b) {
 		t.Fatal("reopened undo does not preserve bytes")
+	}
+}
+
+func TestArrange(t *testing.T) {
+	board, original, run := boardFixture(t)
+	first := run(0, nil, "inspect")["data"].(obj)["footprints"].([]any)
+	u1, u2, u3 := first[0].(obj)["id"], first[1].(obj)["id"], first[2].(obj)["id"]
+	locked := first[4].(obj)["id"]
+	ids := []any{u3, u1, u2}
+	rev := 0
+	plan := func(want int, ops ...obj) obj {
+		t.Helper()
+		reply := run(want, obj{"baseRevision": rev, "operations": ops}, "plan", "--input", "-")
+		if want != 0 {
+			return nil
+		}
+		return reply["data"].(obj)["plan"].(obj)
+	}
+	apply := func(op obj) string {
+		t.Helper()
+		p := plan(0, op)
+		run(0, p, "apply", "--input", "-")
+		rev++
+		return p["transaction"].(string)
+	}
+	position := func(index int, x, y string) {
+		t.Helper()
+		reply := run(0, nil, "inspect")
+		part := reply["data"].(obj)["footprints"].([]any)[index].(obj)
+		pos := part["position"].([]any)
+		if pos[0] != x || pos[1] != y || reply["revision"] != float64(rev) {
+			t.Fatalf("rev %d %s: got %v, want %s,%s", rev, part["ref"], pos, x, y)
+		}
+	}
+	checkOverlap := plan(0, obj{"op": "align", "ids": ids, "pivotId": u1, "axis": "y"})
+	diff := run(0, checkOverlap, "diff", "--input", "-")["data"].(obj)
+	warnings := diff["warnings"].([]any)
+	if len(warnings) != 1 || warnings[0].(obj)["ref"] != "U2" || warnings[0].(obj)["otherRef"] != "Y1" || diff["fullDrc"] != false {
+		t.Fatal("expected U2 and Y1 pad bounds warning", warnings)
+	}
+	plan(5, obj{"op": "align", "ids": []any{u2, locked}, "pivotId": locked, "axis": "y"})
+	plan(2, obj{"op": "align", "ids": ids, "pivotId": locked, "axis": "y"})
+	plan(2, obj{"op": "align", "ids": ids, "pivotId": u1, "axis": "z"})
+	plan(2, obj{"op": "align", "ids": ids, "pivotId": u1, "axis": "y", "edge": "left"})
+	plan(2, obj{"op": "distribute", "ids": ids, "axis": "x", "pitch": "0mm", "pivotId": u2})
+	plan(2, obj{"op": "distribute", "ids": []any{u2, u1}, "axis": "x"})
+	plan(2, obj{"op": "translate", "ids": ids, "dx": "1mm", "dy": "0mm"}, obj{"op": "lock", "id": u2})
+	plan(5, obj{"op": "translate", "ids": ids, "x": "2147mm", "y": "5mm", "pivotId": u2})
+	position(1, "18000000", "12000000")
+	var transactions []string
+	record := func(op obj) { transactions = append(transactions, apply(op)) }
+	record(obj{"op": "distribute", "ids": ids, "axis": "x"})
+	position(0, "35500000", "20000000")
+	position(1, "18000000", "12000000")
+	position(2, "53000000", "16000000")
+	record(obj{"op": "align", "ids": ids, "pivotId": u1, "axis": "y"})
+	position(1, "18000000", "20000000")
+	position(2, "53000000", "20000000")
+	record(obj{"op": "distribute", "ids": ids, "axis": "x", "pitch": "2.540001mm", "pivotId": u1})
+	position(1, "32959999", "20000000")
+	position(2, "38040001", "20000000")
+	record(obj{"op": "translate", "ids": ids, "pivotId": u1, "x": "0mm", "y": "-1nm"})
+	position(1, "-2540001", "-1")
+	position(2, "2540001", "-1")
+	record(obj{"op": "translate", "ids": ids, "dx": "1nm", "dy": "2nm"})
+	position(0, "1", "1")
+	record(obj{"op": "rotate", "id": u2, "degrees": "90"})
+	record(obj{"op": "align", "ids": []any{u2, u3}, "pivotId": u3, "axis": "x", "edge": "min"})
+	// U3 has half-width 3.9 mm, U2 after rotation has half-width 1.275 mm.
+	position(1, "-84998", "1")
+	run(0, nil, "save", "--revision", strconv.Itoa(rev))
+	for i := len(transactions) - 1; i >= 0; i-- {
+		run(0, nil, "undo", "--revision", strconv.Itoa(rev), "--transaction", transactions[i])
+		rev++
+	}
+	run(0, nil, "save", "--revision", strconv.Itoa(rev))
+	if b, err := os.ReadFile(board); err != nil || !bytes.Equal(b, original) {
+		t.Fatal("arrangement undo did not restore original bytes")
 	}
 }

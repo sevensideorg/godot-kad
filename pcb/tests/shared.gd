@@ -27,6 +27,13 @@ func wait_for_revision(number: int) -> void:
 		await create_timer(0.03).timeout
 	check(false,"Expected revision %d: %s" % [number,editor.status.text])
 
+func wait_for_preview() -> void:
+	for i in 100:
+		if not editor.layout_plan.is_empty() and editor.client.pending=="":
+			return
+		await create_timer(0.03).timeout
+	check(false,"Expected preview: "+editor.status.text)
+
 func click(pos: Vector2, pressed: bool, shift := false) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
@@ -143,6 +150,75 @@ func run() -> void:
 	editor.view.layers["B.Cu"]=false
 	editor.set_selection(view.selection.keys())
 	check(view.selection.is_empty(),"hidden parts deselected")
+	editor.view.layers["B.Cu"]=true
+	editor.set_selection([second,third,id])
+	var panel = editor.arrange
+	check(panel.visible and panel.anchor.get_item_text(2)=="U1","active part")
+	panel.controls.y_origin.pressed.emit()
+	await wait_for_preview()
+	check(view.proposed.size()==2 and editor.revision==11,"preview without mutation")
+	check(not panel.warning.visible,"opposite side ignored in bounds check")
+	editor.dismiss_layout()
+	check(view.proposed.is_empty() and editor.revision==11,"dismiss preview")
+	panel.controls.y_origin.pressed.emit()
+	await wait_for_preview()
+	editor.apply_layout()
+	await wait_for_revision(12)
+	check(view.by_id[second].position[1]=="20000000" and view.by_id[third].position[1]=="20000000","align origins")
+	panel.controls.x.pressed.emit()
+	await wait_for_preview()
+	editor.apply_layout()
+	await wait_for_revision(13)
+	check(view.by_id[id].position[0]=="36500000","auto distribution")
+	panel.pitch.text="10.000001"
+	panel.controls.x.pressed.emit()
+	await wait_for_preview()
+	editor.apply_layout()
+	await wait_for_revision(14)
+	check(view.by_id[second].position[0]=="26499999" and view.by_id[third].position[0]=="46500001","fixed pitch")
+	editor.info["X (mm)"].text="36.500001"
+	editor.submit_position()
+	await wait_for_revision(15)
+	check(view.by_id[second].position[0]=="26500000","absolute group position")
+	editor.position_mode.select(1)
+	editor.refresh_coordinates()
+	editor.info["Y (mm)"].text="-0.000001"
+	editor.submit_position()
+	await wait_for_revision(16)
+	check(view.by_id[second].position[1]=="19999999" and editor.info["Y (mm)"].text=="0","relative group position")
+	view.grab_focus()
+	var key := InputEventKey.new()
+	key.keycode=KEY_RIGHT
+	key.pressed=true
+	root.push_input(key)
+	key.keycode=KEY_UP
+	key.shift_pressed=true
+	root.push_input(key)
+	await wait_for_revision(17)
+	check(view.by_id[second].position==["26750000","19989999"],"grid and fine arrow keys")
+	editor.travel("undo")
+	await wait_for_revision(18)
+	check(view.by_id[second].position==["26500000","19999999"],"single undo per burst")
+	panel.anchor.item_selected.emit(0)
+	check(view.selected==second and view.selection.size()==3,"switch active part")
+	panel.controls.y_min.pressed.emit()
+	await wait_for_preview()
+	var target: String=editor.view.board.history.undo
+	call_cli(["undo","--transaction",target,"--revision","18"])
+	await wait_for_revision(19)
+	check(editor.layout_plan.is_empty() and view.proposed.is_empty() and not panel.result.visible,"discard stale preview")
+	editor.set_selection([second,view.board.footprints[4].id])
+	check(panel.controls.y_min.disabled and not editor.info["X (mm)"].editable,"lock blocks layout")
+
+	editor.select(id)
+	view.snap_points=false
+	var original: Vector2 = view.mm(editor.current.position)
+	click(view.screen(original),true)
+	motion.position=view.screen(Vector2(38,20))
+	view._gui_input(motion)
+	click(motion.position,false)
+	await wait_for_revision(20)
+	check(editor.current.position==["38000000","20000000"],"grid placement from an off-grid origin")
 	editor.docks.float_page(editor.docks.pages["History"])
 	await process_frame
 	check(editor.docks.detached.has("History"),"floating panel")

@@ -1,15 +1,33 @@
-# PCB Studio 0.3.0  ·  Footprint Placement
+# PCB Studio 0.4.0  ·  Arrange Footprints
 
-[動作確認した範囲](docs/verification-v0.3.ja.md) ・ [実行画面](docs/editor-v0.3.png)
+[動作確認した範囲](docs/verification-v0.4.ja.md) ・ [実行画面](docs/editor-v0.4.png)
 
 Windows 11 x64 向け開発プレビュー。**大切な基板はプロジェクトごと複製し、コピーを使用してください。** 部品を移動・回転・反転しても配線は追従しません。サンプルは接続に未完成箇所のある操作試験用です。製造には使えません。
+
+## v0.4 で部品を揃える
+
+1. Scene で U2、U3、U1 を Shift クリックして選択します。Inspector の **Arrange → Active part** で基準を U1 にします。選び直さずに基準だけ変更できます。
+2. **Align Y** の中央を押して各部品の原点を U1 と同じ高さにします。水色の枠と破線が移動案です。この例では U2 の移動先が Y1 と重なるため、枠が赤くなり警告が表示されます。**Cancel / Esc** で破棄します。**Apply** は変更を1件の履歴にまとめます。保存は別操作です。
+3. **Distribute → Along X** を押します。Pitch が空欄なら X 座標の両端を固定し、間にある U1 を X = 35.5 mm に移す案になります。任意の正のピッチを mm で入力すると、Active part を固定して全員の原点間隔を揃えます。自動配置は3部品以上、指定ピッチは2部品以上で使えます。
+
+| 操作 | 基準 |
+| --- | --- |
+| Align X の左・中央・右 | 全パッドを囲む矩形の左端、部品原点の X、矩形の右端 |
+| Align Y の左・中央・右 | 全パッドを囲む矩形の上端、部品原点の Y、矩形の下端 |
+| Transform → Active position | 基準部品の絶対 X/Y を入力し Enter。選択全体が同じ量だけ移動 |
+| Transform → Move by | 選択全体の相対移動量を mm で入力し Enter。確定後は入力値が0に戻る |
+| Scene で矢印キー / Shift + 矢印キー | Move または Select でグリッド1目盛 / 0.01 mm ずつ移動。短い連続入力はまとめて Undo |
+
+等間隔配置の順番は指定軸の座標順で、同じ座標では選択順を使います。基準を切り替えた部品は選択順の最後になります。位置・角度・表裏は操作対象だけ変更し、既存配線は固定します。ロックや未対応部品を含む一括編集は中止します。プレビュー中に他のクライアントが版を更新した場合は再計算してください。
+
+**重なり警告は概算です。** 部品と同じ面にある対応部品のパッド寸法から外接矩形を計算します。角丸や楕円のパッドも矩形として扱います。実装外形、部品の高さ、異なる面、銅箔間隔、基板境界は判定しません。前からある重なりも含み、最大100組を表示します。警告があっても確定できます。実基板は KiCad の DRC で確認してください。
 
 ## 実行
 
 Windows では ZIP を書き込み可能な場所に展開し、同じフォルダーに全ファイルを残して `PCB Studio.exe` を起動します。署名なしの試験ビルドです。Linux では展開先で `./"PCB Studio.x86_64"` を実行します。どちらも同梱の orbit.kicad_pcb が最初に開きます。
 
 - **Ctrl+O** またはファイルのドロップで KiCad 9 基板を開きます。Hierarchy で検索、Layers で表示切替、Nets でハイライト、Project で部品を選択します。
-- **Q** でパン、**V** で選択、**W** で移動、**F** で全体表示。中ボタンはパン、ホイールは拡縮、Esc でドラッグ破棄。矢印は軸を限定します。右が +X、下が +Y。原点はファイルの座標系を維持します。
+- **Q** でパン、**V** で選択、**W** で移動、**F** で全体表示。中ボタンはパン、ホイールは拡縮、Esc でドラッグ破棄。赤・緑のハンドルは移動方向を軸に限定します。右が +X、下が +Y。原点はファイルの座標系を維持します。
 - **Shift または Ctrl を押しながらクリック**すると選択を追加・解除します。空白からドラッグすると範囲内に原点がある部品を選択します。Shift を併用すると追加選択になります。Hierarchy でも複数選択できます。Scene で **Ctrl+A** を押すと、検索に一致する表示中の部品を選択します。
 - **W** で選択中の部品をドラッグすると、相対位置を保って一括移動します。**E / Shift+E** で反時計回り / 時計回りに90°回転、**B** で左右に鏡映し、表裏の層を入れ替えます。裏面は [B] と青色の表面実装パッドが目印です。
 - ツールバーの **Active pivot** は最後に選択したオレンジ枠の部品を中心に全体を変換します。**Individual** は各部品の原点を固定します。Inspector で選択数・基準部品・ロック数・パッド数を確認できます。
@@ -32,10 +50,12 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 .\pcb.exe history --board .\orbit.kicad_pcb --json
 ```
 
-複数部品の回転案は次の例で作成できます。最後の U1 が回転中心です。各部品をその場で回す場合は -Individual を追加します。-Operation は rotate、flip、lock、unlock に対応します。出力は AI Review で確認できます。
+複数部品の回転案は次の例で作成できます。最後の U1 が回転中心です。各部品をその場で回す場合は -Individual を追加します。-Operation は rotate、flip、lock、unlock、align、distribute に対応します。出力は AI Review で確認できます。
 
 ```powershell
 .\skills\pcb-cli\templates\plan-placement.ps1 -Pcb .\pcb.exe -Board .\orbit.kicad_pcb -Reference U2,U3,U1 -Operation rotate -Plan .\rotate.json
+.\skills\pcb-cli\templates\plan-placement.ps1 -Pcb .\pcb.exe -Board .\orbit.kicad_pcb -Reference U2,U3,U1 -Operation align -Axis y -Edge origin -Plan .\align.json
+.\skills\pcb-cli\templates\plan-placement.ps1 -Pcb .\pcb.exe -Board .\orbit.kicad_pcb -Reference U2,U3,U1 -Operation distribute -Axis x -Pitch 15mm -Plan .\pitch.json
 ```
 
 スキルは [skills/pcb-cli/SKILL.md](skills/pcb-cli/SKILL.md) です。個人環境への自動登録は行いません。操作の JSON 仕様は [placement.schema.json](contracts/v1/placement.schema.json) にあります。
@@ -44,7 +64,7 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 
 - 対象は KiCad 9 の `20241229` 形式です。表裏の単純な SMD・スルーホール部品に対応します。部品 UUID が必要です。ゾーン・グループを含む基板、カスタムパッド、特殊形状などは配置編集を制限します。ドリルのオフセットや個別の熱接続設定などは反転できません。query で movable、flippable、lockable を確認してください。表示は直線と矩形の外形、直線配線、ビア、パッド、部品の概略です。曲線やゾーンの全形状、内層、実際の機構形状を表示できません。部品プレビューは模式図です。
 - 配線編集、3D 基板、組み込み DRC・製造出力は未実装です。制約、衝突や電気的な正しさを保証しません。KiCad は同梱していません。
-- v0.1 からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。旧形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。新形式の履歴は旧版で開けません。
+- v0.3 以前からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。v0.1 形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。新形式の履歴は v0.1 で開けません。
 - 変更は明示的に保存するまで基板ファイルに書き込みません。ユーザーごとのローカルセッションは終了後も保持されます。Windows は `%APPDATA%\pcb-studio\sessions`、Linux は `$XDG_CONFIG_HOME/pcb-studio/sessions`（既定では ~/.config 配下）に原文と編集履歴を含む平文の復旧ファイルを保存します。プライベートなデータとして管理してください。不要な編集は閉じる前に Undo で取り消してください。
 - 外部変更で保存を拒否された場合は上書きを試みず、ディスク上の最新版を別名で複製して開き直してください。競合時の自動マージはありません。応答が途切れたら履歴を確認してから操作してください。バックグラウンドのコアは通信が15分途絶えると終了します。
 - Go のローカル接続処理がユーザーごとに C++23 コアを自動起動します。Windows は名前付きパイプ、Linux は Unix ドメインソケットです。Godot 4.8 と GDScript から常駐 CLI の標準入出力を介して同じコアに接続し、約450ミリ秒間隔で版の変化を照会します。Godot エディタ専用 API への依存はありません。
@@ -60,4 +80,4 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 godot --path desktop
 ```
 
-Godot 実行ファイルは -Godot で指定できます。CLI とコアだけの場合は build と test に -NativeOnly を付けます。Linux も GCC 14 と同じスクリプトを使えます。パッケージ作成は -Target linux です。バイナリは out に出力されます。配布物のライセンスは licenses を参照してください。エディタアイコンは同じリポジトリの editor/icons からの抜粋です。
+Godot 実行ファイルは -Godot で指定できます。CLI とコアだけの場合は build と test に -NativeOnly を付けます。Linux も GCC 14 と同じスクリプトを使えます。パッケージ作成は -Target linux です。バイナリは out に出力されます。配布物のライセンスは licenses を参照してください。整列アイコンは本アプリ用の SVG、他のアイコンは同じリポジトリの editor/icons からの抜粋です。

@@ -17,8 +17,18 @@ struct Board {
 		data = { { "units", "nm" }, { "format", "20241229" }, { "footprints", Json::array() },
 			{ "segments", Json::array() }, { "vias", Json::array() }, { "outline", Json::array() },
 			{ "layers", Json::array() }, { "nets", Json::array() }, { "zones", 0 } };
+		data["gerberLayers"] = Json::array();
 		for (const auto &l : root.get("layers").children) {
 			data["layers"].push_back(l.at(1));
+			// The CLI expects the canonical layer name, independent of user aliases.
+			auto layer = l.at(1);
+			if (layer == "F.SilkS" || layer == "B.SilkS") {
+				layer = layer == "F.SilkS" ? "F.Silkscreen" : "B.Silkscreen";
+			}
+			if (layer.ends_with(".Cu") || layer == "Edge.Cuts" || layer == "F.Mask" || layer == "B.Mask" ||
+					layer == "F.Paste" || layer == "B.Paste" || layer == "F.Silkscreen" || layer == "B.Silkscreen") {
+				data["gerberLayers"].push_back(layer);
+			}
 		}
 		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;

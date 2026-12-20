@@ -1,4 +1,4 @@
-# PCB Studio 0.6.0
+# PCB Studio 0.7.0
 
 Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision and IDs from current results.
 
@@ -17,6 +17,7 @@ pcb diff --board $board --input $plan --json
 pcb apply --board $board --input $plan --json
 pcb history --board $board --json
 pcb save --board $board --revision $revision --json
+pcb export --board $board --revision $revision --format gerber,drill,step --output $newFolder --drc --json
 ```
 
 KiCad mode requires kicad-cli 9. Read [verification](verification.md) for prerequisites and report comparison. Use a new output path. The plan file is the object under data.plan. Inspect it before applying. To undo or redo, run `pcb undo --board $board --transaction $target --revision $revision --json` or the corresponding redo command. Take the target from data.undo or data.redo of a fresh history result.

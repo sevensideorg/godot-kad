@@ -13,7 +13,7 @@ function Invoke-PcbRequest {
 }
 $version = Invoke-PcbRequest version
 $schema = Invoke-PcbRequest schema
-if ($version.data.cli -ne '0.6.0' -or 'move' -notin $schema.data.operations) { throw 'Incompatible CLI' }
+if ($version.data.cli -ne '0.7.0' -or 'move' -notin $schema.data.operations) { throw 'Incompatible CLI' }
 $null = Invoke-PcbRequest doctor
 $state = Invoke-PcbRequest inspect --board $Board
 $matchesByRef = @($state.data.footprints | Where-Object { $_.ref -ceq $Reference })

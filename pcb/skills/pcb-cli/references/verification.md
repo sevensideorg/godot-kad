@@ -14,4 +14,4 @@ Use new report paths in a private directory. Run the second line after an author
 ./skills/pcb-cli/templates/check-drc.ps1 -Board $board -Report $after -Baseline $before -Engine internal -Clearance 0.2mm
 ```
 
-Report new, existing and resolved findings separately. Reinspect coordinates and history after changes. Preserve both versions on external modification. Manufacturing export remains unavailable.
+Report new, existing and resolved findings separately. Reinspect coordinates and history after changes. Preserve both versions on external modification. See [board export](export.md) for generating files and checking the output revision.

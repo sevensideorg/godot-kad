@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio 0.7 export manifest",
+  "type": "object",
+  "required": ["apiVersion", "board", "boardId", "revision", "sourceSha256", "dirty", "stale", "kicadVersion", "formats", "gerberLayers", "stepBoardOnly", "files", "warnings", "drc", "ruleFiles", "ruleDigest"],
+  "properties": {
+    "apiVersion": {"const": "1"},
+    "board": {"type": "string", "minLength": 1},
+    "boardId": {"$ref": "#/$defs/hash"},
+    "revision": {"type": "integer", "minimum": 0},
+    "sourceSha256": {"$ref": "#/$defs/hash"},
+    "dirty": {"type": "boolean"},
+    "stale": {"type": "boolean"},
+    "kicadVersion": {"type": "string", "pattern": "^9[.]"},
+    "formats": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["gerber","drill","step"]}},
+    "gerberLayers": {"$ref": "#/$defs/strings"},
+    "stepBoardOnly": {"type": "boolean"},
+    "ruleFiles": {"$ref": "#/$defs/strings"},
+    "ruleDigest": {"$ref": "#/$defs/hash"},
+    "warnings": {"$ref": "#/$defs/strings"},
+    "drc": {
+      "type": ["object","null"],
+      "required": ["clearance", "unconnected", "dangling", "other"],
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "files": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["name","kind","bytes","sha256"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["gerber","job","drill","step","drc"]},
+          "bytes": {"type": "integer", "minimum": 1},
+          "sha256": {"$ref": "#/$defs/hash"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "strings": {"type": "array", "items": {"type":"string"}}
+  }
+}

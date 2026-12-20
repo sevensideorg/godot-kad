@@ -36,7 +36,7 @@ func send(request: Dictionary) -> bool:
 	outgoing = (JSON.stringify(request) + "\n").to_utf8_buffer()
 	offset = 0
 	pending = request.command
-	deadline = Time.get_ticks_msec() + (95000 if pending=="drc" else 25000)
+	deadline = Time.get_ticks_msec() + (185000 if pending=="export" else 95000 if pending=="drc" else 25000)
 	return true
 
 func _process(_delta: float) -> void:

@@ -187,7 +187,7 @@ func run() -> void:
 	if editor.revision<0:
 		fail("Open a board before running DRC.")
 		return
-	if not editor.routing.steps.is_empty() or not editor.view.proposed.is_empty() or not editor.routing.preview.is_empty() or not editor.routing.chosen.is_empty() or not editor.view.dragging.is_empty():
+	if editor.has_preview():
 		editor.report("Apply or cancel the preview before running DRC.")
 		return
 	reset_view()
@@ -208,6 +208,16 @@ func fail(reason: String) -> void:
 	status.text="  "+reason
 	status.tooltip_text=reason
 	editor.report(reason)
+
+func load_export(data: Dictionary, show_report := true) -> void:
+	if show_report: editor.docks.focus("DRC")
+	if results==data.review and checked==int(data.revision): return
+	reset_view()
+	search.clear()
+	engine.select(1)
+	engine.item_selected.emit(1)
+	job_revision=int(data.revision)
+	receive("export",{"ok":true,"revision":job_revision,"data":data.review})
 
 func receive(_command: String, reply: Dictionary) -> void:
 	worker.close()

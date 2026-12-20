@@ -221,10 +221,11 @@ struct Session {
 	}
 	Json run(const Json &req) {
 		const string command = req.at("command");
-		if (command == "drcSnapshot") {
-			require(!req.contains("revision") || req.at("revision") == revision(), "stale DRC request", 4);
+		if (command == "snapshot") {
+			require(!req.contains("revision") || req.at("revision") == revision(), "stale snapshot request", 4);
 			require(load(path) == board->render(state.at("saved"), state.at("savedCopper")), "board modified externally", 4);
-			return { { "source", board->render(state.at("placements"), state.at("copper")) }, { "boardId", key }, { "dirty", dirty() } };
+			return { { "gerberLayers", board->data.at("gerberLayers") }, { "zones", board->data.at("zones") },
+				{ "source", board->render(state.at("placements"), state.at("copper")) }, { "boardId", key }, { "dirty", dirty() } };
 		}
 		if (command == "inspect") {
 			return inspect(req);
@@ -335,9 +336,9 @@ Json dispatch(const Json &req) {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.6.0" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
-				{ "commands", { "inspect", "query", "history", "drc", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", false } };
+			Json caps = { { "core", "0.7.0" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+				{ "commands", { "inspect", "query", "history", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
+				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

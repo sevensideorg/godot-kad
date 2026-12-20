@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-
 	"os/signal"
 	"strings"
 	"time"
@@ -65,9 +64,10 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad PCB path")
-	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "drc", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
-		var input, output, tx, filter, itemType, engine, clearance string
+		var input, output, tx, filter, itemType, engine, clearance, format string
+		var includeDRC bool
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
@@ -84,6 +84,12 @@ func execute(ctx context.Context, args []string) int {
 				f.StringVar(&tx, "transaction", "", "target transaction ID")
 				command.MarkFlagRequired("transaction")
 			}
+		case "export":
+			f.StringVar(&output, "output", "", "new directory for generated files")
+			command.MarkFlagRequired("output")
+			f.StringVar(&format, "format", "gerber,drill,step", "comma-separated gerber,drill,step (board only)")
+			f.BoolVar(&includeDRC, "drc", false, "include a KiCad DRC report from the same snapshot")
+			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "drc":
 			f.StringVar(&engine, "engine", "internal", "internal or kicad (KiCad 9 project rules)")
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
@@ -99,7 +105,7 @@ func execute(ctx context.Context, args []string) int {
 				return errors.New("timeout must be positive")
 			}
 			if name == "version" {
-				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.6.0"}, "errors": []obj{}}
+				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.7.0"}, "errors": []obj{}}
 				return nil
 			}
 			if name != "doctor" && name != "schema" && board == "" {
@@ -150,12 +156,18 @@ func execute(ctx context.Context, args []string) int {
 			if name == "drc" && !cmd.Flags().Changed("timeout") {
 				timeout = 90 * time.Second
 			}
+			if name == "export" && !cmd.Flags().Changed("timeout") {
+				timeout = 180 * time.Second
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
 			if name == "drc" {
 				req["engine"], req["clearance"] = engine, clearance
 				result, err = runDRC(ctx, board, req)
+			} else if name == "export" {
+				req["format"], req["output"], req["drc"] = format, output, includeDRC
+				result, err = runExport(ctx, board, req)
 			} else {
 				result, err = call(ctx, board, req)
 			}
@@ -174,11 +186,12 @@ func execute(ctx context.Context, args []string) int {
 				if name == "doctor" {
 					data := result["data"].(obj)
 					info := probeKiCad(ctx)
+					info["exports"] = probeExports(ctx, info)
 					data["kicadCli"] = info
 					data["fullDrc"] = info["drc"]
 					data["corePath"] = corePath()
 				}
-				if output != "" {
+				if name == "plan" && output != "" {
 					f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 					if err != nil {
 						return err

@@ -19,13 +19,13 @@ import (
 
 // Long-running checks only hold an immutable snapshot. The session broker
 // remains available to the editor for polling, undo and further edits.
-func drcCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
+func workerCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, args...)
 	detach(cmd)
 	return cmd
 }
 
-func probeKiCad(ctx context.Context) obj {
+func findKiCad(ctx context.Context) obj {
 	path, err := exec.LookPath("kicad-cli")
 	if err != nil && runtime.GOOS == "windows" {
 		if root := os.Getenv("ProgramFiles"); filepath.IsAbs(root) {
@@ -37,14 +37,23 @@ func probeKiCad(ctx context.Context) obj {
 		info["reason"] = "KiCad 9 kicad-cli not found. Install KiCad 9 and add its bin folder to PATH."
 		return info
 	}
-	v, err := drcCommand(ctx, path, "version").Output()
+	v, err := workerCommand(ctx, path, "version").Output()
 	version := strings.TrimSpace(string(v))
 	info["version"] = version
 	if err != nil || !strings.HasPrefix(version, "9.") {
 		info["reason"] = "KiCad 9 kicad-cli required. Check pcb doctor for the detected version."
 		return info
 	}
-	help, err := drcCommand(ctx, path, "pcb", "drc", "--help", "probe.kicad_pcb").CombinedOutput()
+	return info
+}
+
+func probeKiCad(ctx context.Context) obj {
+	info := findKiCad(ctx)
+	if info["reason"] != nil {
+		return info
+	}
+	path := info["path"].(string)
+	help, err := workerCommand(ctx, path, "pcb", "drc", "--help", "probe.kicad_pcb").CombinedOutput()
 	if err != nil || !bytes.Contains(help, []byte("--format")) || !bytes.Contains(help, []byte("--all-track-errors")) || !bytes.Contains(help, []byte("--units")) {
 		info["reason"] = "kicad-cli pcb drc lacks the required report options"
 		return info
@@ -141,10 +150,24 @@ func kiCadDRC(ctx context.Context, board, source string) (obj, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
+	project, err := copyProject(dir, board, source)
+	if err != nil {
+		return nil, err
+	}
+	return project.drc(ctx, info["path"].(string), filepath.Join(dir, "drc.json"))
+}
+
+type projectCopy struct {
+	path   string
+	rules  []string
+	digest string
+}
+
+func copyProject(dir, board, source string) (projectCopy, error) {
 	name := filepath.Base(board)
 	path := filepath.Join(dir, name)
-	if err = os.WriteFile(path, []byte(source), 0600); err != nil {
-		return nil, err
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		return projectCopy{}, err
 	}
 	base := strings.TrimSuffix(board, filepath.Ext(board))
 	rules := []string{}
@@ -156,30 +179,36 @@ func kiCadDRC(ctx context.Context, board, source string) (obj, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return projectCopy{}, err
 		}
 		if !stat.Mode().IsRegular() || stat.Size() > maxFrame {
-			return nil, fmt.Errorf("invalid project file %s", file)
+			return projectCopy{}, fmt.Errorf("invalid project file %s", file)
 		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
-			return nil, err
+			return projectCopy{}, err
 		}
 		if ext == ".kicad_pro" && !json.Valid(raw) {
-			return nil, errors.New("invalid .kicad_pro JSON")
+			return projectCopy{}, errors.New("invalid .kicad_pro JSON")
 		}
 		if ext == ".kicad_dru" && !balancedRules(raw) {
-			return nil, errors.New("unbalanced .kicad_dru expressions")
+			return projectCopy{}, errors.New("unbalanced .kicad_dru expressions")
 		}
 		if err = os.WriteFile(filepath.Join(dir, filepath.Base(file)), raw, 0600); err != nil {
-			return nil, err
+			return projectCopy{}, err
 		}
 		rules = append(rules, filepath.Base(file))
 		fmt.Fprintf(hash, "%s:%d:", ext, len(raw))
 		hash.Write(raw)
 	}
-	report := filepath.Join(dir, "drc.json")
-	cmd := drcCommand(ctx, info["path"].(string), "pcb", "drc", "--format", "json", "--units", "mm", "--all-track-errors", "--output", report, path)
+	return projectCopy{path, rules, fmt.Sprintf("%x", hash.Sum(nil))}, nil
+}
+
+func (p projectCopy) drc(ctx context.Context, cli, report string) (obj, error) {
+	path := p.path
+	name := filepath.Base(path)
+	dir := filepath.Dir(path)
+	cmd := workerCommand(ctx, cli, "pcb", "drc", "--format", "json", "--units", "mm", "--all-track-errors", "--output", report, path)
 	cmd.Dir = dir
 	log, err := cmd.CombinedOutput()
 	if err != nil {
@@ -197,8 +226,8 @@ func kiCadDRC(ctx context.Context, board, source string) (obj, error) {
 	if err != nil {
 		return nil, err
 	}
-	data["ruleFiles"] = rules
-	data["ruleDigest"] = fmt.Sprintf("%x", hash.Sum(nil))
+	data["ruleFiles"] = p.rules
+	data["ruleDigest"] = p.digest
 	data["log"] = strings.TrimSpace(string(log))
 	return data, nil
 }
@@ -245,7 +274,7 @@ func runDRC(ctx context.Context, board string, req obj) (obj, error) {
 	if clearance == "" {
 		clearance = "0.2mm"
 	}
-	args := obj{"command": "drcSnapshot"}
+	args := obj{"command": "snapshot"}
 	if rev, ok := req["revision"]; ok {
 		args["revision"] = rev
 	}
@@ -258,7 +287,7 @@ func runDRC(ctx context.Context, board string, req obj) (obj, error) {
 	var data obj
 	if engine == "internal" {
 		frame, _ := json.Marshal(obj{"apiVersion": "1", "command": "drcInternal", "source": source, "clearance": clearance})
-		cmd := drcCommand(ctx, corePath())
+		cmd := workerCommand(ctx, corePath())
 		cmd.Stdin = bytes.NewReader(append(frame, '\n'))
 		raw, err := cmd.Output()
 		if err != nil {

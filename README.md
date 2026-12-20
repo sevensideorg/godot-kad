@@ -8,7 +8,7 @@ Use **A** to [find and place footprints](pcb/docs/library.png), **O** for [board
 
 **v0.0.1.0 preview · Windows x64 and ARM64** — Work on a copy. Press **N** to [edit nets and assign pads](pcb/docs/nets.png) on new or existing parts. Moving or deleting a part leaves its tracks in place.
 
-## Run the sample on Windows
+## Run on Windows
 
 Install the Visual Studio 2022 C++ tools. In PowerShell 7.3+, make sure CMake 3.22+, Go 1.24.5+, and Godot 4.8 (as `godot`) are on your PATH.
 
@@ -17,5 +17,7 @@ cd pcb
 .\scripts\build.ps1
 godot --path desktop
 ```
+
+In [Projects](pcb/docs/projects.png), create a two-layer board, reopen a recent project, or choose **Open sample** for Orbit. Press **Ctrl+N** to return here.
 
 [User guide (Japanese)](pcb/README.md) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)

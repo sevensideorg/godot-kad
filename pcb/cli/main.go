@@ -63,14 +63,23 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&machine, "json", false, "emit JSON")
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
-	flags.StringVar(&board, "board", "", "KiCad PCB path")
-	for _, name := range []string{"version", "schema", "doctor", "library", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
+		var projectName, width, height, thickness string
 		var includeDRC bool
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
+		case "new":
+			command.Short = "Create a KiCad 9 project with a blank two-layer board"
+			f.StringVar(&projectName, "name", "", "project name and new folder name")
+			command.MarkFlagRequired("name")
+			f.StringVar(&directory, "directory", ".", "existing parent directory")
+			f.StringVar(&width, "width", "80mm", "board width")
+			f.StringVar(&height, "height", "50mm", "board height")
+			f.StringVar(&thickness, "thickness", "1.6mm", "board thickness")
 		case "plan", "diff", "apply":
 			f.StringVar(&input, "input", "", "JSON path or - for stdin")
 			command.MarkFlagRequired("input")
@@ -115,8 +124,23 @@ func execute(ctx context.Context, args []string) int {
 				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.0.1.0"}, "errors": []obj{}}
 				return nil
 			}
+			if name == "new" {
+				if board != "" {
+					return errors.New("use --directory and --name for a new project")
+				}
+				result = newProject(obj{"name": projectName, "directory": directory, "width": width, "height": height, "thickness": thickness})
+				return nil
+			}
 			if name != "doctor" && name != "schema" && name != "library" && board == "" {
 				return errors.New("--board is required")
+			}
+			if board != "" {
+				resolved, err := boardForProject(board)
+				if err != nil {
+					result = failure(3, err.Error())
+					return nil
+				}
+				board = resolved
 			}
 			req := obj{"command": name}
 			if input != "" {

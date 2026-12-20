@@ -261,7 +261,25 @@ func bridge(board string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		var result obj
 		var err error
-		if req["command"] == "library" {
+		if req["command"] == "new" {
+			result = newProject(req)
+		} else if req["command"] == "openProject" {
+			path, _ := req["path"].(string)
+			var resolved string
+			resolved, err = boardForProject(path)
+			if err == nil && resolved == "" {
+				err = errors.New("choose a board or project")
+			}
+			if err == nil {
+				resolved, err = filepath.Abs(resolved)
+			}
+			if err == nil {
+				result, err = call(ctx, resolved, obj{"command": "inspect"})
+				if err == nil && result["ok"] == true {
+					result["data"] = obj{"board": resolved}
+				}
+			}
+		} else if req["command"] == "library" {
 			result, err = library(ctx, req)
 		} else {
 			result, err = call(ctx, board, req)

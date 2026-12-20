@@ -28,6 +28,15 @@ pcb export --board $board --revision $revision --format gerber,drill,step --outp
 
 Use `--library-dir` with library or plan to select a .pretty directory or its parent. Search results include the six bundled Starter footprints. See [placement](placement.md) for part operations.
 
+## Create a project
+
+```powershell
+pcb new --directory . --name "Sensor Hub" --width 80mm --height 50mm --thickness 1.6mm --json
+pcb inspect --board ".\Sensor Hub\Sensor Hub.kicad_pro" --json
+```
+
+The parent directory must exist. The CLI creates a new subdirectory and writes a matching KiCad 9 project and empty two-layer board immediately. Existing folders yield exit code 4. Use a Windows-compatible name and positive mm dimensions with up to six decimal places. The example shows the default dimensions. Use the returned `data.board` or `data.project` with `--board`. Both use the same board session. The project path requires a matching board filename. No schematic is created.
+
 ## Nets and pad assignments
 
 Check `netEditingEnabled`. Query nets for codes, names and usage counts. Query pads for the exact reference, pad number, pad UUID, `netEditable` and current net. Filters match substrings. Confirm the exact target before editing. The following plan input targets the original Orbit sample.

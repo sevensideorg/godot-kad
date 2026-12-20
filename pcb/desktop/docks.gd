@@ -7,11 +7,12 @@ var detached := {}
 var origins := {}
 var splits := {}
 var preferences := ConfigFile.new()
-const SETTINGS := "user://layout.cfg"
+# Headless interaction tests open disposable boards. Keep them out of Recent projects.
+var settings_path := "user://headless-layout.cfg" if DisplayServer.get_name()=="headless" else "user://layout.cfg"
 
 func _init(root: Control) -> void:
 	owner = root
-	preferences.load(SETTINGS)
+	preferences.load(settings_path)
 
 func group(parent: Control, key: String) -> TabContainer:
 	var tabs := TabContainer.new()
@@ -89,7 +90,7 @@ func save() -> void:
 		preferences.set_value("tabs",key,titles)
 		preferences.set_value("active",key,tabs.current_tab)
 	preferences.set_value("tabs","floating",detached.keys())
-	preferences.save(SETTINGS)
+	preferences.save(settings_path)
 
 func restore() -> void:
 	for key in groups:

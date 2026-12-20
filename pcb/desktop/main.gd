@@ -21,6 +21,7 @@ var routing := preload("res://routing.gd").new()
 var props := VBoxContainer.new()
 var docks := Docks.new(self)
 var picker := FileDialog.new()
+var projects := preload("res://projects.gd").new()
 var hierarchy := Tree.new()
 var search := LineEdit.new()
 var nets := ItemList.new()
@@ -199,27 +200,26 @@ func _ready() -> void:
 	add_child(picker)
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	picker.filters = PackedStringArray(["*.kicad_pcb ; KiCad board"])
-	picker.file_selected.connect(open_board)
+	picker.filters = PackedStringArray(["*.kicad_pcb,*.kicad_pro ; KiCad project or board"])
+	picker.file_selected.connect(projects.request_open)
 	get_window().files_dropped.connect(func(paths):
-		if paths.size() == 1 and paths[0].ends_with(".kicad_pcb"):
-			open_board(paths[0]))
+		if paths.size() == 1 and paths[0].get_extension().to_lower() in ["kicad_pcb","kicad_pro"]:
+			projects.request_open(paths[0]))
 	build_settings()
 	docks.restore()
 	add_child(library)
 	library.setup(self)
 	add_child(net_editor)
 	net_editor.setup(self)
+	add_child(projects)
+	projects.setup(self)
 	var args := OS.get_cmdline_user_args()
 	if args.size()>0 and not args[0].begins_with("--"):
-		open_board(args[0])
+		projects.request_open(args[0])
+	elif args.has("--smoke"):
+		open_board(projects.sample)
 	else:
-		var base := OS.get_executable_path().get_base_dir()
-		if OS.has_feature("editor"):
-			base = ProjectSettings.globalize_path("res://../tests/fixtures")
-		var demo := base.path_join("orbit.kicad_pcb")
-		if FileAccess.file_exists(demo):
-			open_board(demo)
+		projects.open()
 	if args.has("--smoke"):
 		smoke()
 
@@ -227,7 +227,7 @@ func top(root: Control) -> void:
 	var row := HBoxContainer.new()
 	add(root,row)
 	label(row,"   PCB Studio     ")
-	menu(row,"File",{"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
+	menu(row,"File",{"New Project…    Ctrl+N":projects.open,"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
 	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Net Editor…":net_editor.open,"Add footprint…":library.open,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
 	menu(row,"View",{"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
 	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
@@ -238,7 +238,8 @@ func top(root: Control) -> void:
 	button(row,"Default Layout","Panels3",docks.reset)
 	var toolbar := HBoxContainer.new()
 	add(root,toolbar)
-	button(toolbar,"Open","Folder",choose)
+	button(toolbar,"Projects","Folder",projects.open,"New and recent projects   Ctrl+N")
+	button(toolbar,"","GridToggle",choose,"Open project or board   Ctrl+O")
 	button(toolbar,"","Save",save,"Save  Ctrl+S")
 	button(toolbar,"","UndoRedo",travel.bind("undo"),"Undo  Ctrl+Z")
 	button(toolbar,"","Redo",travel.bind("redo"),"Redo  Ctrl+Y")
@@ -516,6 +517,9 @@ func set_tool(t: String) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if projects.visible or not projects.pending.is_empty():
+		if event.ctrl_pressed and event.keycode==KEY_O and projects.pending.is_empty(): choose()
+		return
 	if library.visible or net_editor.visible: return
 	if not library.draft.is_empty():
 		if event.keycode==KEY_ESCAPE: library.cancel()
@@ -581,6 +585,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_D:
 				if not get_viewport().gui_get_focus_owner() is LineEdit: library.copy_selection()
 			KEY_S: save()
+			KEY_N: projects.open()
 			KEY_O: choose()
 			KEY_Z: travel("undo")
 			KEY_Y: travel("redo")
@@ -628,6 +633,7 @@ func open_board(path: String) -> void:
 	zones.reset()
 	edges.reset()
 	board_path = path
+	dirty = false
 	current={}
 	revision = -1
 	view.board = {}
@@ -692,8 +698,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 				edges.controls()
 				edges.help.text=str(response.errors[0].message)
 		report(str(response.errors[0].message))
+		if command=="save": projects.saved(false)
 		if command=="inspect":
 			client.close()
+			if revision<0: projects.fail(str(response.errors[0].message))
 		elif command=="diff":
 			review.text=str(response.errors[0].message)
 		else:
@@ -743,6 +751,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			edges.refresh(first)
 			routing_submitted=false
 			if first:
+				projects.remember(board_path)
 				if not data.footprints.is_empty():
 					select(data.footprints[0].id)
 			else:
@@ -813,6 +822,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed[change.id]=change.afterPose
 			set_selection(view.proposed.keys())
 		_:
+			if command=="save": projects.saved(true)
 			if command=="apply":
 				zones.after_apply(response)
 				for change in data.get("changes",[]):
@@ -1070,7 +1080,7 @@ func apply_layout() -> void:
 
 # Capture arrows only over the board. A short burst is a single undo step.
 func _input(event: InputEvent) -> void:
-	if library.visible or net_editor.visible or not library.draft.is_empty(): return
+	if projects.visible or not projects.pending.is_empty() or library.visible or net_editor.visible or not library.draft.is_empty(): return
 	if not event is InputEventKey or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
 	if event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
@@ -1152,6 +1162,7 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if projects.saving: return
 	if not library.draft.is_empty():
 		report("Finish or cancel placement first.")
 		return
@@ -1217,7 +1228,7 @@ func smoke() -> void:
 		await get_tree().create_timer(0.05).timeout
 		if revision>=0:
 			break
-	if revision<0 or current.is_empty():
+	if revision<0:
 		push_error(status.text)
 		get_tree().quit(1)
 		return
@@ -1264,6 +1275,13 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--projects-preview"):
+		docks.focus("Inspector")
+		docks.focus("Project")
+		projects.open()
+		projects.location.text=board_path.get_base_dir()
+		projects.name_input.text="Sensor Hub"
+		projects.validate()
 	if OS.get_cmdline_user_args().has("--nets-preview"):
 		docks.focus("Scene")
 		docks.focus("Project")

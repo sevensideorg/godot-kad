@@ -6,12 +6,18 @@
 
 | 対象 | 確認内容 |
 | --- | --- |
-| Linux x64 | CLI 19件、Godot 11本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
+| Linux x64 | CLI 20件、Godot 12本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
 | Linux ARM64 | QEMU 上で CLI のバージョンと C++ コアの未接続147件、内蔵 DRC、配線時の接触警告を確認 |
 | Windows x64 | LLVM-MinGW と Go でクロスビルド。Wine 10 で CLI 11件を実行 |
 | Windows ARM64 | LLVM-MinGW、Go、Godot 公式 ARM64 テンプレートを使用。Windows ARM64 上での実行は未検証 |
 
 全パッケージで GUI、CLI、C++ コアの実行形式と CPU 種別を照合します。Windows 11 実機、実 GPU、Windows 版 KiCad との連携は未検証です。
+
+## [プロジェクト管理](projects.png)
+
+- Linux x64 と Godot 4.8 で空の2層基板を作成し、3D 表示、抵抗の配置、GND の作成・割り当て、保存して切り替え、プロジェクトからの再オープンを確認しました。未保存の回転をセッションに残した場合も、ファイルを変更せずに元の編集状態へ戻れました。
+- KiCad 9.0.2 で新規作成した空基板の層数と厚さを確認し、同名のプロジェクト設定で DRC と Gerber 出力を実行しました。空基板の DRC は指摘0件です。
+- Windows の予約名、重複フォルダー、不正な寸法やプロジェクトを拒否する試験は Linux x64 上で実行しました。今回の変更は Windows と ARM64 では未検証です。
 
 ## [ネット編集](nets.png)
 

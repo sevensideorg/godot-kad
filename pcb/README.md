@@ -4,6 +4,23 @@
 
 Windows 11 x64・ARM64 向け開発プレビュー。**大切な基板はプロジェクトごと複製し、コピーを使用してください。** 部品を移動・回転・反転しても配線は追従しません。サンプルは接続に未完成箇所のある操作試験用です。製造には使えません。
 
+## 新規基板とプロジェクト
+
+起動時または **Ctrl+N** で [Projects](docs/projects.png) を開きます。**New project** に名前と保存先の親フォルダーを入力し、プレビューを見ながら幅・高さ・厚さを mm 単位で指定します。初期値は 80 × 50 mm、厚さ 1.6 mm です。
+
+- **Create project** は新しいフォルダーに同名の `.kicad_pro` と `.kicad_pcb` を作成します。既存フォルダーには上書きしません。基板は原点から右下に広がる長方形の2層基板で、部品・配線・名前付きネットは空です。回路図は作成しません。
+- **A** で最初の部品を配置し、**N** でネットを作成してパッドに割り当てます。**O** で外形を編集し、**Ctrl+S** で基板を保存します。製造前に基板の仕様と設計ルールを確認してください。
+- **Recent projects** には直近12件を表示します。ダブルクリックで開き、**Show folder** で保存先を表示できます。**Remove from list** は履歴の項目だけを外します。
+- 未保存の変更がある状態での切り替えは、**Save and continue** で保存、**Keep in session** でファイルを変更せずセッションに保持、**Cancel** で中止できます。
+- **Ctrl+O** またはファイルのドロップで `.kicad_pcb` や `.kicad_pro` を開けます。プロジェクトを選ぶと同じ場所にある同名の基板を開きます。基板名が異なる場合は基板ファイルを直接選択してください。
+
+CLI では既存の親フォルダーを指定します。
+
+```powershell
+.\pcb.exe new --directory . --name "Sensor Hub" --width 80mm --height 50mm --thickness 1.6mm --json
+.\pcb.exe inspect --board ".\Sensor Hub\Sensor Hub.kicad_pro" --json
+```
+
 ## 部品の追加・複製・削除
 
 **A** または **Add** で [Footprint Library](docs/library.png) を開きます。ライブラリ名と部品名を空白区切りで絞り込めます。例として `Starter R_0603` を検索し、パッド番号と寸法を確認してから **Reference** と **Value** を指定します。
@@ -173,7 +190,7 @@ KiCad 9 を使う場合は kicad-cli を PATH に追加してください。Wind
 
 ## 実行
 
-Windows では ZIP を書き込み可能な場所に展開し、同じフォルダーに全ファイルを残して `PCB Studio.exe` を起動します。署名なしの試験ビルドです。Linux では展開先で `./"PCB Studio.x86_64"` を実行します。どちらも同梱の orbit.kicad_pcb が最初に開きます。
+Windows では ZIP を書き込み可能な場所に展開し、同じフォルダーに全ファイルを残して `PCB Studio.exe` を起動します。署名なしの試験ビルドです。Linux では展開先で `./"PCB Studio.x86_64"` を実行します。サンプルを試すには Projects の **Open sample** で同梱の orbit.kicad_pcb を開きます。
 
 - **Ctrl+O** またはファイルのドロップで KiCad 9 基板を開きます。Hierarchy で検索、Layers で表示切替、Nets でハイライト、Project で部品を選択します。
 - **Q** でパン、**V** で選択、**W** で移動、**F** で全体表示。中ボタンはパン、ホイールは拡縮、Esc でドラッグ破棄。赤・緑のハンドルは移動方向を軸に限定します。右が +X、下が +Y。原点はファイルの座標系を維持します。

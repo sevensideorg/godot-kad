@@ -20,7 +20,7 @@ func open(board: String, inspect := true) -> void:
 	if not FileAccess.file_exists(exe):
 		unavailable.emit("Missing CLI: " + exe)
 		return
-	child = OS.execute_with_pipe(exe, ["bridge", "--board", board], false)
+	child = OS.execute_with_pipe(exe, ["bridge"] if board=="" else ["bridge", "--board", board], false)
 	if child.is_empty():
 		unavailable.emit("Could not start " + exe)
 		return

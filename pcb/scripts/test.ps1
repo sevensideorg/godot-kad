@@ -7,6 +7,21 @@ $oldCli = $env:PCB_CLI
 Push-Location $root
 try {
     $env:PCB_CLI = Join-Path $root $(if ($IsWindows) {'out/pcb.exe'} else {'out/pcb'})
+    # Keep the public preview version fixed until release. The broker protocol
+    # and the JSON API have independent compatibility numbers.
+    $expected = '0.0.1.0'
+    $version = & $env:PCB_CLI version --json | ConvertFrom-Json
+    $schema = & $env:PCB_CLI schema --json | ConvertFrom-Json
+    if ($version.data.cli -ne $expected -or $schema.data.core -ne $expected -or !$schema.data.routingGuides) {
+        throw 'Unexpected CLI or core build'
+    }
+    if (!(Select-String -Quiet -SimpleMatch -Path desktop/project.godot -Pattern "config/version=`"$expected`"")) {
+        throw 'Unexpected desktop version'
+    }
+    foreach ($key in 'file_version','product_version') {
+        $matchesFound = Select-String -SimpleMatch -Path desktop/export_presets.cfg -Pattern "application/$key=`"$expected`""
+        if ($matchesFound.Count -ne 2) { throw "Check Windows $key for both architectures" }
+    }
     go -C cli vet ./...
     go -C cli test -count=1 -v ./...
     $id = [guid]::NewGuid().ToString('N')
@@ -35,6 +50,7 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/guides.gd') -- (Join-Path $root "out/$id-guides-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/drc.gd') -- (Join-Path $root "out/$id-drc-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/preview.gd') -- (Join-Path $root "out/$id-preview-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/export.gd') -- (Join-Path $root "out/$id-export-test.kicad_pcb")

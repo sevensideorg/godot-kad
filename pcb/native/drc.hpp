@@ -10,7 +10,7 @@ using routing::Point;
 // A convex core (point, segment or rotated rectangle) expanded by a disk.
 // This represents segments, vias and simple KiCad pads without tessellation.
 struct Shape {
-	string id, net, label;
+	string id, net, label, footprint;
 	int layers = 0; // Front = 1, back = 2, plated through = 3.
 	double radius = 0;
 	std::vector<Line> edges;
@@ -94,8 +94,7 @@ inline Gap gap(const Shape &s, const Shape &t) {
 	return { g.distance - s.radius - t.radius, g.a + unit.scaled(s.radius), g.b - unit.scaled(t.radius) };
 }
 
-inline std::vector<Shape> shapes(const Board &board) {
-	const auto &data = board.data;
+inline std::vector<Shape> shapes(const Json &data) {
 	require(data.at("routingEnabled") == true, "Internal DRC supports two copper layers without zones, groups or arcs. Use KiCad DRC.");
 	std::map<string, string> nets;
 	for (auto &n : data.at("nets")) {
@@ -124,6 +123,7 @@ inline std::vector<Shape> shapes(const Board &board) {
 			routing::Pad p(fp, pad);
 			Shape s;
 			s.id = pad.at("id");
+			s.footprint = fp.at("id");
 			s.net = p.net;
 			s.label = p.ref;
 			s.layers = int(p.front) + 2 * int(p.back);
@@ -167,9 +167,56 @@ inline std::vector<Shape> shapes(const Board &board) {
 	return out;
 }
 
+template <typename Callback>
+inline void missing_links(const std::vector<Shape> &all, const std::map<string, std::vector<size_t>> &nets, Callback link) {
+	// Prim's tree over each net. Give conducting contacts priority over all
+	// gaps, including coincident shapes on separate layers. The remaining
+	// edges give exactly k-1 missing links between k conductive islands.
+	for (auto &[net, ids] : nets) {
+		size_t n = ids.size();
+		std::vector<bool> used(n);
+		std::vector<Gap> best(n);
+		std::vector<size_t> from(n);
+		size_t next = 0;
+		for (size_t k = 0; k < n; ++k) {
+			size_t i = next;
+			used[i] = true;
+			auto &a = all[ids[i]];
+			if (k && best[i].distance >= 0) {
+				auto &b = all[ids[from[i]]];
+				auto &g = best[i];
+				link(b, a, g);
+			}
+			double minimum = std::numeric_limits<double>::infinity();
+			for (size_t j = 0; j < n; ++j) {
+				if (used[j]) {
+					continue;
+				}
+				auto &b = all[ids[j]];
+				auto &old = best[j];
+				double bound = std::max({ 0., a.low.x - b.high.x, b.low.x - a.high.x, a.low.y - b.high.y, b.low.y - a.high.y });
+				if (bound <= old.distance + 1e-5) {
+					Gap g = gap(a, b);
+					if (g.distance == 0 && (a.layers & b.layers)) {
+						g.distance = -1;
+					}
+					if (g.distance < old.distance) {
+						old = g;
+						from[j] = i;
+					}
+				}
+				if (old.distance < minimum) {
+					minimum = old.distance;
+					next = j;
+				}
+			}
+		}
+	}
+}
+
 inline Json check(const Board &board, Nm clearance) {
 	require(clearance > 0 && clearance <= 2147483647, "Clearance must be positive and within range", 2);
-	auto all = shapes(board);
+	auto all = shapes(board.data);
 	std::stable_sort(all.begin(), all.end(), [](auto &a, auto &b) { return a.low.x < b.low.x; });
 	Json findings = Json::array();
 	auto emit = [&](string kind, string text, Json items, string severity = "error") {
@@ -220,49 +267,9 @@ inline Json check(const Board &board, Nm clearance) {
 			}
 		}
 	}
-	// Prim's tree over each net. Give conducting contacts priority over all
-	// gaps, including coincident shapes on separate layers. The remaining
-	// edges give exactly k-1 missing links between k conductive islands.
-	for (auto &[net, ids] : nets) {
-		size_t n = ids.size();
-		std::vector<bool> used(n);
-		std::vector<Gap> best(n);
-		std::vector<size_t> from(n);
-		size_t next = 0;
-		for (size_t k = 0; k < n; ++k) {
-			size_t i = next;
-			used[i] = true;
-			auto &a = all[ids[i]];
-			if (k && best[i].distance >= 0) {
-				auto &b = all[ids[from[i]]];
-				auto &g = best[i];
-				emit("unconnected", "Missing connection", { b.item(g.a), a.item(g.b) });
-			}
-			double minimum = std::numeric_limits<double>::infinity();
-			for (size_t j = 0; j < n; ++j) {
-				if (used[j]) {
-					continue;
-				}
-				auto &b = all[ids[j]];
-				auto &old = best[j];
-				double bound = std::max({ 0., a.low.x - b.high.x, b.low.x - a.high.x, a.low.y - b.high.y, b.low.y - a.high.y });
-				if (bound <= old.distance + 1e-5) {
-					Gap g = gap(a, b);
-					if (g.distance == 0 && (a.layers & b.layers)) {
-						g.distance = -1;
-					}
-					if (g.distance < old.distance) {
-						old = g;
-						from[j] = i;
-					}
-				}
-				if (old.distance < minimum) {
-					minimum = old.distance;
-					next = j;
-				}
-			}
-		}
-	}
+	missing_links(all, nets, [&](const Shape &b, const Shape &a, const Gap &g) {
+		emit("unconnected", "Missing connection", { b.item(g.a), a.item(g.b) });
+	});
 	for (size_t i = 0; i < all.size(); ++i) {
 		auto &s = all[i];
 		if (s.track) {

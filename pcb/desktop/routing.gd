@@ -112,7 +112,7 @@ func _ready() -> void:
 		row(pair[0],pair[0],value)
 	details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_color_override("font_color",Color("a0a8b0"))
-	details.text="  Contact checks only. Run KiCad DRC after saving."
+	details.text="  Live gap warnings use the internal DRC minimum. Run KiCad DRC before fabrication."
 	add_child(details)
 	visible=false
 
@@ -348,18 +348,32 @@ func insert_via() -> void:
 func via_op(at: Vector2i) -> Dictionary:
 	return {"op":"addVia","id":uuid(),"net":net_id(),"position":coords(at),"size":length_text("size"),"drill":length_text("drill")}
 
+# Share the exact snapped path and active side between preview and commit.
+func draft_legs(include_cursor: bool) -> Array:
+	var legs := []
+	var width := length_text("width")
+	for i in range(1,steps.size()+int(include_cursor and hover and not steps.is_empty())):
+		var prev: Dictionary=steps[i-1]
+		var a: Vector2i=prev.at
+		var points: Array=steps[i].path if i<steps.size() else path(a,cursor,bend.selected)
+		for b in points:
+			legs.append({"layer":layer.get_item_text(prev.layer),"start":coords(a),"end":coords(b),"width":width})
+			a=b
+		if i<steps.size() and steps[i].via:
+			legs.append({"layer":"via","start":coords(steps[i].at),"width":length_text("size")})
+	if include_cursor and mode=="via" and hover:
+		legs.append({"layer":"via","start":coords(cursor),"width":length_text("size")})
+	return legs
+
 func finish() -> void:
 	if steps.size()<2: return
 	var ops := []
-	for i in range(1,steps.size()):
-		var prev: Dictionary=steps[i-1]
-		var step: Dictionary=steps[i]
-		var a: Vector2i=prev.at
-		for b in step.path:
-			ops.append({"op":"addTrack","id":uuid(),"layer":layer.get_item_text(prev.layer),"net":net_id(),"start":coords(a),"end":coords(b),"width":length_text("width")})
-			a=b
-		if step.via:
-			ops.append(via_op(step.at))
+	for leg in draft_legs(false):
+		if leg.layer=="via":
+			ops.append(via_op(point(leg.start)))
+		else:
+			leg.merge({"op":"addTrack","id":uuid(),"net":net_id()})
+			ops.append(leg)
 	if not ops.is_empty():
 		submit.emit(ops,base)
 

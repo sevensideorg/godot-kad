@@ -39,6 +39,8 @@ var candidate := Vector2.ZERO
 var drag_revision := 0
 var axis := -1
 var routing
+var guides
+var highlight := ""
 var proposed := {}
 var overlap := {}
 var bodies := {}
@@ -328,6 +330,7 @@ func _draw() -> void:
 	if board.is_empty():
 		draw_string(get_theme_default_font(),size/2-Vector2(105,0),"Open a KiCad 9 board   ·   Ctrl+O")
 		return
+	highlight=guides.highlighted_net()
 	for edge in board.outline:
 		var a := screen(mm(edge.start))
 		var b := screen(mm(edge.end))
@@ -342,18 +345,20 @@ func _draw() -> void:
 		if not show_copper(line):
 			continue
 		var c := Color("49a680") if line.layer == "F.Cu" else Color("558ee6")
-		if line.net == active_net and active_net != "":
+		if line.net == highlight and highlight != "":
 			c = Color("f9cf58")
 		draw_line(screen(mm(line.start)),screen(mm(line.end)),c,maxf(1,float(line.width)*k/1e6),true)
 	for via in board.vias:
 		if not show_copper(via):
 			continue
 		var loc := screen(mm(via.position))
-		draw_circle(loc,float(via.size)*k/2e6,Color("dfb86a"))
+		draw_circle(loc,float(via.size)*k/2e6,Color("ff933b") if highlight!="" and via.net==highlight else Color("dfb86a"))
 		draw_circle(loc,float(via.drill)*k/2e6,Color("172729"))
 	if not layers.Footprints:
+		guides.draw_links(Vector2.ZERO)
 		draw_ruler()
 		routing.draw_overlay()
+		guides.draw_clearance()
 		draw_drc()
 		return
 	var delta := Vector2.ZERO
@@ -385,8 +390,10 @@ func _draw() -> void:
 			draw_line(pos,pos+direction*80,c,3)
 			draw_colored_polygon([pos+direction*96,pos+direction*78+direction.orthogonal()*6,pos+direction*78-direction.orthogonal()*6],c)
 		draw_rect(Rect2(pos-Vector2(5,5),Vector2(10,10)),Color("70a4ea"))
+	guides.draw_links(delta)
 	draw_ruler()
 	routing.draw_overlay()
+	guides.draw_clearance()
 	draw_drc()
 
 func locate(points: PackedVector2Array, color: Color, caption: String) -> void:
@@ -464,13 +471,13 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		var ink := Color("f3cd7c") if header else Color("dec896")
 		if fp.layer=="B.Cu" and not header:
 			ink = Color("74b0ff")
-		if active_net != "" and pad.net == active_net:
+		if highlight != "" and pad.net == highlight:
 			ink = Color("ff743b")
 		if pad.shape=="circle":
 			draw_circle(Vector2.ZERO,wh.x/2,ink,true,-1,true)
 		else:
 			draw_rect(Rect2(-wh/2,wh),ink)
-			if fp.pads.size()>4 and pad.net!=active_net:
+			if fp.pads.size()>4 and pad.net!=highlight:
 				draw_rect(Rect2(-wh*0.4,wh*0.8),Color("b6d4ff") if fp.layer=="B.Cu" else Color("e8e6d9"))
 		if pad.kind == "thru_hole":
 			draw_circle(Vector2.ZERO,wh.x*0.28,Color("202326"))

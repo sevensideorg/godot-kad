@@ -14,7 +14,7 @@ function Invoke-PcbRequest {
 }
 $state = Invoke-PcbRequest inspect --board $Board
 $doctor = Invoke-PcbRequest doctor
-if ($doctor.data.core -ne '0.8.0') { throw 'Incompatible core' }
+if ($doctor.data.core -ne '0.0.1.0') { throw 'Incompatible core' }
 foreach ($kind in $Format) {
     if (!$doctor.data.kicadCli.exports.$kind) { throw "Missing KiCad 9 exporter for $kind" }
 }

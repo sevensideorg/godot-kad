@@ -1,0 +1,93 @@
+#pragma once
+#include "drc.hpp"
+
+namespace pcb::guides {
+using drc::Shape;
+using routing::Point;
+
+// A drag is a read-only translation of the selected pads. Preserve the
+// revision cache and include fixed tracks even if their layer is hidden.
+inline Json ratsnest(std::vector<Shape> all, const Json &req) {
+	if (req.contains("moving")) {
+		const auto &ids = req.at("moving");
+		require(ids.is_array() && ids.size() <= 1000, "Invalid drag selection", 2);
+		std::set<string> moving(ids.begin(), ids.end());
+		auto delta = routing::read(Copper::point(req.at("delta")));
+		for (auto &s : all) {
+			if (!s.footprint.empty() && moving.contains(s.footprint)) {
+				for (auto &e : s.edges) {
+					e.a = e.a + delta;
+					e.b = e.b + delta;
+				}
+				s.bounds();
+			}
+		}
+	}
+	std::stable_sort(all.begin(), all.end(), [](auto &a, auto &b) { return a.low.x < b.low.x; });
+	std::map<string, std::vector<size_t>> nets;
+	size_t pairs = 0;
+	for (size_t i = 0; i < all.size(); ++i) {
+		if (all[i].net.empty()) {
+			continue;
+		}
+		auto &net = nets[all[i].net];
+		pairs += net.size();
+		// Bound quadratic work on the shared interactive session.
+		require(pairs <= 2000000, "Large net. Use DRC for connectivity.");
+		net.push_back(i);
+	}
+	Json links = Json::array();
+	auto endpoint = [](const Shape &s, Point p) {
+		return Json{ { "position", s.item(p).at("position") }, { "footprint", s.footprint }, { "layers", s.layers } };
+	};
+	drc::missing_links(all, nets, [&](const Shape &a, const Shape &b, const drc::Gap &g) {
+		require(links.size() < 10000, "Over 10,000 links. Use DRC for connectivity.");
+		links.push_back({ { "net", a.net }, { "a", endpoint(a, g.a) }, { "b", endpoint(b, g.b) } });
+	});
+	return { { "links", links } };
+}
+
+// Return the closest violation on each leg of a proposed single-net route.
+// No draft geometry participates in committed checks, history or file output.
+inline Json clearance(const std::vector<Shape> &all, const Json &req) {
+	const auto &draft = req.at("draft");
+	require(draft.is_array() && !draft.empty() && draft.size() <= 1000, "Expected 1..1000 draft items", 2);
+	require(all.size() <= 4000000 / draft.size(), "Large draft. Run DRC after routing.");
+	const string net = req.at("net");
+	require(!net.empty() && net != "0", "Choose a net", 2);
+	auto limit = nm(req.at("clearance"), true);
+	require(limit > 0 && limit <= 2147483647, "Invalid minimum gap", 2);
+	Json hits = Json::array();
+	for (size_t i = 0; i < draft.size(); ++i) {
+		const auto &leg = draft.at(i);
+		auto layer = leg.at("layer").get<string>();
+		require(layer == "via" || layer == "F.Cu" || layer == "B.Cu", "Unsupported draft layer", 2);
+		Shape s;
+		s.layers = layer == "via" ? 3 : (layer == "F.Cu" ? 1 : 2);
+		s.radius = double(nm(Copper::length(leg.at("width"), true) + "nm")) / 2;
+		Point a = routing::read(Copper::point(leg.at("start")));
+		s.edges = { { a, layer == "via" ? a : routing::read(Copper::point(leg.at("end"))) } };
+		s.bounds();
+		double best = double(limit);
+		Json hit;
+		for (const auto &other : all) {
+			if (net == other.net || !(s.layers & other.layers) || other.low.x > s.high.x + best ||
+					other.high.x < s.low.x - best || other.low.y > s.high.y + best || other.high.y < s.low.y - best) {
+				continue;
+			}
+			auto g = drc::gap(s, other);
+			if (g.distance + 1e-5 < best) {
+				best = g.distance;
+				hit = { { "leg", i }, { "item", other.item(g.b) }, { "actual", std::to_string(Nm(std::floor(best + 1e-5))) } };
+				if (best == 0) {
+					break;
+				}
+			}
+		}
+		if (!hit.is_null()) {
+			hits.push_back(std::move(hit));
+		}
+	}
+	return { { "hits", hits }, { "minimum", std::to_string(limit) } };
+}
+} // namespace pcb::guides

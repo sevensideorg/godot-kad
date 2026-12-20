@@ -2,11 +2,11 @@
 
 PCB Studio is a Windows-first editor for KiCad 9 boards built on [Godot 4.8](https://github.com/godotengine/godot). The desktop app and the `pcb` CLI share one board session and undo history.
 
-![PCB Studio showing the Orbit sample board in 3D](pcb/docs/editor-v0.8.png)
+![Live clearance warning while routing the Orbit sample board](pcb/docs/routing-guides.png)
 
-Place components, route tracks, and add vias in 2D. Press **F6** for a simplified 3D preview, **F7** to check design rules, or **F8** to export Gerber, Excellon, and board-only STEP files. Full DRC and exports require KiCad 9.
+Follow the ratsnest and check clearance as you route. Press **F6** for a simplified 3D preview, **F7** to check design rules, or **F8** to export Gerber, Excellon, and board-only STEP files. Full DRC and exports require KiCad 9.
 
-**v0.8 preview** — Work on a copy. Moving a component leaves its tracks in place.
+**v0.0.1.0 preview · Windows x64 and ARM64** — Work on a copy. Moving a component leaves its tracks in place.
 
 ## Run the sample on Windows
 

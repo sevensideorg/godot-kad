@@ -1,4 +1,4 @@
-#include "drc.hpp"
+#include "guides.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -86,6 +86,8 @@ struct Session {
 	string key;
 	std::unique_ptr<Board> board;
 	Json state;
+	int guide_revision = -1;
+	std::vector<drc::Shape> guide_shapes;
 	Session(const string &file, const string &id) :
 			path(std::u8string(file.begin(), file.end())), checkpoint(id + ".json"), key(id) {
 		require(id.size() == 64 && id.find_first_not_of("0123456789abcdef") == string::npos, "bad session ID", 2);
@@ -227,6 +229,14 @@ struct Session {
 			return { { "gerberLayers", board->data.at("gerberLayers") }, { "zones", board->data.at("zones") },
 				{ "source", board->render(state.at("placements"), state.at("copper")) }, { "boardId", key }, { "dirty", dirty() } };
 		}
+		if (command == "guides") {
+			require(req.at("revision") == revision(), "stale routing preview", 4);
+			if (guide_revision != revision()) {
+				guide_shapes = drc::shapes(inspect(Json::object()));
+				guide_revision = revision();
+			}
+			return req.contains("draft") ? guides::clearance(guide_shapes, req) : guides::ratsnest(guide_shapes, req);
+		}
 		if (command == "inspect") {
 			return inspect(req);
 		}
@@ -336,7 +346,7 @@ Json dispatch(const Json &req) {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.8.0" }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
 				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);

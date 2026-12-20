@@ -13,6 +13,7 @@ var net_filter := CheckBox.new()
 var view := View.new()
 var spatial := preload("res://preview_3d.gd").new()
 var routing_submitted := false
+var guides := preload("res://routing_guides.gd").new()
 var routing := preload("res://routing.gd").new()
 var props := VBoxContainer.new()
 var docks := Docks.new(self)
@@ -141,6 +142,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 
 func _ready() -> void:
 	view.routing=routing
+	view.guides=guides
 	routing.view=view
 	routing.submit.connect(submit_batch)
 	routing.notice.connect(report)
@@ -183,6 +185,7 @@ func _ready() -> void:
 	add(bottom,version)
 	add_child(drc)
 	drc.setup(self,lower,right)
+	drc.gap.text_changed.connect(func(_s): view.queue_redraw())
 	add(bottom,drc.badge)
 	add_child(exporter)
 	exporter.setup(self,lower,right)
@@ -311,6 +314,8 @@ func build_scene(tabs: TabContainer) -> void:
 		tools[t] = b
 	set_tool("move")
 	add(bar,Control.new(),true)
+	add_child(guides)
+	guides.setup(self,bar)
 	var toggles := {"show_grid":["Grid","Show grid"], "snap":["SnapGrid","Snap to grid"], "snap_points":["Snap","Snap to pads, vias and track endpoints"]}
 	for key in toggles:
 		var b := button(bar,"",toggles[key][0],func(): view[key]=not view[key]; view.queue_redraw(),toggles[key][1])
@@ -457,7 +462,7 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.8.0"
+	box.title="PCB Studio "+ProjectSettings.get_setting("application/config/version")
 	box.dialog_text="KiCad 9 (20241229) • placement, routing, DRC, export and 3D preview.\nInternal DRC is partial. Use KiCad 9 for project rules.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
@@ -565,6 +570,7 @@ func open_board(path: String) -> void:
 	exporter.clear()
 	drc.close()
 	spatial.clear()
+	guides.reset()
 	layout_waiting = false
 	set_tool("move")
 	board_path = path
@@ -649,6 +655,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			view.update(data,revision,first)
 			exporter.refresh(first)
 			routing.refresh(first)
+			guides.refresh()
 			routing_submitted=false
 			if first:
 				rebuild_tree()
@@ -682,7 +689,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed.clear()
 				routing.preview.clear()
 			if first:
-				report("PCB Studio 0.8   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper" % [OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
+				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -1134,6 +1141,23 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--guides-preview"):
+		set_selection([])
+		docks.focus("Nets")
+		docks.focus("Project")
+		nets.select(2)
+		nets.item_selected.emit(2)
+		set_tool("route")
+		routing.bend.select(2)
+		routing.nearest(view.screen(Vector2(6,7)))
+		routing.extend_route(false)
+		routing.nearest(view.screen(Vector2(12,7)))
+		routing.extend_route(false)
+		routing.nearest(view.screen(Vector2(19,13.25)))
+		for i in 120:
+			if not guides.links.is_empty() and not guides.hits.is_empty(): break
+			await get_tree().process_frame
+		print("Ratsnest ",guides.links.size()," clearance hits ",guides.hits.size())
 	if OS.get_cmdline_user_args().has("--3d-preview"):
 		docks.focus("Inspector")
 		docks.focus("Project")

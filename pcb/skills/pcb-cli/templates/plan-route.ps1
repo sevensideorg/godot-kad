@@ -18,7 +18,7 @@ function Invoke-PcbRequest {
     return ($response | ConvertFrom-Json)
 }
 $schema = Invoke-PcbRequest schema
-if ($schema.data.core -ne '0.8.0' -or 'addVia' -notin $schema.data.operations) { throw 'Incompatible core' }
+if ($schema.data.core -ne '0.0.1.0' -or 'addVia' -notin $schema.data.operations) { throw 'Incompatible core' }
 $state = Invoke-PcbRequest inspect --board $Board
 if (!$state.data.routingEnabled) { throw 'This board does not support routing' }
 $matchesByName = @($state.data.nets | Where-Object { $_.name -ceq $NetName -and $_.id -ne '0' })

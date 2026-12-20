@@ -41,6 +41,7 @@ var axis := -1
 var routing
 var guides
 var zones
+var edges
 var highlight := ""
 var proposed := {}
 var overlap := {}
@@ -69,9 +70,8 @@ func update(data: Dictionary, rev: int, first: bool) -> void:
 	bodies.clear()
 	by_id.clear()
 	var pts := PackedVector2Array()
-	for line in data.outline:
-		pts.append(mm(line.start))
-		pts.append(mm(line.end))
+	for edge in data.preview3D.edges:
+		for p in edge.points: pts.append(mm(p))
 	for fp in data.footprints:
 		by_id[fp.id] = fp
 		bodies[fp.id] = body(fp)
@@ -82,7 +82,7 @@ func update(data: Dictionary, rev: int, first: bool) -> void:
 		bounds = Rect2(pts[0],Vector2.ZERO)
 		for pt in pts:
 			bounds = bounds.expand(pt)
-		if data.outline.is_empty():
+		if data.preview3D.edges.is_empty():
 			bounds = bounds.grow(5)
 	if first:
 		fit()
@@ -172,8 +172,9 @@ func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		pointer_changed.emit(world(event.position))
-		if not panning and tool=="zone" and not board.is_empty():
-			zones.pointer(event)
+		if not panning and tool in ["zone","edge"] and not board.is_empty():
+			if tool=="zone": zones.pointer(event)
+			else: edges.pointer(event)
 			return
 		if not panning and tool in routing.MODES and not board.is_empty():
 			routing.pointer(event)
@@ -202,8 +203,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		panning = false
-		if tool=="zone":
-			zones.pointer(event)
+		if tool in ["zone","edge"]:
+			if tool=="zone": zones.pointer(event)
+			else: edges.pointer(event)
 			return
 		if tool in routing.MODES:
 			routing.pointer(event)
@@ -244,9 +246,10 @@ func _gui_input(event: InputEvent) -> void:
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
 		return
-	if tool=="zone":
+	if tool in ["zone","edge"]:
 		grab_focus()
-		zones.pointer(event)
+		if tool=="zone": zones.pointer(event)
+		else: edges.pointer(event)
 		return
 	if tool in routing.MODES:
 		grab_focus()
@@ -342,16 +345,7 @@ func _draw() -> void:
 		draw_string(get_theme_default_font(),size/2-Vector2(105,0),"Open a KiCad 9 board   ·   Ctrl+O")
 		return
 	highlight=guides.highlighted_net()
-	for edge in board.outline:
-		var a := screen(mm(edge.start))
-		var b := screen(mm(edge.end))
-		if edge.kind == "gr_rect":
-			var box := Rect2(a,b-a).abs()
-			draw_rect(box,Color("0d4f43"))
-			if layers["Edge.Cuts"]:
-				draw_rect(box,Color("98b6a4"),false,1.5)
-		elif layers["Edge.Cuts"]:
-			draw_line(a,b,Color("e8cb74"),2,true)
+	edges.draw_board()
 	zones.draw_fills()
 	for line in board.segments:
 		if not show_copper(line):
@@ -371,6 +365,7 @@ func _draw() -> void:
 		draw_ruler()
 		routing.draw_overlay()
 		guides.draw_clearance()
+		edges.overlay()
 		zones.draw_outline()
 		draw_drc()
 		return
@@ -407,6 +402,7 @@ func _draw() -> void:
 	draw_ruler()
 	routing.draw_overlay()
 	guides.draw_clearance()
+	edges.overlay()
 	zones.draw_outline()
 	draw_drc()
 

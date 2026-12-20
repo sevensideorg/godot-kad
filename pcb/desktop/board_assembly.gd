@@ -68,6 +68,9 @@ func build(source) -> void:
 	for side in [top,bottom]:
 		main.add_child(side.group)
 		main.add_child(side.legends)
+	for obj in board.mechanical.values():
+		if obj.kind=="hole":
+			hole(View.mm(obj.position)-center,Vector2.ONE*float(obj.diameter)/1e6,0,false)
 	for fp in board.footprints:
 		for pad in fp.pads: add_pad(fp,pad)
 		if view.visible_part(fp):

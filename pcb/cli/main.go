@@ -95,7 +95,7 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
 			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "query":
-			f.StringVar(&itemType, "type", "footprints", "footprints, segments, vias or zones")
+			f.StringVar(&itemType, "type", "footprints", "footprints, segments, vias, zones or mechanical")
 			f.StringVar(&filter, "filter", "", "reference, value, net, layer or ID substring")
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
@@ -127,7 +127,7 @@ func execute(ctx context.Context, args []string) int {
 					ops, _ := val["operations"].([]any)
 					for _, entry := range ops {
 						op, ok := entry.(obj)
-						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone") {
+						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addCutout") {
 							continue
 						}
 						if _, exists := op["id"]; !exists {

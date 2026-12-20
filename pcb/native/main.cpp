@@ -125,11 +125,15 @@ struct Session {
 			if (!state.contains("pours")) {
 				state["pours"] = state["savedPours"] = board->data.at("zoneItems");
 			}
-			if (raw != board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"))) {
-				require(raw == board->render(state.at("placements"), state.at("copper"), state.at("pours")), "board changed outside recovered session", 4);
+			if (!state.contains("mechanical")) {
+				state["mechanical"] = state["savedMechanical"] = board->data.at("mechanical");
+			}
+			if (raw != board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"))) {
+				require(raw == board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical")), "board changed outside recovered session", 4);
 				state["saved"] = state.at("placements");
 				state["savedCopper"] = state.at("copper");
 				state["savedPours"] = state.at("pours");
+				state["savedMechanical"] = state.at("mechanical");
 			}
 		} else {
 			board = std::make_unique<Board>(raw);
@@ -138,16 +142,24 @@ struct Session {
 				initial[fp["id"].get<string>()] = pose(fp);
 			}
 			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "placements", initial },
+				{ "mechanical", board->data.at("mechanical") }, { "savedMechanical", board->data.at("mechanical") },
 				{ "pours", board->data.at("zoneItems") }, { "savedPours", board->data.at("zoneItems") },
 				{ "copper", Json::object() }, { "savedCopper", Json::object() }, { "history", Json::array() }, { "cursor", 0 }, { "applied", Json::object() } };
 		}
 	}
 	int revision() const { return state.at("revision").get<int>(); }
-	bool dirty() const { return state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
+	bool dirty() const { return state.at("mechanical") != state.at("savedMechanical") || state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
 
 	void write_change(Json &next, const Json &c, bool undo = false) const {
 		string id = c.at("id");
-		if (c.contains("afterZone")) {
+		if (c.contains("afterMechanical")) {
+			const auto &item = c.at(undo ? "beforeMechanical" : "afterMechanical");
+			if (item.is_null()) {
+				next["mechanical"].erase(id);
+			} else {
+				next["mechanical"][id] = item;
+			}
+		} else if (c.contains("afterZone")) {
 			const auto &item = c.at(undo ? "beforeZone" : "afterZone");
 			if (item.is_null()) {
 				next["pours"].erase(id);
@@ -185,11 +197,28 @@ struct Session {
 			{ "undo", cursor > 0 ? entries.at(cursor - 1).at("transaction") : Json(nullptr) },
 			{ "redo", cursor < entries.size() ? entries.at(cursor).at("transaction") : Json(nullptr) } };
 	}
+	Json projected, projected_edges, projected_outline;
 	Json inspect(const Json &req) {
 		if (req.value("since", -1) == revision() && req.value("dirty", !dirty()) == dirty()) {
 			return { { "unchanged", true } };
 		}
 		auto data = board->data;
+		const auto &items = state.at("mechanical");
+		if (items != data.at("mechanical")) {
+			if (projected != items) {
+				// Use the same KiCad primitives for live 2D/3D display and save.
+				Patches patches;
+				board->mechanics.render(patches, data.at("mechanical"), items, board->copper.insertion);
+				auto result = Board(patches.apply(board->source)).data;
+				require(result.at("mechanical") == items, "Mechanical preview failed round trip");
+				projected_edges = result.at("preview3D").at("edges");
+				projected_outline = result.at("outline");
+				projected = items;
+			}
+			data["mechanical"] = items;
+			data["preview3D"]["edges"] = projected_edges;
+			data["outline"] = projected_outline;
+		}
 		for (auto &fp : data["footprints"]) {
 			fp = materialize(fp, state.at("placements").at(fp.at("id").get<string>()));
 		}
@@ -214,13 +243,18 @@ struct Session {
 		require(ops.is_array() && !ops.empty() && ops.size() <= 1000, "expected 1..1000 operations", 2);
 		Json changes = Json::array();
 		Json affected = Json::object();
+		Json items = state.at("mechanical");
 		for (const auto &request : ops) {
 			auto targets = expand_arrangement(request, *board, state.at("placements"));
 			require(affected.size() + targets.size() <= 1000, "at most 1000 targets per batch", 2);
 			for (const auto &op : targets) {
-				auto ref = op.at("id").get<string>();
+				auto ref = op.at("op") == "setOutline" ? string("outline") : op.at("id").get<string>();
 				require(!affected.contains(ref), "duplicate target", 2);
 				affected[ref] = true;
+				if (mechanical::Store::accepts(op.at("op"))) {
+					changes.push_back(board->mechanics.edit(op, items));
+					continue;
+				}
 				if (zones::Store::accepts(op.at("op"))) {
 					changes.push_back(board->pours.edit(op, state.at("pours"), board->copper, state.at("copper")));
 					continue;
@@ -244,6 +278,41 @@ struct Session {
 			}
 		}
 		require(!changes.empty(), "empty transaction", 2);
+		if (items != state.at("mechanical")) {
+			mechanical::validate(items);
+		}
+		if (!items.empty() && board->mechanics.enabled) {
+			std::set<string> ids;
+			auto claim = [&](string key, bool original) {
+				if (key.empty()) {
+					return;
+				}
+				require(ids.insert(key).second && (original || !board->copper.uuids.contains(key)) &&
+								!state.at("copper").contains(key) && !state.at("pours").contains(key),
+						"Mechanical UUID already used");
+			};
+			for (auto &[id, item] : items.items()) {
+				if (id == "outline") {
+					for (auto &key : item.at("ids")) {
+						bool original = false;
+						if (board->data.at("mechanical").contains(id)) {
+							const auto &old = board->data.at("mechanical").at(id).at("ids");
+							original = std::find(old.begin(), old.end(), key) != old.end();
+						}
+						claim(key, original);
+					}
+				} else {
+					bool original = board->data.at("mechanical").contains(id);
+					claim(id, original);
+					if (item.at("kind") == "hole") {
+						claim(mechanical::sibling(id, 1), original);
+					}
+				}
+			}
+			for (auto &c : changes) {
+				require(c.contains("afterMechanical") || !ids.contains(c.at("id").get<string>()), "UUID belongs to a mechanical item");
+			}
+		}
 		Json checks = { "id", "lock", "supportedSubset", "coordinateRange" };
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) { return c.contains("afterCopper"); })) {
 			routing::check(*board, state, changes);
@@ -307,7 +376,7 @@ struct Session {
 	Json refill(const Json &req) {
 		require(req.at("revision") == revision() && req.at("boardId") == key, "Board changed during refill", 4);
 		require(board->pours.enabled && !state.at("pours").empty(), "No editable zones");
-		require(load(path) == board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours")), "Board modified externally", 4);
+		require(load(path) == board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical")), "Board modified externally", 4);
 		const auto &bytes = req.at("source").get_ref<const string &>();
 		auto root = Parser(bytes).parse();
 		std::set<string> seen;
@@ -347,10 +416,10 @@ struct Session {
 		}
 		if (command == "snapshot") {
 			require(!req.contains("revision") || req.at("revision") == revision(), "stale snapshot request", 4);
-			require(load(path) == board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours")), "board modified externally", 4);
+			require(load(path) == board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical")), "board modified externally", 4);
 			return { { "gerberLayers", board->data.at("gerberLayers") }, { "zones", state.at("pours").size() },
 				{ "zonesEnabled", board->pours.enabled }, { "zoneFillRequired", zones::pending(state.at("pours")) },
-				{ "source", board->render(state.at("placements"), state.at("copper"), state.at("pours")) }, { "boardId", key }, { "dirty", dirty() } };
+				{ "source", board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical")) }, { "boardId", key }, { "dirty", dirty() } };
 		}
 		if (command == "guides") {
 			require(req.at("revision") == revision(), "stale routing preview", 4);
@@ -371,7 +440,7 @@ struct Session {
 			if (type == "zones") {
 				type = "zoneItems";
 			}
-			require(type == "footprints" || type == "segments" || type == "vias" || type == "zoneItems", "expected footprints, segments, vias or zones", 2);
+			require(type == "footprints" || type == "segments" || type == "vias" || type == "zoneItems" || type == "mechanical", "expected footprints, segments, vias, zones or mechanical", 2);
 			auto all = inspect(Json::object()).at(type);
 			string filter = req.value("filter", "");
 			int offset = req.value("offset", 0), limit = req.value("limit", 100);
@@ -421,13 +490,13 @@ struct Session {
 			return history();
 		}
 		if (command == "save") {
-			auto expected = board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"));
+			auto expected = board->render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"));
 			require(load(path) == expected, "external file modification; save refused", 4);
 			if (dirty()) {
-				auto bytes = board->render(state.at("placements"), state.at("copper"), state.at("pours"));
+				auto bytes = board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"));
 				auto check = Board(bytes).data;
 				auto current = inspect(Json::object());
-				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems" }) {
+				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical" }) {
 					require(check.at(field) == current.at(field), string("round trip failed: ") + field);
 				}
 				replace_file(path, bytes, &expected);
@@ -435,6 +504,7 @@ struct Session {
 				next["saved"] = state.at("placements");
 				next["savedCopper"] = state.at("copper");
 				next["savedPours"] = state.at("pours");
+				next["savedMechanical"] = state.at("mechanical");
 				publish(std::move(next));
 			}
 			return { { "saved", true } };
@@ -464,7 +534,7 @@ Json dispatch(const Json &req) {
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
+				{ "operations", { "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

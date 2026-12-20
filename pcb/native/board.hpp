@@ -1,5 +1,5 @@
 #pragma once
-#include "zones.hpp"
+#include "mechanical.hpp"
 #include "preview.hpp"
 
 #include <set>
@@ -9,6 +9,7 @@ struct Board {
 	Json data;
 	Copper copper;
 	zones::Store pours;
+	mechanical::Store mechanics;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
@@ -36,6 +37,7 @@ struct Board {
 		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;
 		pours.init(root, copper, data);
+		mechanics.init(root, copper, data);
 		const bool zones = root.find("zone") && !pours.enabled;
 		if (zones) {
 			copper.enabled = false;
@@ -52,6 +54,7 @@ struct Board {
 			if (kind == "footprint") {
 				const auto &pos = e.get("at");
 				auto id = e.value("uuid");
+				if (data.at("mechanical").contains(id) && e.at(1) == "PCBStudio:NPTH") continue;
 				require(!id.empty() && !footprints.contains(id), "missing or duplicate footprint UUID");
 				auto center = xy(pos);
 				indices[id] = data["footprints"].size();
@@ -140,7 +143,7 @@ struct Board {
 		require(indices.contains(id), "unknown footprint UUID");
 		return data.at("footprints").at(indices.at(id));
 	}
-	string render(const Json &placements, const Json &edits, const Json &items) const {
+	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical) const {
 		Patches patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
@@ -149,6 +152,7 @@ struct Board {
 		}
 		copper.render(patches, edits);
 		pours.render(patches, source, data.at("zoneItems"), items, copper.insertion);
+		mechanics.render(patches, data.at("mechanical"), mechanical, copper.insertion);
 		return patches.apply(source);
 	}
 };

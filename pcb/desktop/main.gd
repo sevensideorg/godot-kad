@@ -12,6 +12,7 @@ var layer_checks := {}
 var net_filter := CheckBox.new()
 var view := View.new()
 var spatial := preload("res://preview_3d.gd").new()
+var edges := preload("res://edge_editor.gd").new()
 var zones := preload("res://zones.gd").new()
 var routing_submitted := false
 var guides := preload("res://routing_guides.gd").new()
@@ -56,7 +57,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -142,6 +143,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
 func _ready() -> void:
+	view.edges=edges
 	view.zones=zones
 	view.routing=routing
 	view.guides=guides
@@ -308,11 +310,12 @@ func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("GridToggle"))
 	var bar := HBoxContainer.new()
 	add(box,bar)
-	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone"}
+	bar.add_theme_constant_override("separation",2)
+	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone","edge":"Edge"}
 	for t in glyphs:
 		if t=="route":
 			add(bar,VSeparator.new())
-		var caption: String = t.capitalize() if t in ["move","route","via","copper","zone"] else ""
+		var caption: String = t.capitalize() if t in ["route","via","copper","zone","edge"] else ""
 		var b := button(bar,caption,glyphs[t],set_tool.bind(t))
 		b.toggle_mode = true
 		tools[t] = b
@@ -374,6 +377,8 @@ func build_inspector(tabs: TabContainer) -> void:
 	add(panels,routing,true,true)
 	add(panels,zones,true,true)
 	zones.setup(self)
+	add(panels,edges,true,true)
+	edges.setup(self)
 	add(panels,props,true,true)
 	add(props,selection_label,true)
 	selection_label.clip_text = true
@@ -485,8 +490,9 @@ func set_tool(t: String) -> void:
 	if routing.is_inside_tree():
 		routing.enter(t)
 		zones.enter(t=="zone")
-		props.visible=not routing.visible and not zones.visible
-		if routing.visible or zones.visible:
+		edges.enter(t=="edge")
+		props.visible=not routing.visible and not zones.visible and not edges.visible
+		if routing.visible or zones.visible or edges.visible:
 			set_selection([])
 			docks.focus("Inspector")
 			view.grab_focus()
@@ -510,6 +516,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			spatial.fit()
 			return
 		if not view.is_visible_in_tree() and event.keycode!=KEY_ESCAPE: return
+	if edges.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if edges.key(event.keycode): return
 	if zones.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if zones.key(event.keycode): return
 	if routing.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
@@ -570,7 +578,7 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
@@ -589,6 +597,7 @@ func open_board(path: String) -> void:
 	layout_waiting = false
 	set_tool("move")
 	zones.reset()
+	edges.reset()
 	board_path = path
 	current={}
 	revision = -1
@@ -637,7 +646,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 		layout_request = ""
 		layout_plan = resolved
 		for change in response.data.changes:
-			if change.has("afterZone"): continue
+			if change.has("afterZone") or change.has("afterMechanical"): continue
 			view.proposed[change.id]=change.afterPose
 		arrange.show_preview(view.proposed.size(),response.data.warnings)
 		for warning in response.data.warnings:
@@ -647,7 +656,12 @@ func on_reply(command: String, response: Dictionary) -> void:
 		report("Preview   ·   Apply to commit or Esc to cancel. Check clearances before saving.")
 		return
 	if not response.ok:
-		if command in ["plan","apply"]: zones.pending=""
+		if command in ["plan","apply"]:
+			zones.pending=""
+			if edges.pending!="":
+				edges.pending=""
+				edges.controls()
+				edges.help.text=str(response.errors[0].message)
 		report(str(response.errors[0].message))
 		if command=="inspect":
 			client.close()
@@ -675,6 +689,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			routing.refresh(first)
 			guides.refresh()
 			zones.refresh(first)
+			edges.refresh(first)
 			routing_submitted=false
 			if first:
 				rebuild_tree()
@@ -709,8 +724,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 				view.proposed.clear()
 				routing.preview.clear()
 				zones.preview.clear()
+				edges.preview.clear()
 			if first:
-				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper      %s   Zone" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone)])
+				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -722,6 +738,11 @@ func on_reply(command: String, response: Dictionary) -> void:
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
+				if change.has("afterMechanical"):
+					edges.preview.append(change)
+					review.add_text("%s   %s   %s\n" % [change.op,change.ref,change.id])
+					view.queue_redraw()
+					continue
 				if change.has("afterZone"):
 					zones.preview.append(change)
 					var z=change.beforeZone if change.afterZone==null else change.afterZone
@@ -838,7 +859,7 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
-	if (routing.visible or zones.visible) and not ids.is_empty():
+	if (routing.visible or zones.visible or edges.visible) and not ids.is_empty():
 		set_tool("move")
 	cancel_placement_preview()
 	view.cancel()
@@ -1070,6 +1091,9 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if edges.changed:
+		report("Finish the outline draft before saving.")
+		return
 	if zones.changed or zones.busy or not zones.scheduled.is_empty():
 		report("Finish the zone draft or wait for refill before saving.")
 		return
@@ -1083,6 +1107,7 @@ func save() -> void:
 		report("Session busy. Save was not submitted.")
 
 func clear_plan() -> void:
+	edges.preview.clear()
 	zones.preview.clear()
 	routing.preview.clear()
 	view.queue_redraw()
@@ -1174,6 +1199,11 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--edge-preview"):
+		docks.focus("Scene")
+		docks.focus("Project")
+		set_tool("edge")
+		guides.toggle.button_pressed=false
 	if OS.get_cmdline_user_args().has("--zones-preview"):
 		docks.focus("Scene")
 		docks.focus("Project")

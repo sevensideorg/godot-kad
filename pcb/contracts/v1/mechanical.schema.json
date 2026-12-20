@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio board outline and mechanical openings",
+  "type": "object",
+  "required": ["baseRevision", "operations"],
+  "additionalProperties": false,
+  "properties": {
+    "baseRevision": {"type": "integer", "minimum": 0},
+    "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "transaction": {"type": "string", "minLength": 1, "maxLength": 128},
+    "operations": {
+      "type": "array", "minItems": 1, "maxItems": 1000,
+      "description": "Use distinct targets. The CLI assigns omitted add IDs during planning. Coordinates are [x, y].",
+      "items": {"oneOf": [{"$ref": "#/$defs/outline"}, {"$ref": "#/$defs/hole"}, {"$ref": "#/$defs/cutout"}, {"$ref": "#/$defs/remove"}]}
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+      "not": {"const": "00000000-0000-0000-0000-000000000000"}
+    },
+    "length": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
+    "dimension": {
+      "allOf": [{"$ref": "#/$defs/length"}, {"pattern": "^[0-9]", "not": {"pattern": "^0+([.]0+)?(mm|nm)$"}}]
+    },
+    "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/length"}},
+    "radius": {"allOf": [{"$ref": "#/$defs/length"}, {"pattern": "^[0-9]"}]},
+    "outline": {
+      "type": "object", "required": ["op", "points"], "additionalProperties": false,
+      "properties": {
+        "op": {"const": "setOutline"},
+        "id": {"$ref": "#/$defs/id", "description": "Seed UUID for new edge segments. Omit when planning."},
+        "points": {
+          "type": "array", "minItems": 3, "maxItems": 256, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/point"},
+          "description": "One simple contour. The final edge closes automatically."
+        },
+        "radius": {"$ref": "#/$defs/radius"},
+        "radii": {
+          "type": "array", "minItems": 3, "maxItems": 256, "items": {"$ref": "#/$defs/radius"},
+          "description": "One radius per point. Rounding requires an axis-aligned right angle."
+        }
+      },
+      "not": {"required": ["radius", "radii"]}
+    },
+    "hole": {
+      "type": "object", "required": ["op"], "additionalProperties": false,
+      "properties": {
+        "op": {"enum": ["addHole", "updateHole"]}, "id": {"$ref": "#/$defs/id"},
+        "position": {"$ref": "#/$defs/point", "description": "Center of the non-plated drill."},
+        "diameter": {"$ref": "#/$defs/dimension"}
+      },
+      "if": {"properties": {"op": {"const": "addHole"}}},
+      "then": {"required": ["position", "diameter"]},
+      "else": {"required": ["id"], "minProperties": 3}
+    },
+    "cutout": {
+      "type": "object", "required": ["op"], "additionalProperties": false,
+      "properties": {
+        "op": {"enum": ["addCutout", "updateCutout"]}, "id": {"$ref": "#/$defs/id"},
+        "position": {"$ref": "#/$defs/point", "description": "Top left corner of the opening."},
+        "size": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/dimension"}}
+      },
+      "if": {"properties": {"op": {"const": "addCutout"}}},
+      "then": {"required": ["position", "size"]},
+      "else": {"required": ["id"], "minProperties": 3}
+    },
+    "remove": {
+      "type": "object", "required": ["op", "id"], "additionalProperties": false,
+      "properties": {"op": {"enum": ["deleteHole", "deleteCutout"]}, "id": {"$ref": "#/$defs/id"}}
+    }
+  }
+}

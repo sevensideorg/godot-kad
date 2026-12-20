@@ -16,6 +16,7 @@ pcb query --board $board --type segments --limit 20 --json
 pcb query --board $board --type vias --limit 20 --json
 pcb query --board $board --type zones --limit 20 --json
 pcb query --board $board --type mechanical --json
+pcb query --board $board --type silk --json
 pcb drc --board $board --engine internal --clearance 0.2mm --json
 pcb drc --board $board --engine kicad --json
 pcb plan --board $board --input $edits --output $plan --json
@@ -57,6 +58,22 @@ For the 3D view, inspect returns data.preview3D with thickness (nullable), board
 KiCad mode requires kicad-cli 9. Read [verification](verification.md) for prerequisites and report comparison. Use a new output path. The plan file is the object under data.plan. Inspect it before applying. To undo or redo, run `pcb undo --board $board --transaction $target --revision $revision --json` or the corresponding redo command. Take the target from data.undo or data.redo of a fresh history result.
 
 The envelope contains apiVersion, ok, revision, data, errors. Exit codes are 0 success, 1 internal, 2 arguments, 3 dependencies or I/O, 4 conflict, 5 validation, 124 timeout and 130 interrupted. Use --timeout 15s to adjust a request deadline. A timeout does not imply rollback.
+
+## Silkscreen
+
+Use `query --type silk` for board drawings and `query --type footprints` for reference labels. Check `editable` and the footprint's `movable` and `reference.visible` flags. The CLI supplies IDs for additions. Use the current revision.
+
+```json
+{
+  "baseRevision": 0,
+  "operations": [
+    {"op":"addSilk","kind":"text","text":"REV A","layer":"B.SilkS","position":["12mm","6mm"],"height":"1.2mm","width":"0.18mm","angle":"90"},
+    {"op":"addSilk","kind":"circle","layer":"F.SilkS","position":["8mm","6mm"],"end":["8.4mm","6mm"],"width":"0.1mm","filled":true}
+  ]
+}
+```
+
+Use `position` and `end` for a line, opposite rectangle corners or a circle's center and rim. For `poly`, give 3–1024 distinct `points` without repeating the first. Back text is mirrored automatically. Use `updateSilk` with an ID and changed fields, or `deleteSilk` with only the ID. To reposition a reference, use `moveReference` with a footprint ID and `local` in the footprint's current axes, for example `["0mm","-3mm"]`. Returned distances are integer nm strings.
 
 ## Outlines, cutouts and mounting holes
 

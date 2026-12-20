@@ -47,6 +47,22 @@ inline Json materialize(const Json &source, const Json &placement) {
 	Json fp = source;
 	fp.update(placement);
 	Transform t{ angle(source.at("angle")), angle(fp.at("angle")), source.at("layer") != fp.at("layer") };
+	if (fp.contains("reference")) {
+		auto &ref = fp["reference"];
+		if (t.mirror || t.old_angle != t.new_angle) {
+			Angle a = norm(t.absolute(angle(ref.at("angle"))) + (t.mirror ? turn / 2 : 0));
+			ref["angle"] = degrees(ref.at("upright") == true ? a % (turn / 2) : a);
+		}
+		if (t.mirror) {
+			auto &y = ref["local"][1];
+			y = std::to_string(-nm(y.get<string>() + "nm"));
+			ref["layer"] = flip_layer(ref.at("layer"));
+		}
+		if (placement.contains("referenceLocal")) {
+			ref["local"] = placement.at("referenceLocal");
+		}
+		fp.erase("referenceLocal");
+	}
 	for (auto &pad : fp["pads"]) {
 		pad["angle"] = degrees(t.absolute(angle(pad.at("angle"))));
 		if (t.mirror) {
@@ -110,6 +126,10 @@ inline Json transform_pose(const Json &op, const Json &before, const Json &poses
 		require(fp.at("flippable") == true, "unsupported flip geometry");
 		result["layer"] = flip_layer(before.at("layer"));
 		result["angle"] = degrees(turn / 2 - a);
+		if (result.contains("referenceLocal")) {
+			auto &v = result["referenceLocal"][1];
+			v = std::to_string(-read(v));
+		}
 		x = 2 * px - x;
 	} else {
 		throw Error(2, "unknown operation");
@@ -217,6 +237,17 @@ struct Patches {
 			}
 		}
 		Transform t{ at_angle(at), angle(p.at("angle")), e.value("layer") != p.at("layer").get<std::string>() };
+		if (p.contains("referenceLocal")) {
+			for (auto &item : e.children) {
+				if (item.at(0) != "property" || item.at(1) != "Reference") {
+					continue;
+				}
+				auto &loc = item.get("at");
+				for (int i = 0; i < 2; ++i) {
+					set(loc.atoms[i + 1], mm(nm(p.at("referenceLocal")[i].get<string>() + "nm")));
+				}
+			}
+		}
 		if (!t.mirror && t.old_angle == t.new_angle) {
 			return;
 		}
@@ -242,7 +273,9 @@ struct Patches {
 					layers(part);
 				}
 				if (key == "at" || key == "start" || key == "mid" || key == "end" || key == "center") {
-					mirror_xy(part);
+					if (!(kind == "property" && item.at(1) == "Reference" && p.contains("referenceLocal"))) {
+						mirror_xy(part);
+					}
 				}
 				if (key == "pts") {
 					for (auto &pt : part.children) {

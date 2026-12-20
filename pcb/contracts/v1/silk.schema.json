@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio silkscreen operations",
+  "type": "object",
+  "required": ["baseRevision", "operations"],
+  "additionalProperties": false,
+  "properties": {
+    "baseRevision": {"type": "integer", "minimum": 0},
+    "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "transaction": {"type": "string", "minLength": 1, "maxLength": 128},
+    "operations": {
+      "type": "array", "minItems": 1, "maxItems": 1000,
+      "items": {"$ref": "#/$defs/operation"}
+    }
+  },
+  "$defs": {
+    "length": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
+    "dimension": {
+      "$ref": "#/$defs/length",
+      "pattern": "^[0-9]",
+      "not": {"pattern": "^0+([.]0+)?(mm|nm)$"}
+    },
+    "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/length"}},
+    "operation": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["addSilk", "updateSilk", "deleteSilk", "moveReference"]},
+        "id": {
+          "type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "not": {"const": "00000000-0000-0000-0000-000000000000"}
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {"op": {"const": "moveReference"}, "local": {"$ref": "#/$defs/point"}},
+          "required": ["id", "local"]
+        },
+        {"properties": {"op": {"const": "deleteSilk"}}, "required": ["id"]},
+        {
+          "properties": {
+            "op": {"enum": ["addSilk", "updateSilk"]},
+            "layer": {"enum": ["F.SilkS", "B.SilkS"]},
+            "width": {"$ref": "#/$defs/dimension"}
+          },
+          "if": {"properties": {"op": {"const": "addSilk"}}},
+          "then": {
+            "required": ["kind", "layer", "width"],
+            "oneOf": [
+              {
+                "properties": {"kind": {"const": "text"}},
+                "$ref": "#/$defs/text", "required": ["position", "text", "height"]
+              },
+              {
+                "properties": {"kind": {"const": "line"}},
+                "$ref": "#/$defs/ends", "required": ["position", "end"]
+              },
+              {
+                "properties": {"kind": {"enum": ["rect", "circle"]}, "filled": {"type": "boolean"}},
+                "$ref": "#/$defs/ends", "required": ["position", "end"]
+              },
+              {
+                "properties": {"kind": {"const": "poly"}},
+                "$ref": "#/$defs/polygon", "required": ["points"]
+              }
+            ]
+          },
+          "else": {
+            "required": ["id"], "minProperties": 3,
+            "description": "Only properties of the existing kind can change.",
+            "anyOf": [
+              {"$ref": "#/$defs/text"},
+              {"$ref": "#/$defs/ends", "properties": {"filled": {"type": "boolean"}}},
+              {"$ref": "#/$defs/polygon"}
+            ]
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "text": {
+      "properties": {
+        "position": {"$ref": "#/$defs/point"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\x00-\\x1f\\x7f]+$", "description": "Single line, up to 1024 UTF-8 bytes."},
+        "height": {"$ref": "#/$defs/dimension"},
+        "angle": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,6}0*)?$"}
+      }
+    },
+    "ends": {
+      "properties": {"position": {"$ref": "#/$defs/point"}, "end": {"$ref": "#/$defs/point"}}
+    },
+    "polygon": {
+      "properties": {
+        "points": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 3, "maxItems": 1024},
+        "filled": {"type": "boolean"}
+      }
+    }
+  }
+}

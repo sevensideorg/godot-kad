@@ -92,7 +92,7 @@ struct Session {
 	string saved_bytes() const {
 		auto &members = state.at("savedMembers");
 		auto old = members == state.at("members") && state.at("netEdits") == state.at("savedNetEdits") ? nullptr : netlist::build(state, members, state.at("savedNetEdits"));
-		return (old ? *old : *board).render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"));
+		return (old ? *old : *board).render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"), state.at("savedSilk"));
 	}
 	Session(const string &file, const string &id) :
 			path(std::u8string(file.begin(), file.end())), checkpoint(id + ".json"), key(id) {
@@ -140,14 +140,18 @@ struct Session {
 			if (!state.contains("mechanical")) {
 				state["mechanical"] = state["savedMechanical"] = board->data.at("mechanical");
 			}
+			if (!state.contains("silk")) {
+				state["silk"] = state["savedSilk"] = board->data.at("silk");
+			}
 			if (raw != saved_bytes()) {
-				require(raw == board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical")), "board changed outside recovered session", 4);
+				require(raw == board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"), state.at("silk")), "board changed outside recovered session", 4);
 				state["saved"] = state.at("placements");
 				state["savedMembers"] = state.at("members");
 				state["savedNetEdits"] = state.at("netEdits");
 				state["savedCopper"] = state.at("copper");
 				state["savedPours"] = state.at("pours");
 				state["savedMechanical"] = state.at("mechanical");
+				state["savedSilk"] = state.at("silk");
 			}
 		} else {
 			board = std::make_unique<Board>(raw);
@@ -158,13 +162,14 @@ struct Session {
 			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "placements", initial },
 				{ "netEdits", Json::object() }, { "savedNetEdits", Json::object() },
 				{ "members", Json::object() }, { "savedMembers", Json::object() },
+				{ "silk", board->data.at("silk") }, { "savedSilk", board->data.at("silk") },
 				{ "mechanical", board->data.at("mechanical") }, { "savedMechanical", board->data.at("mechanical") },
 				{ "pours", board->data.at("zoneItems") }, { "savedPours", board->data.at("zoneItems") },
 				{ "copper", Json::object() }, { "savedCopper", Json::object() }, { "history", Json::array() }, { "cursor", 0 }, { "applied", Json::object() } };
 		}
 	}
 	int revision() const { return state.at("revision").get<int>(); }
-	bool dirty() const { return state.at("netEdits") != state.at("savedNetEdits") || state.at("members") != state.at("savedMembers") || state.at("mechanical") != state.at("savedMechanical") || state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
+	bool dirty() const { return state.at("silk") != state.at("savedSilk") || state.at("netEdits") != state.at("savedNetEdits") || state.at("members") != state.at("savedMembers") || state.at("mechanical") != state.at("savedMechanical") || state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
 
 	void write_change(Json &next, const Json &c, bool undo = false) const {
 		string id = c.at("id");
@@ -185,7 +190,14 @@ struct Session {
 			if (fp.is_null()) {
 				next["placements"].erase(id);
 			} else {
-				next["placements"][id] = pose(fp);
+				next["placements"][id] = c.value(undo ? "beforePose" : "afterPose", pose(fp));
+			}
+		} else if (c.contains("afterSilk")) {
+			auto &item = c.at(undo ? "beforeSilk" : "afterSilk");
+			if (item.is_null()) {
+				next["silk"].erase(id);
+			} else {
+				next["silk"][id] = item;
 			}
 		} else if (c.contains("afterMechanical")) {
 			const auto &item = c.at(undo ? "beforeMechanical" : "afterMechanical");
@@ -271,6 +283,11 @@ struct Session {
 		}
 		board->copper.inspect(data, state.at("copper"));
 		data["zoneItems"] = state.at("pours");
+		data["silk"] = state.at("silk");
+		for (auto &name : board->legends.missing_layers(state.at("silk"), state.at("placements"))) {
+			data["layers"].push_back(name);
+		}
+		data["gerberLayers"] = board->legends.gerbers(data.at("gerberLayers"), state.at("silk"), state.at("placements"));
 		data["zones"] = state.at("pours").size();
 		data["zoneFillRequired"] = zones::pending(state.at("pours"));
 		data["netUsage"] = netlist::usage(*board, data);
@@ -307,6 +324,15 @@ struct Session {
 				auto ref = op.at("op") == "setOutline" ? string("outline") : op.at("id").get<string>();
 				require(!affected.contains(ref), "duplicate target", 2);
 				affected[ref] = true;
+				if (silk::Store::accepts(op.at("op"))) {
+					require(board->data.at("silkEnabled") == true, "Cannot edit silkscreen on grouped boards");
+					auto change = silk::Store::edit(op, state, board->copper);
+					if (change.at("beforeSilk") != change.at("afterSilk")) {
+						changes.push_back(std::move(change));
+					}
+					continue;
+				}
+				require(!state.at("silk").contains(ref), "UUID belongs to silk");
 				if (parts::accepts(op.at("op"))) {
 					if (!part_batch) {
 						for (auto &fp : board->data.at("footprints")) {
@@ -316,6 +342,7 @@ struct Session {
 					}
 					auto change = parts::edit(*board, state, op, refs);
 					if (change.at("op") == "deleteFootprint") {
+						change["beforePose"] = state.at("placements").at(ref);
 						for (auto &pad : change.at("beforeFootprint").at("pads")) {
 							string key = pad.at("id");
 							if (valid_uuid(key) && state.at("netEdits").contains(key)) {
@@ -345,12 +372,34 @@ struct Session {
 				}
 				auto &fp = board->original(ref);
 				const auto &before = state.at("placements").at(ref);
-				Json after = transform_pose(op, before, state.at("placements"), fp);
+				Json after;
+				if (op.at("op") == "moveReference") {
+					require(op.size() == 3 && op.contains("local"), "Expected footprint ID and local position", 2);
+					auto part = materialize(fp, before);
+					require(part.at("movable") == true && part.contains("reference") && part.at("reference").at("visible") == true, "Locked or unavailable silkscreen reference");
+					auto local = Copper::point(op.at("local"));
+					if (local == part.at("reference").at("local")) {
+						continue;
+					}
+					after = before;
+					after["referenceLocal"] = local;
+					auto base = after;
+					base.erase("referenceLocal");
+					if (materialize(fp, base).at("reference").at("local") == local) {
+						after = base;
+					}
+				} else {
+					after = transform_pose(op, before, state.at("placements"), fp);
+				}
 				if (before == after) {
 					continue;
 				}
 				changes.push_back({ { "op", request.at("op") }, { "id", ref }, { "ref", fp.at("ref") },
 						{ "before", before.at("position") }, { "after", after.at("position") }, { "beforePose", before }, { "afterPose", after } });
+				if (op.at("op") == "moveReference") {
+					changes.back()["beforeLocal"] = materialize(fp, before).at("reference").at("local");
+					changes.back()["afterLocal"] = materialize(fp, after).at("reference").at("local");
+				}
 			}
 		}
 		require(!changes.empty(), "empty transaction", 2);
@@ -362,7 +411,7 @@ struct Session {
 				if (board->copper.uuids.contains(key) && count <= board->copper.uuids.at(key)) {
 					continue;
 				}
-				require(count == 1 && !state.at("copper").contains(key) && !state.at("pours").contains(key), "Part or pad UUID collision");
+				require(count == 1 && !state.at("silk").contains(key) && !state.at("copper").contains(key) && !state.at("pours").contains(key), "Part or pad UUID collision");
 				require(!affected.contains(key) || members.contains(key), "Part UUID conflicts with another target");
 			}
 		}
@@ -377,7 +426,7 @@ struct Session {
 					return;
 				}
 				require(ids.insert(key).second && (original || !result.copper.uuids.contains(key)) &&
-								!state.at("copper").contains(key) && !state.at("pours").contains(key),
+								!state.at("silk").contains(key) && !state.at("copper").contains(key) && !state.at("pours").contains(key),
 						"Mechanical UUID already used");
 			};
 			for (auto &[id, item] : items.items()) {
@@ -410,7 +459,7 @@ struct Session {
 		}
 		// A single change can affect other pours, even on the opposite side
 		// through a via. Invalidate them in the same undoable transaction.
-		if (std::any_of(changes.begin(), changes.end(), [](auto &c) { return c.at("op") != "lock" && c.at("op") != "unlock" && c.at("op") != "addNet" && c.at("op") != "renameNet" && c.at("op") != "deleteNet"; })) {
+		if (std::any_of(changes.begin(), changes.end(), [](auto &c) { return !c.contains("afterSilk") && c.at("op") != "moveReference" && c.at("op") != "lock" && c.at("op") != "unlock" && c.at("op") != "addNet" && c.at("op") != "renameNet" && c.at("op") != "deleteNet"; })) {
 			for (auto &[id, item] : state.at("pours").items()) {
 				if (!affected.contains(id) && item.at("editable") == true && item.at("filled") == true) {
 					auto cleared = item;
@@ -506,9 +555,9 @@ struct Session {
 		if (command == "snapshot") {
 			require(!req.contains("revision") || req.at("revision") == revision(), "stale snapshot request", 4);
 			require(load(path) == saved_bytes(), "board modified externally", 4);
-			return { { "gerberLayers", board->data.at("gerberLayers") }, { "zones", state.at("pours").size() },
+			return { { "gerberLayers", board->legends.gerbers(board->data.at("gerberLayers"), state.at("silk"), state.at("placements")) }, { "zones", state.at("pours").size() },
 				{ "zonesEnabled", board->pours.enabled }, { "zoneFillRequired", zones::pending(state.at("pours")) },
-				{ "source", board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical")) }, { "boardId", key }, { "dirty", dirty() } };
+				{ "source", board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"), state.at("silk")) }, { "boardId", key }, { "dirty", dirty() } };
 		}
 		if (command == "guides") {
 			require(req.at("revision") == revision(), "stale routing preview", 4);
@@ -529,7 +578,7 @@ struct Session {
 			if (type == "zones") {
 				type = "zoneItems";
 			}
-			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "mechanical", "expected footprints, pads, nets, segments, vias, zones or mechanical", 2);
+			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "silk" || type == "mechanical", "expected footprints, pads, nets, segments, vias, zones, mechanical or silk", 2);
 			auto data = inspect(Json::object());
 			Json all;
 			if (type == "pads") {
@@ -557,7 +606,7 @@ struct Session {
 			int total = 0;
 			Json items = Json::array();
 			for (auto &fp : all) {
-				if ((fp.value("ref", "") + (type == "pads" ? "." + fp.value("number", "") : "") + " " + fp.value("name", "") + " " + fp.value("value", "") + " " + fp.value("package", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
+				if (((type == "silk" ? fp.value("text", "") + " " + fp.value("kind", "") + " " : "") + fp.value("ref", "") + (type == "pads" ? "." + fp.value("number", "") : "") + " " + fp.value("name", "") + " " + fp.value("value", "") + " " + fp.value("package", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
 					continue;
 				}
 				if (total++ >= offset && int(items.size()) < limit) {
@@ -602,10 +651,10 @@ struct Session {
 			auto expected = saved_bytes();
 			require(load(path) == expected, "external file modification; save refused", 4);
 			if (dirty()) {
-				auto bytes = board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"));
+				auto bytes = board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical"), state.at("silk"));
 				auto check = Board(bytes).data;
 				auto current = inspect(Json::object());
-				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical" }) {
+				for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical", "silk" }) {
 					require(check.at(field) == current.at(field), string("round trip failed: ") + field);
 				}
 				replace_file(path, bytes, &expected);
@@ -616,6 +665,7 @@ struct Session {
 				next["savedCopper"] = state.at("copper");
 				next["savedPours"] = state.at("pours");
 				next["savedMechanical"] = state.at("mechanical");
+				next["savedSilk"] = state.at("silk");
 				publish(std::move(next));
 			}
 			return { { "saved", true } };
@@ -646,7 +696,7 @@ Json dispatch(const Json &req) {
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "inspect", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
+				{ "operations", { "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

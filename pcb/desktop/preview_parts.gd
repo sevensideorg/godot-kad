@@ -81,7 +81,7 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	else:
 		height=clampf(size.y*0.45,0.65,4.0)
 		solid.block(center,size*0.78,0.1,height,BLACK,0.12,0.08)
-	if labels<350:
+	if labels<350 and not fp.has("reference"):
 		print_on(legends,frame.translated_local(Batch.v(label_pos,0.06)),fp.ref,0.97,WHITE)
 		labels+=1
 	if size.x>2.0 and size.y>1.5 and not through:

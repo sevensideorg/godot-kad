@@ -13,6 +13,7 @@ var net_filter := CheckBox.new()
 var view := View.new()
 var spatial := preload("res://preview_3d.gd").new()
 var library := preload("res://part_library.gd").new()
+var silk := preload("res://silk_editor.gd").new()
 var edges := preload("res://edge_editor.gd").new()
 var zones := preload("res://zones.gd").new()
 var routing_submitted := false
@@ -60,7 +61,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Nets":KEY_N,"Add":KEY_A,"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Nets":KEY_N,"Add":KEY_A,"Silk":KEY_S,"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -148,6 +149,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 func _ready() -> void:
 	view.library=library
 	view.edges=edges
+	view.silk=silk
 	view.zones=zones
 	view.routing=routing
 	view.guides=guides
@@ -322,11 +324,11 @@ func build_scene(tabs: TabContainer) -> void:
 	var bar := HBoxContainer.new()
 	add(box,bar)
 	bar.add_theme_constant_override("separation",2)
-	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone","edge":"Edge"}
+	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone","edge":"Edge","silk":"Label"}
 	for t in glyphs:
 		if t=="route":
 			add(bar,VSeparator.new())
-		var caption: String = t.capitalize() if t in ["route","via","copper","zone","edge"] else ""
+		var caption: String = t.capitalize() if t in ["route","zone","edge","silk"] else ""
 		var b := button(bar,caption,glyphs[t],set_tool.bind(t))
 		b.toggle_mode = true
 		tools[t] = b
@@ -391,6 +393,8 @@ func build_inspector(tabs: TabContainer) -> void:
 	zones.setup(self)
 	add(panels,edges,true,true)
 	edges.setup(self)
+	add(panels,silk,true,true)
+	silk.setup(self)
 	add(panels,props,true,true)
 	add(props,selection_label,true)
 	selection_label.clip_text = true
@@ -506,8 +510,9 @@ func set_tool(t: String) -> void:
 		routing.enter(t)
 		zones.enter(t=="zone")
 		edges.enter(t=="edge")
-		props.visible=not routing.visible and not zones.visible and not edges.visible
-		if routing.visible or zones.visible or edges.visible:
+		silk.enter(t=="silk")
+		props.visible=not routing.visible and not zones.visible and not edges.visible and not silk.visible
+		if routing.visible or zones.visible or edges.visible or silk.visible:
 			set_selection([])
 			docks.focus("Inspector")
 			view.grab_focus()
@@ -538,6 +543,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			spatial.fit()
 			return
 		if not view.is_visible_in_tree() and event.keycode!=KEY_ESCAPE: return
+	if silk.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if silk.key(event.keycode): return
 	if edges.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		if edges.key(event.keycode): return
 	if zones.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
@@ -608,7 +615,7 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return net_editor.visible or not library.draft.is_empty() or not library.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return net_editor.visible or not library.draft.is_empty() or not library.preview.is_empty() or silk.changed or not silk.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
@@ -632,6 +639,7 @@ func open_board(path: String) -> void:
 	set_tool("move")
 	zones.reset()
 	edges.reset()
+	silk.reset()
 	board_path = path
 	dirty = false
 	current={}
@@ -693,6 +701,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 	if not response.ok:
 		if command in ["plan","apply"]:
 			zones.pending=""
+			if silk.pending!="":
+				silk.pending=""
+				silk.controls()
+				silk.help.text=str(response.errors[0].message)
 			if edges.pending!="":
 				edges.pending=""
 				edges.controls()
@@ -749,6 +761,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			guides.refresh()
 			zones.refresh(first,nets_changed)
 			edges.refresh(first)
+			silk.refresh(first)
 			routing_submitted=false
 			if first:
 				projects.remember(board_path)
@@ -778,9 +791,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 				routing.preview.clear()
 				zones.preview.clear()
 				edges.preview.clear()
+				silk.preview.clear()
 				library.preview.clear()
 			if first:
-				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge)])
+				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge      %s   Silk" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge),OS.get_keycode_string(shortcuts.Silk)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -802,6 +816,16 @@ func on_reply(command: String, response: Dictionary) -> void:
 					library.preview.append(change)
 					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
 					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
+					view.queue_redraw()
+					continue
+				if change.has("afterSilk") or change.op=="moveReference":
+					silk.preview.append(change)
+					var detail := ""
+					if change.op=="moveReference": detail="local mm  %s → %s" % [View.mm(change.beforeLocal),View.mm(change.afterLocal)]
+					else:
+						var item=change.afterSilk if change.afterSilk!=null else change.beforeSilk
+						detail="%s   %s" % [item.layer,item.get("text",item.id)]
+					review.add_text("%s   %s   %s\n" % [change.op,change.ref,detail])
 					view.queue_redraw()
 					continue
 				if change.has("afterMechanical"):
@@ -929,7 +953,7 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
-	if (routing.visible or zones.visible or edges.visible) and not ids.is_empty():
+	if (routing.visible or zones.visible or edges.visible or silk.visible) and not ids.is_empty():
 		set_tool("move")
 	cancel_placement_preview()
 	view.cancel()
@@ -1166,6 +1190,9 @@ func save() -> void:
 	if not library.draft.is_empty():
 		report("Finish or cancel placement first.")
 		return
+	if silk.changed:
+		report("Apply or cancel the silk draft before saving.")
+		return
 	if edges.changed:
 		report("Finish the outline draft before saving.")
 		return
@@ -1184,6 +1211,7 @@ func save() -> void:
 func clear_plan() -> void:
 	library.preview.clear()
 	edges.preview.clear()
+	silk.preview.clear()
 	zones.preview.clear()
 	routing.preview.clear()
 	view.queue_redraw()
@@ -1305,6 +1333,15 @@ func smoke() -> void:
 		for i in 300:
 			if not library.part.is_empty(): break
 			await get_tree().create_timer(0.02).timeout
+	if OS.get_cmdline_user_args().has("--silk-preview"):
+		docks.focus("Scene")
+		docks.focus("Project")
+		set_tool("silk")
+		guides.toggle.button_pressed=false
+		for item in view.board.silk.values():
+			if item.kind=="text" and item.layer=="F.SilkS" and item.text.begins_with("ORBIT"):
+				silk.select_item(item.id)
+				break
 	if OS.get_cmdline_user_args().has("--edge-preview"):
 		docks.focus("Scene")
 		docks.focus("Project")

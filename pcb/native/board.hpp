@@ -1,6 +1,6 @@
 #pragma once
-#include "mechanical.hpp"
 #include "preview.hpp"
+#include "silk.hpp"
 
 #include <set>
 namespace pcb {
@@ -14,6 +14,7 @@ struct Board {
 	size_t net_position = 0;
 	zones::Store pours;
 	mechanical::Store mechanics;
+	silk::Store legends;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
@@ -42,6 +43,7 @@ struct Board {
 		const bool grouped = root.find("group") != nullptr;
 		pours.init(root, copper, data);
 		mechanics.init(root, copper, data);
+		legends.init(root, copper, data);
 		const bool zones = root.find("zone") && !pours.enabled;
 		data["partsEnabled"] = !grouped && !zones;
 		data["netEditingEnabled"] = !grouped && !zones;
@@ -101,6 +103,10 @@ struct Board {
 					if (type == "property") {
 						if (item.at(1) == "Reference") {
 							fp["ref"] = item.at(2);
+							if (item.find("at") && silk::layer(item.value("layer"))) {
+								fp["reference"] = silk::reference(item);
+								legends.reference_sides[id] = e.value("layer") == "F.Cu" ? item.value("layer") : flip_layer(item.value("layer"));
+							}
 						}
 						if (item.at(1) == "Value") {
 							fp["value"] = item.at(2);
@@ -161,7 +167,7 @@ struct Board {
 		require(indices.contains(id), "unknown footprint UUID");
 		return data.at("footprints").at(indices.at(id));
 	}
-	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical) const {
+	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical, const Json &silk_items) const {
 		Patches patches = net_patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
@@ -171,6 +177,7 @@ struct Board {
 		copper.render(patches, edits);
 		pours.render(patches, source, data.at("zoneItems"), items, copper.insertion);
 		mechanics.render(patches, data.at("mechanical"), mechanical, copper.insertion);
+		legends.render(patches, data.at("silk"), silk_items, placements, copper.insertion);
 		return patches.apply(source);
 	}
 };

@@ -52,6 +52,7 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/zones.gd') -- (Join-Path $root "out/$id-zones-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/edges.gd') -- (Join-Path $root "out/$id-edges-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/silk.gd') -- (Join-Path $root "out/$id-silk-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/parts.gd') -- (Join-Path $root "out/$id-parts-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/nets.gd') -- (Join-Path $root "out/$id-nets-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/projects.gd') -- --projects-test (Join-Path $root "out/$id-projects-test.kicad_pcb")

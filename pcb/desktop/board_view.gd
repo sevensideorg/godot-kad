@@ -27,7 +27,7 @@ var measuring := false
 var ruler := PackedVector2Array()
 var targets := PackedVector2Array()
 var grid_mm := 0.25
-var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "Zones":true, "Edge.Cuts":true}
+var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "F.SilkS":true, "B.SilkS":true, "Zones":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
@@ -42,6 +42,7 @@ var routing
 var guides
 var zones
 var edges
+var silk
 var library
 var highlight := ""
 var proposed := {}
@@ -176,8 +177,9 @@ func _gui_input(event: InputEvent) -> void:
 		if not panning and not library.draft.is_empty():
 			library.pointer(event)
 			return
-		if not panning and tool in ["zone","edge"] and not board.is_empty():
+		if not panning and tool in ["zone","edge","silk"] and not board.is_empty():
 			if tool=="zone": zones.pointer(event)
+			elif tool=="silk": silk.pointer(event)
 			else: edges.pointer(event)
 			return
 		if not panning and tool in routing.MODES and not board.is_empty():
@@ -207,8 +209,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		panning = false
-		if tool in ["zone","edge"]:
+		if tool in ["zone","edge","silk"]:
 			if tool=="zone": zones.pointer(event)
+			elif tool=="silk": silk.pointer(event)
 			else: edges.pointer(event)
 			return
 		if tool in routing.MODES:
@@ -253,9 +256,10 @@ func _gui_input(event: InputEvent) -> void:
 	if not library.draft.is_empty():
 		library.pointer(event)
 		return
-	if tool in ["zone","edge"]:
+	if tool in ["zone","edge","silk"]:
 		grab_focus()
 		if tool=="zone": zones.pointer(event)
+		elif tool=="silk": silk.pointer(event)
 		else: edges.pointer(event)
 		return
 	if tool in routing.MODES:
@@ -373,6 +377,7 @@ func _draw() -> void:
 		routing.draw_overlay()
 		guides.draw_clearance()
 		edges.overlay()
+		silk.overlay()
 		library.overlay()
 		zones.draw_outline()
 		draw_drc()
@@ -411,6 +416,7 @@ func _draw() -> void:
 	routing.draw_overlay()
 	guides.draw_clearance()
 	edges.overlay()
+	silk.overlay()
 	library.overlay()
 	zones.draw_outline()
 	draw_drc()
@@ -504,7 +510,12 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		if pad.kind == "thru_hole":
 			draw_circle(Vector2.ZERO,wh.x*0.28,Color("202326"))
 	draw_set_transform(Vector2.ZERO)
-	if layers.References:
+	if layers.References and fp.has("reference"):
+		if silk.items.has(fp.id) and layers[fp.reference.layer] and (not silk.visible or fp.id!=silk.selected):
+			var label: Dictionary=silk.items[fp.id]
+			var shift := Vector2i(((point-mm(fp.position))*1e6).round())
+			silk.paint(label,[Vector2i(int(label.position[0]),int(label.position[1]))+shift],Color("edf1e7") if label.layer=="F.SilkS" else Color("95c9ff"))
+	elif layers.References:
 		var caption: String = fp.ref + (" [B]" if fp.layer=="B.Cu" else "") + (" [L]" if fp.locked else "")
 		var label_pos := pt+Vector2(-40,-absf(sin(angle))*extent.x-absf(cos(angle))*extent.y-7)
 		if fp.id==selected and movable and tool=="move":

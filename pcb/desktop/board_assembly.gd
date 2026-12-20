@@ -17,6 +17,7 @@ var zone_meshes := {}
 var barrels := Batch.new()
 var main := Node3D.new()
 var copper := Node3D.new()
+var markings := Node3D.new()
 var top := Parts.new()
 var bottom := Parts.new()
 var packages := {}
@@ -64,6 +65,8 @@ func build(source) -> void:
 	alloy.metallic=0.25
 	alloy.roughness=0.34
 	main.add_child(copper)
+	main.add_child(markings)
+	build_markings()
 	bottom.side=-1
 	for side in [top,bottom]:
 		main.add_child(side.group)
@@ -128,6 +131,29 @@ func build(source) -> void:
 		side.metal.instance(side.group,alloy,true)
 		side.ink.instance(side.legends,surface)
 
+func build_markings() -> void:
+	var batch := Batch.new()
+	var ink := Parts.WHITE
+	for item in view.silk.items.values():
+		if not view.silk.shown(item): continue
+		var s := 1.0 if item.layer=="F.SilkS" else -1.0
+		var h := s*(thickness/2+0.07)
+		if item.has("text"):
+			var basis := Basis(Vector3.UP,deg_to_rad(float(item.angle)))
+			if s<0: basis=basis*Basis(Vector3.BACK,PI)
+			var pose := Transform3D(basis,Batch.v(View.mm(item.position)-center,h))
+			var parent := markings
+			if item.kind=="reference": parent=top.legends if s>0 else bottom.legends
+			Parts.print_on(parent,pose,item.text,float(item.height)/1e6,ink)
+			continue
+		var loop: PackedVector2Array=view.silk.path(item.kind,view.silk.vertices(item))
+		for i in loop.size(): loop[i]-=center
+		if item.get("filled",false): batch.sheet([loop],h,ink,s)
+		if item.kind!="line": loop.append(loop[0])
+		for i in range(1,loop.size()):
+			batch.stroke(loop[i-1],loop[i],float(item.width)/1e6,h,ink,s)
+	batch.instance(markings,surface)
+
 func update_zone_styles() -> void:
 	for mesh in zone_meshes:
 		var alpha: float=view.zones.alpha(zone_meshes[mesh])
@@ -186,6 +212,7 @@ func trace(item: Dictionary,a: Vector2,b: Vector2) -> void:
 
 func configure(parts_on: bool, copper_on: bool, legends_on: bool, lift: float) -> void:
 	copper.visible=copper_on
+	markings.visible=legends_on
 	for side in [top,bottom]:
 		side.group.visible=parts_on
 		side.group.position.y=side.side*lift

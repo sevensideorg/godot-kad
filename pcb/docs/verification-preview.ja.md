@@ -6,12 +6,18 @@
 
 | 対象 | 確認内容 |
 | --- | --- |
-| Linux x64 | CLI 20件、Godot 12本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
+| Linux x64 | CLI 22件、Godot 13本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
 | Linux ARM64 | QEMU 上で CLI のバージョンと C++ コアの未接続147件、内蔵 DRC、配線時の接触警告を確認 |
 | Windows x64 | LLVM-MinGW と Go でクロスビルド。Wine 10 で CLI 11件を実行 |
 | Windows ARM64 | LLVM-MinGW、Go、Godot 公式 ARM64 テンプレートを使用。Windows ARM64 上での実行は未検証 |
 
 全パッケージで GUI、CLI、C++ コアの実行形式と CPU 種別を照合します。Windows 11 実機、実 GPU、Windows 版 KiCad との連携は未検証です。
+
+## [シルク印刷](silk.png)
+
+- Linux x64 の Godot 4.8 で裏面文字の配置と移動、極性マーク、多角形、部品番号の移動、削除と取り消し、[3D 表示](silk-3d.png) を確認しました。
+- CLI で部品番号の移動後に回転・反転、削除と復元、保存・再読み込みを確認しました。全操作を取り消して保存したファイルは編集前とバイト単位で一致しました。グループ、ロック、未対応の書式の保護も試験しました。
+- KiCad 9.0.2 の pcbnew で表裏の文字と図形を読み戻し、裏面シルク層が未宣言の基板に裏面文字を追加して両面の Gerber を出力しました。Windows と ARM64 でのシルク編集は未検証です。
 
 ## [プロジェクト管理](projects.png)
 

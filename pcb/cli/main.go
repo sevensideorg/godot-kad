@@ -111,7 +111,7 @@ func execute(ctx context.Context, args []string) int {
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
 		case "query":
-			f.StringVar(&itemType, "type", "footprints", "footprints, pads, nets, segments, vias, zones or mechanical")
+			f.StringVar(&itemType, "type", "footprints", "footprints, pads, nets, segments, vias, zones, mechanical or silk")
 			f.StringVar(&filter, "filter", "", "reference, value, net name, layer or ID substring")
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
@@ -159,7 +159,7 @@ func execute(ctx context.Context, args []string) int {
 					var catalogIndex catalog
 					for _, entry := range ops {
 						op, ok := entry.(obj)
-						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addCutout" && op["op"] != "addFootprint" && op["op"] != "duplicateFootprint") {
+						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addSilk" && op["op"] != "addCutout" && op["op"] != "addFootprint" && op["op"] != "duplicateFootprint") {
 							continue
 						}
 						if op["op"] == "addFootprint" && op["module"] == nil {

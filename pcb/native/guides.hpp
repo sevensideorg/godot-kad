@@ -49,7 +49,7 @@ inline Json ratsnest(std::vector<Shape> all, const Json &req) {
 
 // Return the closest violation on each leg of a proposed single-net route.
 // No draft geometry participates in committed checks, history or file output.
-inline Json clearance(const std::vector<Shape> &all, const Json &req) {
+inline Json clearance(const std::vector<Shape> &all, const Json &req, const Json &rules) {
 	const auto &draft = req.at("draft");
 	require(draft.is_array() && !draft.empty() && draft.size() <= 1000, "Expected 1..1000 draft items", 2);
 	require(all.size() <= 4000000 / draft.size(), "Large draft. Run DRC after routing.");
@@ -57,6 +57,9 @@ inline Json clearance(const std::vector<Shape> &all, const Json &req) {
 	require(!net.empty() && net != "0", "Choose a net", 2);
 	auto limit = nm(req.at("clearance"), true);
 	require(limit > 0 && limit <= 2147483647, "Invalid minimum gap", 2);
+	if (rules.contains(net)) {
+		limit = std::max(limit, Nm(routing::dim(rules.at(net), "clearance")));
+	}
 	Json hits = Json::array();
 	for (size_t i = 0; i < draft.size(); ++i) {
 		const auto &leg = draft.at(i);

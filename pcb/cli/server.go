@@ -38,7 +38,7 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-const greeting = "PCB/15\n"
+const greeting = "PCB/16\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -279,6 +279,8 @@ func bridge(board string) error {
 					result["data"] = obj{"board": resolved}
 				}
 			}
+		} else if req["command"] == "sync" {
+			result, err = syncSheet(ctx, board, req)
 		} else if req["command"] == "library" {
 			result, err = library(ctx, req)
 		} else {

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio schematic and net classes",
+  "type": "object",
+  "required": ["baseRevision", "operations"],
+  "additionalProperties": false,
+  "properties": {
+    "baseRevision": {"type": "integer", "minimum": 0},
+    "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "transaction": {"type": "string", "minLength": 1, "maxLength": 128},
+    "operations": {
+      "type": "array", "minItems": 1, "maxItems": 1000,
+      "oneOf": [
+        {"items": {"oneOf": [{"$ref":"#/$defs/move"}, {"$ref":"#/$defs/value"}]}},
+        {"maxItems": 1, "items": {"oneOf": [{"$ref":"#/$defs/rule"}, {"$ref":"#/$defs/delete"}]}}
+      ]
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$", "not": {"const":"00000000-0000-0000-0000-000000000000"}},
+    "class": {"type":"string","minLength":1,"maxLength":80,"pattern":"^[^\\r\\n\\t]+$"},
+    "length": {"type":"string","pattern":"^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
+    "size": {"$ref":"#/$defs/length","pattern":"^[0-9]","description":"Strictly positive."},
+    "move": {
+      "type":"object","required":["op","id","position"],"additionalProperties":false,
+      "properties":{
+        "op":{"const":"moveSymbol"},
+        "id":{"$ref":"#/$defs/id"},
+        "position":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/length"}}
+      }
+    },
+    "value": {
+      "type":"object","required":["op","id","value"],"additionalProperties":false,
+      "properties":{
+        "op":{"const":"setValue"},
+        "id":{"$ref":"#/$defs/id"},
+        "value":{"type":"string","maxLength":512,"pattern":"^[^\\x00-\\x1f]*$"}
+      }
+    },
+    "rule": {
+      "type":"object","required":["op","id","nets","width","clearance","size","drill"],"additionalProperties":false,
+      "properties":{
+        "op":{"const":"setNetClass"},
+        "id":{"$ref":"#/$defs/class"},
+        "nets":{"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1}},
+        "width":{"$ref":"#/$defs/size"},
+        "clearance":{"$ref":"#/$defs/size"},
+        "size":{"$ref":"#/$defs/size","description":"Via diameter, greater than drill."},
+        "drill":{"$ref":"#/$defs/size"}
+      }
+    },
+    "delete": {
+      "type":"object","required":["op","id"],"additionalProperties":false,
+      "properties":{"op":{"const":"deleteNetClass"},"id":{"$ref":"#/$defs/class"}}
+    }
+  }
+}

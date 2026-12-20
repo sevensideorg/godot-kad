@@ -201,6 +201,11 @@ func copyProject(dir, board, source string) (projectCopy, error) {
 		fmt.Fprintf(hash, "%s:%d:", ext, len(raw))
 		hash.Write(raw)
 	}
+	if strings.Contains(source, `(footprint "Starter:`) {
+		if err := writeStarter(dir); err != nil {
+			return projectCopy{}, err
+		}
+	}
 	return projectCopy{path, rules, fmt.Sprintf("%x", hash.Sum(nil))}, nil
 }
 

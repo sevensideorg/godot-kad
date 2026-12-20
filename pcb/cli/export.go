@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,14 +15,23 @@ import (
 )
 
 var exportCommands = map[string][]string{
-	"gerber": {"gerbers", "--layers", "--no-protel-ext"},
-	"drill":  {"drill", "--format", "--excellon-units", "--excellon-separate-th"},
-	"step":   {"step", "--board-only", "--cut-vias-in-body"},
+	"bom":       nil, // Generated directly from the board snapshot.
+	"schematic": {"netlist", "--format", "kicadxml"},
+	"gerber":    {"gerbers", "--layers", "--no-protel-ext"},
+	"drill":     {"drill", "--format", "--excellon-units", "--excellon-separate-th"},
+	"pos":       {"pos", "--units", "--format", "--side", "--exclude-dnp"},
+	"step":      {"step", "--board-only", "--cut-vias-in-body"},
 }
 
 func supportsExport(ctx context.Context, cli, kind string) bool {
-	spec := exportCommands[kind]
-	help, err := workerCommand(ctx, cli, "pcb", "export", spec[0], "--help", "probe.kicad_pcb").CombinedOutput()
+	if kind == "bom" {
+		return true
+	}
+	domain, spec := "pcb", exportCommands[kind]
+	if kind == "schematic" {
+		domain = "sch"
+	}
+	help, err := workerCommand(ctx, cli, domain, "export", spec[0], "--help", "probe.kicad_"+domain).CombinedOutput()
 	if err != nil || !bytes.Contains(help, []byte("--output")) {
 		return false
 	}
@@ -51,6 +61,8 @@ func (p projectCopy) plot(ctx context.Context, cli, kind, dir string, layers []s
 		args = append(args, dir+string(os.PathSeparator), "--no-protel-ext", "--layers", strings.Join(layers, ","))
 	case "drill":
 		args = append(args, dir+string(os.PathSeparator), "--format", "excellon", "--excellon-units", "mm", "--excellon-separate-th")
+	case "pos":
+		args = append(args, filepath.Join(dir, base+"-pos.csv"), "--side", "both", "--units", "mm", "--format", "csv", "--exclude-dnp")
 	case "step":
 		args = append(args, filepath.Join(dir, base+".step"), "--board-only", "--cut-vias-in-body")
 	}
@@ -93,6 +105,29 @@ func gerberName(base, layer string) string {
 
 func verifyFiles(dir, base string, formats, layers []string, withDRC bool) ([]obj, error) {
 	required := map[string]string{}
+	for kind, ext := range map[string]string{"bom": "-bom.csv", "pos": "-pos.csv", "schematic": ".kicad_sch"} {
+		if slices.Contains(formats, kind) {
+			required[base+ext] = kind
+		}
+	}
+	if slices.Contains(formats, "schematic") {
+		required[base+".kicad_pro"] = "project"
+		required["PCBStudio.kicad_sym"] = "symbols"
+		required["sym-lib-table"] = "library"
+		if _, err := os.Stat(filepath.Join(dir, "Starter.pretty")); err == nil {
+			required["fp-lib-table"] = "library"
+			modules, err := starter.ReadDir("starter")
+			if err != nil {
+				return nil, err
+			}
+			for _, file := range modules {
+				required["Starter.pretty/"+file.Name()] = "footprint"
+			}
+		}
+		if withDRC {
+			required["erc.json"] = "erc"
+		}
+	}
 	if slices.Contains(formats, "gerber") {
 		required[base+"-job.gbrjob"] = "job"
 		for _, l := range layers {
@@ -109,19 +144,31 @@ func verifyFiles(dir, base string, formats, layers []string, withDRC bool) ([]ob
 	if withDRC {
 		required["drc.json"] = "drc"
 	}
-	entries, err := os.ReadDir(dir)
+	var entries []string
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && (path == "." || (path == "Starter.pretty" && required["fp-lib-table"] != "")) {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("unexpected export %q", path)
+		}
+		entries = append(entries, path)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	files := []obj{}
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range entries {
 		kind := required[name]
 		// Blind/buried via pairs generate additional drill files.
 		if kind == "" && slices.Contains(formats, "drill") && strings.HasPrefix(name, base+"-") && strings.HasSuffix(name, ".drl") {
 			kind = "drill"
 		}
-		stat, err := entry.Info()
+		stat, err := os.Lstat(filepath.Join(dir, name))
 		if err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 || stat.Size() > 256<<20 || kind == "" {
 			return nil, fmt.Errorf("unexpected, empty or oversized export %q", name)
 		}
@@ -134,6 +181,14 @@ func verifyFiles(dir, base string, formats, layers []string, withDRC bool) ([]ob
 		ends := func(s string) bool { return bytes.HasSuffix(text, []byte(s)) }
 		valid := false
 		switch kind {
+		case "library", "symbols", "footprint":
+			valid = bytes.HasPrefix(text, []byte("(")) && ends(")")
+		case "project", "erc":
+			valid = json.Valid(raw)
+		case "schematic":
+			valid = bytes.HasPrefix(text, []byte("(kicad_sch ")) && ends(")")
+		case "bom", "pos":
+			valid = validTable(kind, raw)
 		case "job":
 			valid = checkJob(raw, layers, base)
 		case "gerber":
@@ -170,7 +225,7 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 	formats := []string{}
 	for _, kind := range strings.Split(format, ",") {
 		if _, ok := exportCommands[kind]; !ok || slices.Contains(formats, kind) {
-			return failure(2, "choose distinct formats from gerber,drill,step"), nil
+			return failure(2, "choose distinct formats from gerber,drill,step,bom,pos,schematic"), nil
 		}
 		formats = append(formats, kind)
 	}
@@ -184,7 +239,7 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 	if !os.IsNotExist(err) {
 		return nil, err
 	}
-	args := obj{"command": "snapshot"}
+	args := obj{"command": "snapshot", "circuit": slices.Contains(formats, "bom") || slices.Contains(formats, "schematic")}
 	if rev, ok := req["revision"]; ok {
 		args["revision"] = rev
 	}
@@ -267,6 +322,29 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 	}
 	logs := obj{}
 	for _, kind := range formats {
+		if kind == "bom" || kind == "schematic" {
+			sheet := snap["circuit"].(obj)
+			if kind == "bom" {
+				err = writeBOM(filepath.Join(dir, base+"-bom.csv"), sheet)
+			} else {
+				path := filepath.Join(dir, base+".kicad_sch")
+				err = writeSchematic(ctx, cli, path, sheet)
+				if err == nil && withDRC {
+					var n int
+					n, err = sheetERC(ctx, cli, path)
+					if n > 0 {
+						warnings = append(warnings, fmt.Sprintf("KiCad ERC reported %d findings. Review erc.json.", n))
+					}
+				}
+				if count := len(sheet["findings"].([]any)); count > 0 {
+					warnings = append(warnings, fmt.Sprintf("Schematic has %d ERC findings. Run pcb erc.", count))
+				}
+			}
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
 		log, err := project.plot(ctx, cli, kind, dir, layers)
 		if err != nil {
 			return nil, err

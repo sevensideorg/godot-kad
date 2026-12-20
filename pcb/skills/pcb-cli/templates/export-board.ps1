@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)] [string]$Board,
     [Parameter(Mandatory)] [string]$OutputDirectory,
-    [ValidateSet('gerber','drill','step')] [string[]]$Format = @('gerber','drill','step'),
+    [ValidateSet('gerber','drill','step','bom','pos','schematic')] [string[]]$Format = @('gerber','drill','step'),
     [switch]$IncludeDrc,
     [string]$Pcb = 'pcb'
 )

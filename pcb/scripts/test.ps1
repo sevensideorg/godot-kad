@@ -46,6 +46,29 @@ try {
         $manifest = & ./skills/pcb-cli/templates/export-board.ps1 -Pcb $env:PCB_CLI -Board $board -OutputDirectory "out/$id-fab" -Format drill | ConvertFrom-Json
         if ($manifest.files.Count -ne 2 -or !$manifest.dirty) { throw 'Unexpected drill export' }
     }
+    if ($doctor.data.kicadCli.exports.pos -and $doctor.data.kicadCli.drc -and $doctor.data.kicadCli.exports.gerber) {
+        $demo = & ./skills/pcb-cli/templates/led-board.ps1 -Pcb $env:PCB_CLI -Directory (Join-Path $root 'out') -Name "Beacon-$id" -Fabrication
+        $bundle = Join-Path (Split-Path $demo) 'fabrication'
+        $erc = Get-Content -Raw (Join-Path $bundle 'erc.json') | ConvertFrom-Json
+        $manifest = Get-Content -Raw (Join-Path $bundle 'manifest.json') | ConvertFrom-Json
+        if ($erc.sheets[0].violations.Count -or $manifest.warnings.Count) { throw 'Unexpected findings on LED board' }
+        foreach ($kind in 'bom','pos') {
+            $items = Import-Csv (Join-Path $bundle "Beacon-$id-$kind.csv")
+            if ($items.Count -ne 3) { throw "Expected three $kind rows" }
+        }
+        $target = (& $env:PCB_CLI new --directory out --name "Import-$id" --json | ConvertFrom-Json).data.board
+        $sheet = Join-Path $bundle "Beacon-$id.kicad_sch"
+        $plan = "out/$id-import.json"
+        $preview = & $env:PCB_CLI sync --input $sheet --board $target --output $plan --json | ConvertFrom-Json
+        if ($preview.data.changes.Count -ne 12 -or $preview.revision -ne 0) { throw 'Expected 3 parts, 3 nets and 6 pads' }
+        $null = & $env:PCB_CLI apply --input $plan --board $target --json
+        $repeat = & $env:PCB_CLI sync --input $sheet --board $target --json | ConvertFrom-Json
+        if (!$repeat.data.unchanged -or $repeat.revision -ne 1) { throw 'Import changed connections' }
+        $null = & $env:PCB_CLI undo --board $target --revision 1 --transaction $preview.data.plan.transaction --json
+        $empty = & $env:PCB_CLI inspect --board $target --json | ConvertFrom-Json
+        if ($empty.data.dirty -or $empty.data.footprints.Count) { throw 'Incomplete schematic undo' }
+        Write-Host 'LED schematic to assembly files: PASS'
+    }
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
@@ -53,6 +76,7 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/zones.gd') -- (Join-Path $root "out/$id-zones-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/edges.gd') -- (Join-Path $root "out/$id-edges-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/silk.gd') -- (Join-Path $root "out/$id-silk-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/circuit.gd') -- (Join-Path $root "out/$id-circuit-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/parts.gd') -- (Join-Path $root "out/$id-parts-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/nets.gd') -- (Join-Path $root "out/$id-nets-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/projects.gd') -- --projects-test (Join-Path $root "out/$id-projects-test.kicad_pcb")

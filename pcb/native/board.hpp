@@ -1,4 +1,5 @@
 #pragma once
+#include "design.hpp"
 #include "preview.hpp"
 #include "silk.hpp"
 
@@ -15,6 +16,7 @@ struct Board {
 	zones::Store pours;
 	mechanical::Store mechanics;
 	silk::Store legends;
+	design::Metadata metadata;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
@@ -44,6 +46,8 @@ struct Board {
 		pours.init(root, copper, data);
 		mechanics.init(root, copper, data);
 		legends.init(root, copper, data);
+		metadata.read(root);
+		data["design"] = metadata.initial;
 		const bool zones = root.find("zone") && !pours.enabled;
 		data["partsEnabled"] = !grouped && !zones;
 		data["netEditingEnabled"] = !grouped && !zones;
@@ -79,6 +83,10 @@ struct Board {
 					{ "angle", degrees(at_angle(pos)) },
 					{ "locked", e.find("locked") && e.value("locked") != "no" },
 					{ "pads", Json::array() } };
+				auto attr = e.find("attr");
+				auto flag = [&](const string &name) { return attr && std::any_of(attr->atoms.begin(), attr->atoms.end(), [&](auto &v) { return v.text == name; }); };
+				fp["dnp"] = flag("dnp");
+				fp["inBom"] = !flag("exclude_from_bom") && !flag("board_only");
 				bool simple = (e.value("layer") == "F.Cu" || e.value("layer") == "B.Cu") && !grouped && !zones;
 				bool can_flip = true;
 				static const std::set<string> graphics = { "fp_line", "fp_arc", "fp_rect", "fp_circle", "fp_poly", "fp_curve", "fp_text" };
@@ -141,7 +149,7 @@ struct Board {
 					bool copper_pad = std::any_of(layers.begin(), layers.end(), [](const Json &l) { return l.get_ref<const string &>().ends_with(".Cu"); });
 					bool assignable = copper_pad && !item.at(1).empty() && item.at(2) != "np_thru_hole" && valid_uuid(pad_id) &&
 							copper.uuids.contains(pad_id) && copper.uuids.at(pad_id) == 1;
-					fp["pads"].push_back({ { "id", pad_id }, { "netEditable", assignable }, { "number", item.at(1) },
+					fp["pads"].push_back({ { "id", pad_id }, { "netEditable", assignable }, { "pinType", item.value("pintype", "passive") }, { "number", item.at(1) },
 							{ "layers", layers }, { "kind", item.at(2) }, { "shape", item.at(3) }, { "local", xy(loc) },
 							{ "angle", degrees(at_angle(loc)) },
 							{ "drillSize", drill_size(item) }, { "roundRatio", item.value("roundrect_rratio", "0") },
@@ -167,17 +175,26 @@ struct Board {
 		require(indices.contains(id), "unknown footprint UUID");
 		return data.at("footprints").at(indices.at(id));
 	}
-	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical, const Json &silk_items) const {
+	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical, const Json &silk_items, const Json &design_data) const {
 		Patches patches = net_patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
-				patches.footprint(footprints.at(id), p);
+				auto &original_part = footprints.at(id);
+				patches.footprint(original_part, p);
+				if (p.contains("value")) {
+					for (auto &item : original_part.children) {
+						if (item.at(0) == "property" && item.at(1) == "Value") {
+							patches.set(item.atoms.at(2), zones::quote(p.at("value")));
+						}
+					}
+				}
 			}
 		}
 		copper.render(patches, edits);
 		pours.render(patches, source, data.at("zoneItems"), items, copper.insertion);
 		mechanics.render(patches, data.at("mechanical"), mechanical, copper.insertion);
 		legends.render(patches, data.at("silk"), silk_items, placements, copper.insertion);
+		metadata.render(patches, design_data, copper.insertion);
 		return patches.apply(source);
 	}
 };

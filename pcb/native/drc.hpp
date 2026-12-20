@@ -173,6 +173,7 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 	for (auto &n : data.at("nets")) {
 		nets[n.at("id")] = n.at("name");
 	}
+	auto rules = design::by_net(data);
 	std::vector<Shape> out;
 	auto add = [&](Shape s) {
 		if (!s.layers) {
@@ -180,6 +181,9 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 		}
 		if (s.net == "0") {
 			s.net.clear();
+		}
+		if (rules.contains(s.net)) {
+			s.clearance = std::max(s.clearance, routing::dim(rules.at(s.net), "clearance"));
 		}
 		auto name = nets[s.net];
 		s.label += "  [" + (name.empty() ? "no net" : name) + "]  " + (s.layers == 3 ? "F+B" : s.layers == 1 ? "F.Cu"
@@ -346,6 +350,10 @@ inline Json check(const Board &board, Nm clearance) {
 			}
 		}
 	};
+	double horizon = double(clearance);
+	for (auto &item : all) {
+		horizon = std::max(horizon, item.clearance);
+	}
 	// Sweep only nearby shapes for physical contact and clearance.
 	for (size_t i = 0; i < all.size(); ++i) {
 		auto &a = all[i];
@@ -354,10 +362,11 @@ inline Json check(const Board &board, Nm clearance) {
 		}
 		for (size_t j = i + 1; j < all.size(); ++j) {
 			auto &b = all[j];
-			if (b.low.x > a.high.x + clearance) {
+			if (b.low.x > a.high.x + horizon) {
 				break;
 			}
-			if (!(a.layers & b.layers) || b.low.y > a.high.y + clearance || a.low.y > b.high.y + clearance) {
+			Nm minimum = std::max({ clearance, Nm(a.clearance), Nm(b.clearance) });
+			if (!(a.layers & b.layers) || b.low.y > a.high.y + minimum || a.low.y > b.high.y + minimum) {
 				continue;
 			}
 			auto g = gap(a, b);
@@ -366,11 +375,11 @@ inline Json check(const Board &board, Nm clearance) {
 					mark(i, b);
 					mark(j, a);
 				}
-			} else if (g.distance + 1e-5 < clearance) {
+			} else if (g.distance + 1e-5 < minimum) {
 				auto actual = Nm(std::floor(g.distance + 1e-5));
-				emit("clearance", mm(actual) + " mm < " + mm(clearance) + " mm", { a.item(g.a), b.item(g.b) });
+				emit("clearance", mm(actual) + " mm < " + mm(minimum) + " mm", { a.item(g.a), b.item(g.b) });
 				findings.back()["actual"] = std::to_string(actual);
-				findings.back()["required"] = std::to_string(clearance);
+				findings.back()["required"] = std::to_string(minimum);
 			}
 		}
 	}

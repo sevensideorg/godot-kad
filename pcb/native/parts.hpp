@@ -5,7 +5,7 @@
 
 namespace pcb::parts {
 inline bool accepts(const string &op) {
-	return op == "addFootprint" || op == "duplicateFootprint" || op == "deleteFootprint";
+	return op == "replaceFootprint" || op == "addFootprint" || op == "duplicateFootprint" || op == "deleteFootprint";
 }
 
 inline string upper(string ref) {
@@ -126,13 +126,18 @@ inline std::unique_ptr<Board> build(const string &source, const Json &members) {
 			continue;
 		}
 		auto id = e.value("uuid");
-		if (members.contains(id) && members.at(id).is_null()) {
-			patches.erase(e);
+		if (members.contains(id)) {
+			const auto &member = members.at(id);
+			if (member.is_null()) {
+				patches.erase(e);
+			} else if (member.is_object()) {
+				patches.edits[e.start] = { e.end - e.start, member.at("source").get<string>() };
+			}
 		}
 	}
 	string added;
 	for (auto &item : members) {
-		if (!item.is_null()) {
+		if (item.is_string()) {
 			added += "\n  " + item.get<string>() + "\n";
 		}
 	}
@@ -144,6 +149,19 @@ inline void put(Json &members, const Json &c, bool undo) {
 	const string id = c.at("id");
 	bool present = !c.at(undo ? "beforeFootprint" : "afterFootprint").is_null();
 	const auto &raw = c.at("partSource");
+	if (c.contains("previousSource")) {
+		auto &v = undo ? c.at("previousSource") : raw;
+		if (v.is_null()) {
+			members.erase(id);
+		} else {
+			members[id] = v;
+		}
+		return;
+	}
+	if (raw.is_object() && !present) {
+		members[id] = nullptr;
+		return;
+	}
 	// Original parts are present by default. Inserted parts are absent by default.
 	if (present == raw.is_null()) {
 		members.erase(id);
@@ -152,9 +170,70 @@ inline void put(Json &members, const Json &c, bool undo) {
 	}
 }
 
+// Only replace plain, one-pad-per-pin parts. Reuse the original pad UUIDs
+// and source nets so existing net overrides and their undo records stay valid.
+inline Json replace(const Board &board, const Json &state, const Json &op) {
+	require(op.size() == 4 && op.contains("package") && op.contains("module"), "Expected id, package and module", 2);
+	string id = op.at("id");
+	auto &fp = board.original(id);
+	auto &place = state.at("placements").at(id);
+	auto current = materialize(fp, place);
+	auto &old = board.footprints.at(id);
+	require(current.at("movable") == true && !old.find("path") && fp.at("dnp") == false && fp.at("inBom") == true, "Cannot replace a locked, linked or excluded part");
+	std::map<string, const Expr *> pads;
+	for (auto &field : old.children) {
+		if (field.at(0) == "property") {
+			require(field.at(1) == "Reference" || field.at(1) == "Value", "Replacement would discard custom fields");
+		}
+		if (field.at(0) == "pad") {
+			require(pads.emplace(field.at(1), &field).second && valid_uuid(field.value("uuid")) && !field.at(1).empty(), "Expected unique numbered pads with UUIDs");
+		}
+	}
+	string text = instantiate(op.at("module"), op.at("package"), id, fp.at("ref"), fp.at("value"), true);
+	auto root = Parser(text).parse("footprint");
+	Patches patch;
+	for (auto &pad : root.children) {
+		if (pad.at(0) != "pad") {
+			continue;
+		}
+		string number = pad.at(1);
+		require(pads.contains(number), "New footprint has an unmatched pin: " + number);
+		auto &source = *pads.at(number);
+		require(source.at(2) == pad.at(2), "Pad technology changed");
+		patch.set(pad.get("uuid").atoms.at(1), zones::quote(source.value("uuid")));
+		string extra;
+		for (auto key : { "net", "pinfunction", "pintype" }) {
+			if (auto field = source.find(key)) {
+				extra += " " + board.source.substr(field->start, field->end - field->start);
+			}
+		}
+		if (!extra.empty()) {
+			patch.insert(pad.end - 1, extra);
+		}
+		pads.erase(number);
+	}
+	require(pads.empty(), "New footprint is missing pins");
+	text = patch.apply(text);
+	auto after = parse_one(text);
+	require(after.at("flippable") == true || place.at("layer") == "F.Cu", "Unsupported back-side replacement");
+	for (auto &pad : after["pads"]) {
+		require(pad.at("netEditable") == true, "Ambiguous replacement pad");
+		string key = pad.at("id");
+		if (state.at("netEdits").contains(key)) {
+			pad["net"] = state.at("netEdits").at(key).at("value");
+		}
+	}
+	auto previous = state.at("members").value(id, Json(nullptr));
+	Json raw = previous.is_string() ? Json(text) : Json{ { "source", text } };
+	return { { "op", "replaceFootprint" }, { "id", id }, { "ref", fp.at("ref") }, { "beforeFootprint", current }, { "afterFootprint", materialize(after, place) }, { "beforePose", place }, { "afterPose", place }, { "partSource", raw }, { "previousSource", previous } };
+}
+
 inline Json edit(const Board &board, const Json &state, const Json &op, std::set<string> &refs) {
 	const string kind = op.at("op"), id = op.at("id");
 	require(board.data.at("partsEnabled") == true, "Cannot change footprint membership on grouped boards or unsupported zones");
+	if (kind == "replaceFootprint") {
+		return replace(board, state, op);
+	}
 	if (kind == "deleteFootprint") {
 		require(op.size() == 2, "Delete expects just a footprint ID", 2);
 		auto fp = materialize(board.original(id), state.at("placements").at(id));
@@ -169,7 +248,7 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 	string package, raw;
 	Json place;
 	if (library) {
-		require(op.size() == 6u + op.contains("value"), "Expected id, package, module, ref, position and optional value", 2);
+		require(op.size() == 6u + op.contains("value") + op.contains("symbol"), "Expected id, package, module, ref, position and optional value", 2);
 		package = op.at("package").get<string>();
 		raw = op.at("module").get<string>();
 	} else {
@@ -181,6 +260,9 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 		auto &e = board.footprints.at(source);
 		raw = board.source.substr(e.start, e.end - e.start);
 		place = state.at("placements").at(source);
+		if (op.contains("value")) {
+			place.erase("value");
+		}
 	}
 	string text = instantiate(raw, package, id, ref, op.value("value", Json(nullptr)), library);
 	auto fp = parse_one(text);

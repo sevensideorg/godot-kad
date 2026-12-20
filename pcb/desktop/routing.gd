@@ -18,6 +18,7 @@ var title := Label.new()
 var help := Label.new()
 var summary := Label.new()
 var net_ids := []
+var previous_sizes := {}
 var chosen := {}
 var steps := []
 var cursor := Vector2i.ZERO
@@ -71,7 +72,7 @@ func _ready() -> void:
 		box.fit_to_longest_item=false
 		box.clip_text=true
 		box.item_selected.connect(func(_index): view.queue_redraw())
-	net.item_selected.connect(func(_i): auto_net=false)
+	net.item_selected.connect(func(_i): auto_net=false; apply_class())
 	row("net","Net",net)
 	for name in ["F.Cu","B.Cu"]:
 		layer.add_item(name)
@@ -137,6 +138,19 @@ func refresh(first: bool) -> void:
 		details.text="  Live gap warnings use the internal DRC minimum. Run KiCad DRC before fabrication."
 	if first or base!=view.revision:
 		cancel()
+		apply_class()
+
+func apply_class() -> void:
+	if mode=="copper": return
+	var rule: Dictionary=view.board.get("netRules",{}).get(net_id(),{})
+	for k in ["width","size","drill"]:
+		if not rule.is_empty():
+			if not previous_sizes.has(k): previous_sizes[k]=fields[k].text
+			fields[k].text=str(float(rule[k])/1e6)
+		elif previous_sizes.has(k):
+			fields[k].text=previous_sizes[k]
+	if rule.is_empty(): previous_sizes.clear()
+	net.tooltip_text="" if rule.is_empty() else "%s   ·   %s mm minimum gap" % [rule.name,float(rule.clearance)/1e6]
 
 func enter(tool: String) -> void:
 	cancel()
@@ -145,6 +159,7 @@ func enter(tool: String) -> void:
 	if visible:
 		if net_ids.has(view.active_net) and view.active_net!="":
 			net.select(net_ids.find(view.active_net))
+		apply_class()
 		update_controls()
 
 func update_controls() -> void:
@@ -213,6 +228,7 @@ func cancel() -> void:
 	steps.clear()
 	if auto_net and net.item_count>0:
 		net.select(0)
+		apply_class()
 	auto_net=false
 	connected.clear()
 	drag_handle=""
@@ -262,6 +278,7 @@ func pick_net() -> bool:
 		if net_id()=="":
 			auto_net=true
 			net.select(net_ids.find(hit_net))
+			apply_class()
 		elif net_id()!=hit_net:
 			notice.emit("Select the matching net or choose From pad / endpoint.")
 			return false

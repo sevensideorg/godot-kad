@@ -64,7 +64,7 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "inspect", "erc", "schematic", "sync", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
@@ -72,6 +72,10 @@ func execute(ctx context.Context, args []string) int {
 		var revision, limit, offset int
 		f := command.Flags()
 		switch name {
+		case "erc":
+			command.Short = "Check schematic connections and pin conflicts"
+		case "schematic":
+			command.Short = "Inspect schematic symbols, pins and logical nets"
 		case "new":
 			command.Short = "Create a KiCad 9 project with a blank two-layer board"
 			f.StringVar(&projectName, "name", "", "project name and new folder name")
@@ -80,11 +84,16 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&width, "width", "80mm", "board width")
 			f.StringVar(&height, "height", "50mm", "board height")
 			f.StringVar(&thickness, "thickness", "1.6mm", "board thickness")
-		case "plan", "diff", "apply":
-			f.StringVar(&input, "input", "", "JSON path or - for stdin")
+		case "sync", "plan", "diff", "apply":
+			revision = -1
+			f.StringVar(&input, "input", "", "JSON path or - for stdin, .kicad_sch for sync")
 			command.MarkFlagRequired("input")
+			if name == "sync" {
+				command.Short = "Preview schematic import on an empty board or connection changes on matching parts"
+				f.StringVar(&output, "output", "", "write a reviewable plan when changes exist")
+			}
+			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 			if name == "plan" {
-				f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 				f.StringVar(&output, "output", "", "write an applicable plan to a new file")
 			}
 		case "undo", "redo", "save", "refill":
@@ -97,7 +106,7 @@ func execute(ctx context.Context, args []string) int {
 		case "export":
 			f.StringVar(&output, "output", "", "new directory for generated files")
 			command.MarkFlagRequired("output")
-			f.StringVar(&format, "format", "gerber,drill,step", "comma-separated gerber,drill,step (board only)")
+			f.StringVar(&format, "format", "gerber,drill,step", "choose gerber,drill,step (board only),bom,pos,schematic")
 			f.BoolVar(&includeDRC, "drc", false, "include a KiCad DRC report from the same snapshot")
 			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "drc":
@@ -143,7 +152,9 @@ func execute(ctx context.Context, args []string) int {
 				board = resolved
 			}
 			req := obj{"command": name}
-			if input != "" {
+			if name == "sync" {
+				req["input"], req["directory"] = input, directory
+			} else if input != "" {
 				val, err := inputFile(input)
 				if err != nil {
 					return err
@@ -158,11 +169,13 @@ func execute(ctx context.Context, args []string) int {
 					ops, _ := val["operations"].([]any)
 					var catalogIndex catalog
 					for _, entry := range ops {
-						op, ok := entry.(obj)
-						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone" && op["op"] != "setOutline" && op["op"] != "addHole" && op["op"] != "addSilk" && op["op"] != "addCutout" && op["op"] != "addFootprint" && op["op"] != "duplicateFootprint") {
+						op, _ := entry.(obj)
+						switch op["op"] {
+						case "addTrack", "addVia", "addZone", "setOutline", "addHole", "addSilk", "addCutout", "addFootprint", "duplicateFootprint", "replaceFootprint":
+						default:
 							continue
 						}
-						if op["op"] == "addFootprint" && op["module"] == nil {
+						if (op["op"] == "addFootprint" || op["op"] == "replaceFootprint") && op["module"] == nil {
 							if catalogIndex == nil {
 								catalogIndex, err = scanLibrary(directory)
 								if err != nil {
@@ -175,7 +188,7 @@ func execute(ctx context.Context, args []string) int {
 								return err
 							}
 						}
-						if _, exists := op["id"]; !exists {
+						if _, exists := op["id"]; !exists && op["op"] != "replaceFootprint" {
 							if _, err := rand.Read(id[:]); err != nil {
 								return err
 							}
@@ -209,6 +222,8 @@ func execute(ctx context.Context, args []string) int {
 			var err error
 			if name == "library" {
 				result, err = library(ctx, obj{"directory": directory, "package": packageName, "filter": filter, "limit": limit, "offset": offset})
+			} else if name == "sync" {
+				result, err = syncSheet(ctx, board, req)
 			} else if name == "refill" {
 				result, err = runRefill(ctx, board, req)
 			} else if name == "drc" {
@@ -241,7 +256,7 @@ func execute(ctx context.Context, args []string) int {
 					data["corePath"] = corePath()
 					data["zonePython"] = zonePython()
 				}
-				if name == "plan" && output != "" {
+				if (name == "plan" || name == "sync") && output != "" && result["data"].(obj)["plan"] != nil {
 					f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 					if err != nil {
 						return err

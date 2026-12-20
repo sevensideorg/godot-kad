@@ -67,7 +67,7 @@ inline Json placement_warnings(const Board &board, const Json &poses, const Json
 	Json warnings = Json::array();
 	std::map<string, const Json *> moved;
 	for (const auto &change : changes) {
-		if (change.contains("afterPose") && change.at("op") != "moveReference" && change.at("op") != "lock" && change.at("op") != "unlock") {
+		if (change.contains("afterPose") && change.at("op") != "setValue" && change.at("op") != "moveReference" && change.at("op") != "lock" && change.at("op") != "unlock") {
 			moved.emplace(change.at("id").get<string>(), &change.at("afterPose"));
 		}
 	}

@@ -11,6 +11,8 @@ var exporter := preload("res://export_panel.gd").new()
 var layer_checks := {}
 var net_filter := CheckBox.new()
 var view := View.new()
+var circuit := preload("res://circuit.gd").new()
+var rules := preload("res://net_classes.gd").new()
 var spatial := preload("res://preview_3d.gd").new()
 var library := preload("res://part_library.gd").new()
 var silk := preload("res://silk_editor.gd").new()
@@ -187,6 +189,9 @@ func _ready() -> void:
 	spatial.setup(self,scene)
 	build_library(lower)
 	build_inspector(right)
+	circuit.setup(self,scene,lower)
+	add(docks.page(right,"Rules",icon("DRC")),rules,true,true)
+	rules.setup(self)
 	var bottom := HBoxContainer.new()
 	add(root,bottom)
 	add(bottom,status,true)
@@ -230,8 +235,8 @@ func top(root: Control) -> void:
 	add(root,row)
 	label(row,"   PCB Studio     ")
 	menu(row,"File",{"New Project…    Ctrl+N":projects.open,"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
-	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Net Editor…":net_editor.open,"Add footprint…":library.open,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
-	menu(row,"View",{"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
+	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Net Editor…":net_editor.open,"Add footprint…":library.open,"Change footprint…":library.change_package,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
+	menu(row,"View",{"Schematic    F5":toggle_sheet,"Net classes":docks.focus.bind("Rules"),"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
 	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
 	menu(row,"Help",{"About PCB Studio":about})
 	add(row,file_label,true)
@@ -315,8 +320,13 @@ func reveal_copper() -> void:
 	view.queue_redraw()
 	spatial.refresh()
 
+func toggle_sheet() -> void:
+	if revision<0: return
+	docks.focus("Scene" if circuit.active() else "Schematic")
+
 func frame_active() -> void:
-	if spatial.active(): spatial.fit()
+	if circuit.active(): circuit.fit()
+	elif spatial.active(): spatial.fit()
 	else: view.fit()
 
 func build_scene(tabs: TabContainer) -> void:
@@ -425,8 +435,14 @@ func build_inspector(tabs: TabContainer) -> void:
 				input.text_submitted.connect(func(_s): submit_position())
 			if key=="Rotation":
 				input.text_submitted.connect(submit_angle)
+			if key=="Value":
+				input.text_submitted.connect(func(value):
+					if view.movable and view.selection.size()==1 and value!=current.value:
+						submit_batch([{"op":"setValue","id":current.id,"value":value}],revision))
 			add(row,input,true)
 			info[key]=input
+		if heading=="Footprint":
+			button(content,"Change footprint…","BoxMesh",library.change_package)
 		if heading=="Electrical":
 			button(content,"Assign pad nets…","ListSelect",net_editor.open)
 		if heading=="Transform":
@@ -529,6 +545,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not library.draft.is_empty():
 		if event.keycode==KEY_ESCAPE: library.cancel()
 		return
+	if event.keycode==KEY_F5:
+		toggle_sheet()
+		return
+	if circuit.active() and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if circuit.key(event.keycode): return
+		if not view.is_visible_in_tree() and event.keycode not in [KEY_F6,KEY_F7,KEY_F8]: return
 	if event.keycode==KEY_F6:
 		spatial.toggle()
 		return
@@ -615,7 +637,7 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return net_editor.visible or not library.draft.is_empty() or not library.preview.is_empty() or silk.changed or not silk.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return circuit.busy() or net_editor.visible or not library.draft.is_empty() or not library.preview.is_empty() or silk.changed or not silk.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
@@ -634,6 +656,7 @@ func open_board(path: String) -> void:
 	exporter.clear()
 	drc.close()
 	spatial.clear()
+	circuit.cancel()
 	guides.reset()
 	layout_waiting = false
 	set_tool("move")
@@ -714,7 +737,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 		if command=="inspect":
 			client.close()
 			if revision<0: projects.fail(str(response.errors[0].message))
-		elif command=="diff":
+		elif command in ["diff","sync"]:
 			review.text=str(response.errors[0].message)
 		else:
 			set_selection(view.selection.keys())
@@ -736,7 +759,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			if not library.draft.is_empty() and library.base!=revision:
 				library.cancel()
 				report("Board changed. Placement cancelled.")
-			var changed: bool=data.footprints.size()!=view.by_id.size() or data.footprints.any(func(fp): return not view.by_id.has(fp.id))
+			var changed: bool=data.footprints.size()!=view.by_id.size() or data.footprints.any(func(fp): return not view.by_id.has(fp.id) or view.by_id[fp.id].package!=fp.package or view.by_id[fp.id].value!=fp.value)
 			if net_editor.visible and net_editor.base!=revision:
 				net_editor.close()
 				report("Board changed. Net draft discarded. Reopen Net Editor to review the new revision.")
@@ -753,6 +776,8 @@ func on_reply(command: String, response: Dictionary) -> void:
 						if net.id==view.active_net: nets.select(nets.item_count-1)
 				view.active_net=nets.get_item_metadata(nets.get_selected_items()[0])
 			view.update(data,revision,first)
+			circuit.refresh(first)
+			rules.refresh(first)
 			if changed or first:
 				rebuild_tree()
 				populate_cards()
@@ -795,13 +820,21 @@ func on_reply(command: String, response: Dictionary) -> void:
 				library.preview.clear()
 			if first:
 				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Copper      %s   Zone      %s   Edge      %s   Silk" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone),OS.get_keycode_string(shortcuts.Edge),OS.get_keycode_string(shortcuts.Silk)])
-		"plan","diff":
+		"plan","diff","sync":
+			if command=="sync" and data.get("unchanged",false):
+				review.text="All schematic connections match the board."
+				return
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
 				return
 			pending_plan=data.plan
 			accept.disabled=false
 			review.text="Revision %d   ·   Limited checks only. Run DRC before use.\n" % revision
+			if command=="sync":
+				if view.by_id.is_empty():
+					review.add_text("Import footprints and nets. Check provisional positions and pin types before routing.\n")
+				else:
+					review.add_text("Pin assignments only. Tracks, vias and zones stay on their previous nets. Recheck routing after applying.\n")
 			view.proposed.clear()
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
@@ -814,9 +847,18 @@ func on_reply(command: String, response: Dictionary) -> void:
 					continue
 				if change.has("afterFootprint"):
 					library.preview.append(change)
+					if change.op=="replaceFootprint": review.add_text("Replace "+change.beforeFootprint.package+". Tracks stay in place. Recheck routing.\n")
 					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
 					review.add_text("%s   %s   %s   %s   %s\n" % [change.op.capitalize(),fp.ref,fp.package,fp.value,describe(fp)])
 					view.queue_redraw()
+					continue
+				if change.op=="setValue":
+					var original: String=view.by_id[change.id].value
+					review.add_text("%s    %s → %s\n" % [change.ref,original,change.afterPose.get("value",original)])
+					continue
+				if change.has("afterClasses") or change.op=="moveSymbol":
+					var detail: String=str(View.mm(change.afterSymbol))+" mm" if change.op=="moveSymbol" else JSON.stringify(change.afterClasses.get(change.id,{}))
+					review.add_text("%s    %s   %s\n" % [change.op,change.ref,detail])
 					continue
 				if change.has("afterSilk") or change.op=="moveReference":
 					silk.preview.append(change)
@@ -1019,8 +1061,9 @@ func set_selection(ids: Array) -> void:
 	for key in info:
 		info[key].text=values.get(key,"")
 		info[key].tooltip_text=info[key].text
-		info[key].editable=view.movable and (key in ["X (mm)","Y (mm)"] or (key=="Rotation" and not multi))
+		info[key].editable=view.movable and (key in ["X (mm)","Y (mm)"] or (key in ["Rotation","Value"] and not multi))
 	refresh_coordinates()
+	circuit.queue_redraw()
 	preview.part=current
 	preview.queue_redraw()
 	for card in cards.get_children():
@@ -1187,6 +1230,9 @@ func travel(action: String) -> void:
 
 func save() -> void:
 	if projects.saving: return
+	if circuit.busy():
+		report("Finish or cancel the schematic edit first.")
+		return
 	if not library.draft.is_empty():
 		report("Finish or cancel placement first.")
 		return
@@ -1370,6 +1416,15 @@ func smoke() -> void:
 			if not guides.links.is_empty() and not guides.hits.is_empty(): break
 			await get_tree().process_frame
 		print("Ratsnest ",guides.links.size()," clearance hits ",guides.hits.size())
+	if OS.get_cmdline_user_args().has("--circuit-preview"):
+		docks.focus("Schematic")
+		docks.focus("Rules")
+		docks.focus("Project")
+		set_selection([])
+		if rules.picker.item_count>1:
+			rules.picker.select(1)
+			rules.choose(1)
+		circuit.fit.call_deferred()
 	if OS.get_cmdline_user_args().has("--3d-preview"):
 		docks.focus("Inspector")
 		docks.focus("Project")

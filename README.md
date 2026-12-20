@@ -1,12 +1,12 @@
 # PCB Studio
 
-PCB Studio is a Windows-first editor for KiCad 9 boards built on [Godot 4.8](https://github.com/godotengine/godot). The desktop app and the `pcb` CLI share one board session and undo history.
+Design a circuit, lay out a two-layer PCB and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history.
 
-![Live clearance warning over a GND pour on the Orbit sample board](pcb/docs/zone-guides.png)
+![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
 
-Use **A** to [find and place footprints](pcb/docs/library.png), **O** for [board outlines and mounting holes](pcb/docs/outline.png), **S** for [silkscreen](pcb/docs/silk.png), **Z** for [copper zones](pcb/docs/zones.png) and **J** to jump to a clearance warning. Use **F6** for 3D, **F7** for design checks and **F8** for Gerber, Excellon and board-only STEP exports. Full DRC and exports require KiCad 9. Zone refill uses its Python module `pcbnew`.
+Press **F5** for the schematic, **A** to add a part and **N** to edit nets. Use **F6** for 3D, **F7** for DRC and **F8** for manufacturing files, BOM, placement CSV and schematic export. KiCad 9 handles sync, full checks and export. Zone refill requires `pcbnew`.
 
-**v0.0.1.0 preview · Windows x64 and ARM64** — Work on a copy. Press **N** to [edit nets and assign pads](pcb/docs/nets.png) on new or existing parts. Moving or deleting a part leaves its tracks in place.
+**v0.0.1.0 preview · Targeting Windows x64 and ARM64** — Work on a copy. Check routing after moving or replacing parts.
 
 ## Run on Windows
 
@@ -20,4 +20,4 @@ godot --path desktop
 
 In [Projects](pcb/docs/projects.png), create a two-layer board, reopen a recent project, or choose **Open sample** for Orbit. Press **Ctrl+N** to return here.
 
-[User guide (Japanese)](pcb/README.md) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)
+[User guide (Japanese)](pcb/README.md) · [LED example](pcb/skills/pcb-cli/templates/led-board.ps1) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)

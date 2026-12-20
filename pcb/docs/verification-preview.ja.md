@@ -6,12 +6,20 @@
 
 | 対象 | 確認内容 |
 | --- | --- |
-| Linux x64 | CLI 22件、Godot 13本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
+| Linux x64 | CLI 24件、Godot 14本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
 | Linux ARM64 | QEMU 上で CLI のバージョンと C++ コアの未接続147件、内蔵 DRC、配線時の接触警告を確認 |
 | Windows x64 | LLVM-MinGW と Go でクロスビルド。Wine 10 で CLI 11件を実行 |
 | Windows ARM64 | LLVM-MinGW、Go、Godot 公式 ARM64 テンプレートを使用。Windows ARM64 上での実行は未検証 |
 
 全パッケージで GUI、CLI、C++ コアの実行形式と CPU 種別を照合します。Windows 11 実機、実 GPU、Windows 版 KiCad との連携は未検証です。
+
+## [回路図とネットクラス](circuit.png)
+
+- Linux x64、Godot 4.8、KiCad 9.0.2 で確認しました。今回の機能の Windows と ARM64 での確認は未実施です。
+- 空基板から [5 V 表示灯](beacon-export.png) を作成。J1.2 → R1（1 kΩ）→ D1.2、D1.1 → J1.1 の接続を照合しました。内蔵検査と KiCad の ERC・DRC はこの例で指摘 0 件。実基板の通電・発注試験は行っていません。
+- Gerber、Excellon、部品表、実装座標、回路図、検査結果を同じリビジョンから出力し、マニフェストの 28 ファイルのサイズと SHA-256 を照合。BOM と実装座標は各3行です。
+- KiCad 回路図を別の空基板に取り込み、部品3点、ネット3本、パッド6個を1回の操作で反映。再同期時の差分なし、一括 Undo、外部の部品不一致の拒否、既存基板への接続差分も確認しました。
+- 配線の両側でクラス間隔を確認。部品値、シート位置、フットプリント、接続、クラスを編集し、保存と取り消しを繰り返して元の基板とバイト単位で一致することを確認しました。
 
 ## [シルク印刷](silk.png)
 

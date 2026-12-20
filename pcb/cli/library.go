@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -162,4 +163,17 @@ outer:
 		names = names[offset:min(offset+limit, total)]
 	}
 	return obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"items": names, "total": total}, "errors": []obj{}}, nil
+}
+
+// Use only embedded files in temporary jobs and published sheet bundles.
+func writeStarter(dir string) error {
+	lib, err := fs.Sub(starter, "starter")
+	if err != nil {
+		return err
+	}
+	if err = os.CopyFS(filepath.Join(dir, "Starter.pretty"), lib); err != nil {
+		return err
+	}
+	const table = `(fp_lib_table (version 7) (lib (name "Starter")(type "KiCad")(uri "${KIPRJMOD}/Starter.pretty")(options "")(descr "PCB Studio starter library")))`
+	return os.WriteFile(filepath.Join(dir, "fp-lib-table"), []byte(table), 0600)
 }

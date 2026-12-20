@@ -21,6 +21,8 @@ var description: Label
 var reference := LineEdit.new()
 var value := LineEdit.new()
 var place: Button
+var replacing := {}
+var footer_hint: Label
 var confirm := ConfirmationDialog.new()
 var catalog := []
 var matches := []
@@ -124,7 +126,7 @@ func setup(app) -> void:
 	box.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
 	box.add_child(footer)
-	editor.label(footer,"New pads have no net assignment.",true)
+	footer_hint=editor.label(footer,"",true)
 	editor.button(footer,"Cancel","",close)
 	place=editor.button(footer,"Place footprint","BoxMesh",start)
 	place.add_theme_stylebox_override("normal",editor.style("30679e",7))
@@ -138,8 +140,21 @@ func available() -> bool:
 		return false
 	return true
 
-func open() -> void:
+func change_package() -> void:
+	if view.selection.size()!=1 or not view.movable:
+		editor.report("Select a single unlocked footprint.")
+		return
+	open(editor.current)
+
+func open(target: Dictionary={}) -> void:
 	if not available(): return
+	replacing=target
+	base=editor.revision
+	reference.editable=replacing.is_empty()
+	value.editable=reference.editable
+	footer_hint.text="New pads have no net assignment." if reference.editable else "Matches by pad number. Review routing after replacement."
+	place.text="Place symbol" if editor.circuit.active() else "Place footprint"
+	if not replacing.is_empty(): place.text="Review replacement"
 	show()
 	search.grab_focus()
 	search.select_all()
@@ -195,8 +210,8 @@ func receive(_command: String, reply: Dictionary) -> void:
 	var prefix := name_only.get_slice("_",0).to_upper()
 	if prefix not in ["C","R","J","D","L","Q","SW","Y","F","LED","TP"]:
 		prefix="J" if requested.begins_with("Connector") else "U"
-	reference.text=unique(prefix,used_refs())
-	value.text=part.value
+	reference.text=unique(prefix,used_refs()) if replacing.is_empty() else replacing.ref
+	value.text=part.value if replacing.is_empty() else replacing.value
 	description.text="%s   ·   %d pads   ·   Front" % [requested.get_slice(":",0),part.pads.size()]
 	description.tooltip_text=requested
 	validate(reference.text)
@@ -259,7 +274,7 @@ func unique(prefix: String, used: Dictionary) -> String:
 	return prefix+str(i)
 
 func validate(text: String) -> void:
-	var valid := valid_ref.search(text)!=null and not used_refs().has(text.to_upper())
+	var valid := not replacing.is_empty() or (valid_ref.search(text)!=null and not used_refs().has(text.to_upper()))
 	reference.modulate=Color.WHITE if valid else Color("ff967c")
 	reference.tooltip_text="" if valid else "Enter an unused reference, for example R12."
 	place.disabled=part.is_empty() or not valid
@@ -315,10 +330,20 @@ func pad_shape(wh: Vector2, ink: Color, ratio: float) -> void:
 func start() -> void:
 	validate(reference.text)
 	if not visible or place.disabled or not available(): return
+	if not replacing.is_empty():
+		var change := {"op":"replaceFootprint","id":replacing.id,"package":requested,"module":module}
+		var review := {"transaction":Route.uuid(),"baseRevision":base,"operations":[change]}
+		if editor.client.send({"command":"diff","plan":review}):
+			close()
+			editor.docks.focus("AI Review")
+		return
 	var op := {"op":"addFootprint","id":Route.uuid(),"package":requested,"module":module,"ref":reference.text,"value":value.text}
 	part.ref=op.ref
 	part.value=op.value
 	close()
+	if editor.circuit.active():
+		editor.circuit.begin(op)
+		return
 	begin([{"op":op,"fp":part,"offset":Vector2i.ZERO}],view.world(view.size/2))
 
 func copy_selection() -> void:

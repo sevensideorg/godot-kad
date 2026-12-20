@@ -1,8 +1,8 @@
 extends Node
 
 const Client = preload("res://client.gd")
-const FORMATS := {"gerber":"Gerber X2","drill":"Excellon drill","step":"STEP"}
-const KINDS := {"gerber":"Gerber X2","drill":"Excellon","step":"STEP body","job":"Gerber job","drc":"KiCad DRC","manifest":"Manifest"}
+const FORMATS := {"gerber":"Gerber X2","drill":"Excellon drill","step":"STEP","bom":"Bill of materials  ·  CSV","pos":"Pick and place  ·  mm CSV","schematic":"KiCad schematic"}
+const KINDS := {"gerber":"Gerber X2","drill":"Excellon","step":"STEP body","bom":"BOM","pos":"Pick and place","schematic":"Schematic","job":"Gerber job","drc":"KiCad DRC","manifest":"Manifest","project":"Project","footprint":"Footprint","symbols":"Symbols","library":"Library table","erc":"KiCad ERC"}
 var editor
 var worker := Client.new()
 var chooser := FileDialog.new()
@@ -56,7 +56,7 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 		var check := CheckBox.new()
 		check.text=FORMATS[key]
 		check.add_theme_stylebox_override("pressed",editor.style("354353"))
-		check.button_pressed=true
+		check.button_pressed=key in ["gerber","drill","step"]
 		choices[key]=check
 		editor.add(box,check)
 		if key=="gerber":
@@ -66,7 +66,7 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 		if key=="step": text(box,"Board body with holes  ·  No components")
 	editor.add(box,HSeparator.new())
 	with_drc.add_theme_stylebox_override("pressed",editor.style("354353"))
-	with_drc.text="Include KiCad DRC report"
+	with_drc.text="Include KiCad DRC / sheet ERC"
 	with_drc.button_pressed=true
 	editor.add(box,with_drc)
 	text(box,"Findings do not block export. Review before fabrication.")

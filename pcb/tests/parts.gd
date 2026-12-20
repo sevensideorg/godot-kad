@@ -9,6 +9,7 @@ func run() -> void:
 	DirAccess.copy_absolute(sample,board)
 	editor=load("res://main.tscn").instantiate()
 	root.add_child(editor)
+	editor.docks.focus("Scene")
 	await wait_for_revision(0)
 	if failed:
 		quit(1)

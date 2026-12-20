@@ -27,7 +27,7 @@ pcb save --board $board --revision $revision --json
 pcb export --board $board --revision $revision --format gerber,drill,step --output $newFolder --drc --json
 ```
 
-Use `--library-dir` with library or plan to select a .pretty directory or its parent. Search results include the six bundled Starter footprints. See [placement](placement.md) for part operations.
+Use `--library-dir` with library, plan or sync to select a .pretty directory or its parent. Search results include the seven bundled Starter footprints. See [placement](placement.md) for part operations.
 
 ## Create a project
 
@@ -37,6 +37,22 @@ pcb inspect --board ".\Sensor Hub\Sensor Hub.kicad_pro" --json
 ```
 
 The parent directory must exist. The CLI creates a new subdirectory and writes a matching KiCad 9 project and empty two-layer board immediately. Existing folders yield exit code 4. Use a Windows-compatible name and positive mm dimensions with up to six decimal places. The example shows the default dimensions. Use the returned `data.board` or `data.project` with `--board`. Both use the same board session. The project path requires a matching board filename. No schematic is created.
+
+## Schematics and net classes
+
+```powershell
+pcb schematic --board $board --json
+pcb erc --board $board --json
+pcb sync --board $board --input $sheet --output $newPlan --json
+```
+
+Sync uses KiCad 9 to read a .kicad_sch. A blank board gets a preview of parts, provisional positions and connections. Select a compatible footprint library. On populated boards references, values, packages and pin numbers must match. Only pin assignments and new nets are planned. If data.unchanged is true, no plan is written. Review the plan before applying. Existing tracks and vias stay on their original nets.
+
+Use a separate plan for each class. Width and via sizes are new routing defaults. The internal checker uses the largest applicable clearance. Inspect data.design and data.netRules for current values. Use moveSymbol for independent sheet positions and setValue for a shared part value. See `contracts/v1/design.schema.json`.
+
+```json
+{"baseRevision":0,"operations":[{"op":"setNetClass","id":"Power","nets":["GND"],"width":"0.4mm","clearance":"0.25mm","size":"0.8mm","drill":"0.4mm"}]}
+```
 
 ## Nets and pad assignments
 
@@ -49,7 +65,7 @@ Check `netEditingEnabled`. Query nets for codes, names and usage counts. Query p
 ]}
 ```
 
-Use a separate plan for net operations. Omit the code on `addNet` for automatic numbering or provide an unused positive code when assigning pads in the same plan. Use `renameNet` with id and name to preserve the code. Use an empty net string on `assignPadNet` to detach a pad. Use `deleteNet` with id only after all references are removed. Code 0 is reserved. The board does not synchronize schematic or project rules. Recheck routing, zone fills and DRC after changes. See `contracts/v1/nets.schema.json`.
+Use a separate plan for net operations. Omit the code on `addNet` for automatic numbering or provide an unused positive code when assigning pads in the same plan. Use `renameNet` with id and name to preserve the code. Use an empty net string on `assignPadNet` to detach a pad. Use `deleteNet` with id only after all references are removed. Code 0 is reserved. The internal schematic shares pad assignments. External files and KiCad rule settings stay untouched. Recheck routing, zone fills and DRC after changes. See `contracts/v1/nets.schema.json`.
 
 ## Inspection and verification
 

@@ -1,0 +1,339 @@
+extends Control
+
+const View = preload("res://board_view.gd")
+const Route = preload("res://routing.gd")
+const PITCH := 2.54
+const INK := Color("d1e4ef")
+const LINE := Color("72dcb5")
+const HOT := Color("ffbf65")
+var editor
+var page: Control
+var symbols := {}
+var issues := ItemList.new()
+var check: Button
+var caption: Label
+var label := LineEdit.new()
+var pending := {}
+var start := {}
+var dragging := ""
+var offset := Vector2.ZERO
+var cursor := Vector2.ZERO
+var panning := false
+var scale_mm := 4.0
+var center := Vector2(100,60)
+var base := -1
+var fitted := false
+
+func setup(app,tabs: TabContainer,lower: TabContainer) -> void:
+	editor=app
+	page=editor.docks.page(tabs,"Schematic",editor.icon("ListSelect"))
+	var bar := HBoxContainer.new()
+	page.add_child(bar)
+	editor.button(bar,"Symbol","BoxMesh",func(): editor.library.open(),"Add a symbol with its footprint")
+	editor.button(bar,"Nets","",func(): editor.net_editor.open())
+	editor.button(bar,"Sync","",sync_sheet,"Import onto a blank board or review pin connections from a matching schematic")
+	editor.button(bar,"Rules","",editor.docks.focus.bind("Rules"))
+	label.placeholder_text="New wire name (optional)"
+	label.clear_button_enabled=true
+	editor.add(bar,label,true)
+	check=editor.button(bar,"ERC","DRC",editor.docks.focus.bind("ERC"))
+	editor.button(bar,"Fit","",fit)
+	editor.button(bar,"PCB","",editor.docks.focus.bind("Scene"))
+	editor.add(page,self,true,true)
+	clip_contents=true
+	focus_mode=FOCUS_CLICK
+	caption=editor.label(page,"",true)
+	caption.add_theme_color_override("font_color",LINE)
+	editor.add(editor.docks.page(lower,"ERC",editor.icon("DRC")),issues,true,true)
+	issues.item_selected.connect(jump)
+	page.visibility_changed.connect(func():
+		if not active(): cancel()
+		elif not fitted: fit.call_deferred())
+	resized.connect(func():
+		if active() and not fitted: fit.call_deferred())
+
+func sync_sheet() -> void:
+	if editor.revision<0 or editor.has_preview(): return
+	var dialog := FileDialog.new()
+	add_child(dialog)
+	dialog.access=FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	dialog.filters=PackedStringArray(["*.kicad_sch ; KiCad schematic"])
+	dialog.current_dir=editor.board_path.get_base_dir()
+	dialog.file_selected.connect(func(path):
+		editor.clear_plan()
+		editor.docks.focus("AI Review")
+		editor.review.text="Reading schematic…"
+		if not editor.client.send({"command":"sync","input":path,"revision":base,"directory":editor.library.directory}):
+			editor.review.text="Session busy. Try again.")
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered_ratio(0.7)
+
+func active() -> bool:
+	return page!=null and page.is_visible_in_tree()
+
+func busy() -> bool:
+	return not pending.is_empty() or not start.is_empty() or dragging!=""
+
+func cancel() -> void:
+	start={}
+	pending={}
+	dragging=""
+	panning=false
+	hint()
+	queue_redraw()
+
+func hint() -> void:
+	if caption==null: return
+	if not pending.is_empty(): caption.text="  Click to place "+pending.ref+". The PCB footprint can be moved in Scene."
+	elif not start.is_empty(): caption.text="  Choose a second pin    ·    Delete disconnects the first pin    ·    Esc cancels"
+	else: caption.text="  Click two pins to wire    ·    Drag symbols    ·    Wheel to zoom    ·    Middle drag to pan"
+
+func refresh(first: bool) -> void:
+	if not first and base==editor.revision: return
+	base=editor.revision
+	cancel()
+	symbols.clear()
+	issues.clear()
+	var sheet: Dictionary=editor.view.board.circuit
+	for s in sheet.symbols: symbols[s.id]=s
+	for f in sheet.findings:
+		var i := issues.add_item("  "+f.ref+("."+f.pin if f.pin!="" else "")+"    ·    "+f.message)
+		issues.set_item_metadata(i,f.id)
+	check.text="ERC   "+str(issues.item_count)
+	if not issues.item_count: issues.add_item("  No basic connection issues. Check electrical requirements before fabrication.")
+	if first:
+		label.clear()
+		fitted=false
+	if active() and not fitted: fit.call_deferred()
+
+func jump(index: int) -> void:
+	var id=issues.get_item_metadata(index)
+	if not symbols.has(id): return
+	editor.docks.focus("Schematic")
+	editor.select(id)
+	center=View.mm(symbols[id].position)
+	scale_mm=maxf(scale_mm,4)
+	fitted=true
+	queue_redraw()
+
+func fit() -> void:
+	if size.x<100 or size.y<100 or editor.revision<0: return
+	var bounds := Rect2()
+	for s in symbols.values():
+		var half := Vector2(23,float(s.halfHeight)/1e6+14)
+		var box := Rect2(View.mm(s.position)-half,half*2)
+		bounds=bounds.merge(box) if bounds.has_area() else box
+	if not bounds.has_area(): bounds=Rect2(0,0,180,110)
+	center=bounds.get_center()
+	scale_mm=clampf(minf((size.x-64)/bounds.size.x,(size.y-70)/bounds.size.y),0.05,8)
+	fitted=true
+	queue_redraw()
+
+func screen(p: Vector2) -> Vector2:
+	return (p-center)*scale_mm+size/2
+
+func world(p: Vector2) -> Vector2:
+	return (p-size/2)/scale_mm+center
+
+func loc(s: Dictionary) -> Vector2:
+	return (cursor-offset).snapped(Vector2.ONE*1.27) if dragging==s.id else View.mm(s.position)
+
+func pin_at(s: Dictionary,pin: Dictionary) -> Vector2:
+	return loc(s)+View.mm(pin.offset)
+
+func begin(op: Dictionary) -> void:
+	cancel()
+	pending=op
+	cursor=world(get_local_mouse_position())
+	hint()
+	grab_focus()
+
+func place() -> void:
+	var board: Rect2=editor.view.bounds
+	var cols := maxi(1,floori(board.size.x/8))
+	var i := symbols.size()
+	var candidate := board.position+Vector2(4+8*(i%cols),4+8*floori(float(i)/cols))
+	pending.position=Route.coords(Vector2i((candidate.clamp(board.position,board.end)*1e6).round()))
+	pending.symbol=Route.coords(Vector2i((cursor*1e6).round()))
+	if editor.submit_batch([pending],base): cancel()
+
+func commands(pin: Dictionary,code: String) -> Array:
+	var ops := []
+	for id in pin.pads:
+		ops.append({"op":"assignPadNet","id":id,"net":code})
+	return ops
+
+func wire(pin: Dictionary,at: Vector2) -> void:
+	if not pin.editable or not editor.view.board.netEditingEnabled:
+		editor.report("This pin cannot be reassigned.")
+		return
+	if start.is_empty():
+		start={"pin":pin,"at":at}
+		hint()
+		return
+	var a: Dictionary=start.pin
+	if a.pads==pin.pads or (a.net!="" and a.net==pin.net):
+		cancel()
+		return
+	if a.net!="" and pin.net!="":
+		editor.report("Different nets. Reassign the pin explicitly in Nets.")
+		cancel()
+		return
+	var code: String=a.net if a.net!="" else pin.net
+	var ops := []
+	if code=="":
+		var next := 1
+		var name := label.text.strip_edges()
+		var used := {}
+		for n in editor.view.board.nets:
+			used[n.name]=true
+			next=maxi(next,int(n.id)+1)
+			if name!="" and name==n.name: code=n.id
+		if code=="":
+			code=str(next)
+			if name=="":
+				while used.has("N"+str(next)): next+=1
+				name="N"+str(next)
+			ops.append({"op":"addNet","name":name,"id":code})
+	for p in [a,pin]:
+		if p.net=="": ops.append_array(commands(p,code))
+	if editor.submit_batch(ops,base):
+		label.clear()
+		cancel()
+
+func key(code: Key) -> bool:
+	match code:
+		KEY_ESCAPE: cancel()
+		KEY_DELETE:
+			if not start.is_empty():
+				if start.pin.net!="": editor.submit_batch(commands(start.pin,"0"),base)
+				cancel()
+			elif not busy(): editor.library.delete_selection()
+		KEY_A: editor.library.open()
+		KEY_N: editor.net_editor.open()
+		KEY_F: fit()
+		_: return false
+	return true
+
+func _gui_input(event: InputEvent) -> void:
+	if editor.revision<0: return
+	if event is InputEventMouseMotion:
+		if panning: center-=event.relative/scale_mm
+		cursor=world(event.position)
+		if dragging!="" or panning or busy(): queue_redraw()
+		return
+	if not event is InputEventMouseButton: return
+	grab_focus()
+	cursor=world(event.position)
+	if event.button_index==MOUSE_BUTTON_MIDDLE:
+		panning=event.pressed
+		return
+	if not event.pressed:
+		if event.button_index==MOUSE_BUTTON_LEFT and dragging!="":
+			var s: Dictionary=symbols[dragging]
+			var p := loc(s)
+			if p.distance_to(View.mm(s.position))>0.01 and event.position.distance_to(screen(View.mm(s.position)+offset))>3:
+				editor.submit_batch([{"op":"moveSymbol","id":dragging,"position":Route.coords(Vector2i((p*1e6).round()))}],base)
+			cancel()
+		return
+	if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		scale_mm=clampf(scale_mm*(1.2 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.2),0.05,30)
+		center+=cursor-world(event.position)
+	elif event.button_index==MOUSE_BUTTON_RIGHT: cancel()
+	elif event.button_index==MOUSE_BUTTON_LEFT:
+		if not pending.is_empty():
+			place()
+			return
+		for s in symbols.values():
+			for pin in s.pins:
+				var at := pin_at(s,pin)
+				if screen(at).distance_to(event.position)<minf(10,scale_mm*1.24):
+					wire(pin,at)
+					queue_redraw()
+					return
+		cancel()
+		for s in symbols.values():
+			var d := cursor-loc(s)
+			if absf(d.x)<10 and absf(d.y)<float(s.halfHeight)/1e6+3:
+				editor.select(s.id)
+				offset=d
+				dragging=s.id
+				return
+		editor.set_selection([])
+	queue_redraw()
+
+func text_at(p: Vector2,value: String,ink: Color,px:=13) -> void:
+	var font := get_theme_default_font()
+	var span := font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px)
+	draw_string(font,p+Vector2(-span.x/2,px*0.32),value,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+
+func draw_symbol(s: Dictionary) -> void:
+	var c := screen(loc(s))
+	var h := float(s.halfHeight)*scale_mm/1e6
+	var w := 7.62*scale_mm
+	var ink := HOT if editor.view.selection.has(s.id) else INK
+	var box := Rect2(c-Vector2(w,h),Vector2(w,h)*2)
+	if not s.strokes.is_empty():
+		for stroke in s.strokes:
+			var line := PackedVector2Array()
+			for p in stroke: line.append(c+Vector2(float(p[0]),float(p[1]))*scale_mm*1.27)
+			draw_polyline(line,ink,2,true)
+	else:
+		draw_rect(box,Color("293742"))
+		draw_rect(box,ink,false,1.5)
+	for pin in s.pins:
+		var p := screen(pin_at(s,pin))
+		var sign_x := signf(p.x-c.x)
+		var q := Vector2(c.x+sign_x*w,p.y)
+		draw_line(p,q,ink,1.5,true)
+		draw_circle(p,clampf(scale_mm*0.7,2,4),LINE if pin.net!="" else HOT)
+		if scale_mm>3:
+			text_at((p+q)/2-Vector2(0,7),pin.number,Color("a6b9c9"),10)
+	var dy := h+12 if s.strokes.is_empty() else w*0.4+13
+	text_at(c-Vector2(0,dy),s.ref,ink)
+	if scale_mm>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12)
+
+func draw_net(pins: Array,lane: int) -> int:
+	var a: Vector2=pins[0].at
+	var name: String=pins[0].name
+	if pins.size()==2 and symbols.size()<30:
+		var b: Vector2=pins[1].at
+		var mid := (a+b)/2
+		if (b.x-a.x)*pins[0].dir>0 and pins[0].dir!=pins[1].dir:
+			draw_polyline([a,Vector2(mid.x,a.y),Vector2(mid.x,b.y),b],LINE,2,true)
+		else:
+			mid.y=maxf(a.y,b.y)+maxf(64,scale_mm*14)+lane*24
+			lane+=1
+			var u := a+Vector2(pins[0].dir*scale_mm*5,0)
+			var v := b+Vector2(pins[1].dir*scale_mm*5,0)
+			draw_polyline([a,u,Vector2(u.x,mid.y),Vector2(v.x,mid.y),v,b],LINE,2,true)
+		text_at(mid-Vector2(0,11),name,LINE,12)
+	elif scale_mm>=3:
+		for p in pins: text_at(p.at+Vector2(p.dir*(name.length()*3+9),0),name,LINE,10)
+	return lane
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO,size),Color("20252c"))
+	var step := PITCH*scale_mm
+	while step<12: step*=2
+	var zero := screen(Vector2.ZERO)
+	for i in ceili(size.x/step):
+		for j in ceili(size.y/step):
+			draw_circle(Vector2(fposmod(zero.x,step)+step*i,fposmod(zero.y,step)+step*j),1,Color("3c444f"))
+	if editor.revision<0: return
+	if symbols.is_empty() and pending.is_empty(): text_at(size/2,"Add a symbol to start a circuit",INK,16)
+	var nets := {}
+	for s in symbols.values():
+		for pin in s.pins:
+			if pin.net=="": continue
+			if not nets.has(pin.net): nets[pin.net]=[]
+			nets[pin.net].append({"at":screen(pin_at(s,pin)),"dir":signf(float(pin.offset[0])),"name":pin.name})
+	var lane := 0
+	for pins in nets.values(): lane=draw_net(pins,lane)
+	for s in symbols.values(): draw_symbol(s)
+	if not start.is_empty(): draw_line(screen(start.at),screen(cursor),HOT,2,true)
+	if not pending.is_empty():
+		draw_rect(Rect2(screen(cursor)-Vector2(34,22),Vector2(68,44)),HOT,false,2)
+		text_at(screen(cursor),pending.ref,HOT)

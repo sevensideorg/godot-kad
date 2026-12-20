@@ -1,5 +1,5 @@
 #pragma once
-#include "copper.hpp"
+#include "zones.hpp"
 #include "preview.hpp"
 
 #include <set>
@@ -8,6 +8,7 @@ struct Board {
 	string source;
 	Json data;
 	Copper copper;
+	zones::Store pours;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
 
@@ -34,7 +35,12 @@ struct Board {
 		}
 		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;
-		const bool zones = root.find("zone") != nullptr;
+		pours.init(root, copper, data);
+		const bool zones = root.find("zone") && !pours.enabled;
+		if (zones) {
+			copper.enabled = false;
+			data["routingEnabled"] = false;
+		}
 		for (auto &e : root.children) {
 			auto kind = e.at(0);
 			if (kind == "net") {
@@ -134,7 +140,7 @@ struct Board {
 		require(indices.contains(id), "unknown footprint UUID");
 		return data.at("footprints").at(indices.at(id));
 	}
-	string render(const Json &placements, const Json &edits) const {
+	string render(const Json &placements, const Json &edits, const Json &items) const {
 		Patches patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
@@ -142,6 +148,7 @@ struct Board {
 			}
 		}
 		copper.render(patches, edits);
+		pours.render(patches, source, data.at("zoneItems"), items, copper.insertion);
 		return patches.apply(source);
 	}
 };

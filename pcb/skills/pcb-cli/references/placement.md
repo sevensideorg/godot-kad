@@ -22,6 +22,6 @@ Edge alignment uses axis-aligned bounds of transformed pad size rectangles. Chec
 
 For rotate and flip, omitting pivotId keeps each part at its own origin. For a group rotation or flip, repeat the same pivotId in every operation including the pivot itself. Positions are evaluated against the same base revision. An invalid target rejects the whole batch. Unchanged parts are omitted from the diff. An entirely unchanged plan is rejected.
 
-Check movable before geometry edits, flippable for flips, and lockable before changing locks. Avoid grouped boards, zones, custom pad shapes and other unsupported structures. Review beforePose and afterPose for every changed part. Check boundaries, design rules and clearance separately. Fixed tracks can become disconnected. Do not infer an electrical connection from overlap.
+Check movable before geometry edits, flippable for flips, and lockable before changing locks. Avoid grouped boards, unsupported zones, custom pad shapes and other unsupported structures. Review beforePose and afterPose for every changed part. Check boundaries, design rules and clearance separately. Fixed tracks can become disconnected. Do not infer an electrical connection from overlap.
 
 [plan-placement.ps1](../templates/plan-placement.ps1) prepares a reviewable multi-part plan and stops after diff. [move-one.ps1](../templates/move-one.ps1) prepares a +1 mm X translation and accepts -Apply when authorized. Saving is separate.

@@ -10,6 +10,7 @@ pcb inspect --board $board --json --non-interactive
 pcb query --board $board --filter U1 --limit 20 --offset 0 --json
 pcb query --board $board --type segments --limit 20 --json
 pcb query --board $board --type vias --limit 20 --json
+pcb query --board $board --type zones --limit 20 --json
 pcb drc --board $board --engine internal --clearance 0.2mm --json
 pcb drc --board $board --engine kicad --json
 pcb plan --board $board --input $edits --output $plan --json
@@ -25,3 +26,22 @@ For the 3D view, inspect returns data.preview3D with thickness (nullable), board
 KiCad mode requires kicad-cli 9. Read [verification](verification.md) for prerequisites and report comparison. Use a new output path. The plan file is the object under data.plan. Inspect it before applying. To undo or redo, run `pcb undo --board $board --transaction $target --revision $revision --json` or the corresponding redo command. Take the target from data.undo or data.redo of a fresh history result.
 
 The envelope contains apiVersion, ok, revision, data, errors. Exit codes are 0 success, 1 internal, 2 arguments, 3 dependencies or I/O, 4 conflict, 5 validation, 124 timeout and 130 interrupted. Use --timeout 15s to adjust a request deadline. A timeout does not imply rollback.
+
+## Copper zones
+
+Check `zonesEnabled`, `zoneItems` and the net name in `inspect`. This example uses the Orbit sample at revision 0 with GND on net 1. Review the outline, layer and clearance before applying.
+
+```json
+{
+  "baseRevision": 0,
+  "operations": [{
+    "op": "addZone", "net": "1", "layer": "F.Cu", "connection": "solid",
+    "clearance": "0.2mm", "minThickness": "0.2mm", "priority": 0,
+    "points": [["0mm","0mm"],["72mm","0mm"],["72mm","40mm"],["0mm","40mm"]]
+  }]
+}
+```
+
+Use `updateZone` with the UUID and changed fields, or `deleteZone` with the UUID alone. Use 3–1024 points in a single simple polygon. Apply through the usual plan and diff workflow. Changes to placement, routing or zones invalidate existing fills in the same transaction.
+
+Run `pcb refill --board $board --revision $revision --json` on the current revision before DRC or export when `zoneFillRequired` is true. This uses KiCad 9 pcbnew on a temporary copy and updates the session. Set `PCB_KICAD_PYTHON` to the interpreter's absolute path if needed. Check each zone for empty fills, run KiCad DRC and use the new revision for an explicit save.

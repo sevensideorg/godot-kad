@@ -190,6 +190,12 @@ func run() -> void:
 	if editor.has_preview():
 		editor.report("Apply or cancel the preview before running DRC.")
 		return
+	if editor.view.board.zoneFillRequired:
+		fail("Use Zone → Refill all before running DRC.")
+		return
+	if editor.view.board.zones>0 and engine.selected==0:
+		engine.select(1)
+		engine.item_selected.emit(1)
 	reset_view()
 	job_revision=editor.revision
 	var req := {"command":"drc","engine":"internal" if engine.selected==0 else "kicad","revision":job_revision}

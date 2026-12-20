@@ -57,9 +57,9 @@ func refresh() -> void:
 	check_error=""
 	last_move={}
 	last_delta=Vector2.ZERO
-	toggle.disabled=not view.board.routingEnabled
+	toggle.disabled=not view.board.routingEnabled or view.board.zones>0
 	toggle.text="Ratsnest"
-	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Requires two copper layers without groups, zones or copper arcs"
+	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for zones, groups, arcs or multilayer boards"
 	if client.child.is_empty() and not toggle.disabled:
 		client.open(editor.board_path,false)
 

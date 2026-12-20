@@ -64,7 +64,7 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad PCB path")
-	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
+	for _, name := range []string{"version", "schema", "doctor", "inspect", "query", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format string
 		var includeDRC bool
@@ -77,10 +77,10 @@ func execute(ctx context.Context, args []string) int {
 			if name == "plan" {
 				f.StringVar(&output, "output", "", "write an applicable plan to a new file")
 			}
-		case "undo", "redo", "save":
+		case "undo", "redo", "save", "refill":
 			f.IntVar(&revision, "revision", -1, "expected current revision")
 			command.MarkFlagRequired("revision")
-			if name != "save" {
+			if name == "undo" || name == "redo" {
 				f.StringVar(&tx, "transaction", "", "target transaction ID")
 				command.MarkFlagRequired("transaction")
 			}
@@ -95,7 +95,7 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
 			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "query":
-			f.StringVar(&itemType, "type", "footprints", "footprints, segments or vias")
+			f.StringVar(&itemType, "type", "footprints", "footprints, segments, vias or zones")
 			f.StringVar(&filter, "filter", "", "reference, value, net, layer or ID substring")
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
@@ -127,7 +127,7 @@ func execute(ctx context.Context, args []string) int {
 					ops, _ := val["operations"].([]any)
 					for _, entry := range ops {
 						op, ok := entry.(obj)
-						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia") {
+						if !ok || (op["op"] != "addTrack" && op["op"] != "addVia" && op["op"] != "addZone") {
 							continue
 						}
 						if _, exists := op["id"]; !exists {
@@ -153,7 +153,7 @@ func execute(ctx context.Context, args []string) int {
 				req["revision"] = revision
 				req["transaction"] = tx
 			}
-			if name == "drc" && !cmd.Flags().Changed("timeout") {
+			if (name == "drc" || name == "refill") && !cmd.Flags().Changed("timeout") {
 				timeout = 90 * time.Second
 			}
 			if name == "export" && !cmd.Flags().Changed("timeout") {
@@ -162,7 +162,9 @@ func execute(ctx context.Context, args []string) int {
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
-			if name == "drc" {
+			if name == "refill" {
+				result, err = runRefill(ctx, board, req)
+			} else if name == "drc" {
 				req["engine"], req["clearance"] = engine, clearance
 				result, err = runDRC(ctx, board, req)
 			} else if name == "export" {
@@ -190,6 +192,7 @@ func execute(ctx context.Context, args []string) int {
 					data["kicadCli"] = info
 					data["fullDrc"] = info["drc"]
 					data["corePath"] = corePath()
+					data["zonePython"] = zonePython()
 				}
 				if name == "plan" && output != "" {
 					f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

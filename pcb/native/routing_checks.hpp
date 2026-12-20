@@ -109,7 +109,7 @@ inline void check(const Board &board, const Json &state, const Json &changes) {
 		string id = c.at("id");
 		if (c.contains("afterPose")) {
 			poses[id] = c.at("afterPose");
-		} else {
+		} else if (c.contains("afterCopper")) {
 			board.copper.put(delta, id, c.at("afterCopper"));
 			if (!c.at("afterCopper").is_null()) {
 				changed.insert(id);

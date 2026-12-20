@@ -91,6 +91,17 @@ func build(source) -> void:
 		if not view.show_copper(item): continue
 		var path := Outline.arc(View.mm(item.points[0])-center,View.mm(item.points[1])-center,View.mm(item.points[2])-center)
 		for i in range(1,path.size()): trace(item,path[i-1],path[i])
+	for z in board.zoneItems.values():
+		if not z.editable or not view.zones.shown(z): continue
+		var s := 1.0 if z.layer=="F.Cu" else -1.0
+		var color := HIGHLIGHT if z.net==view.active_net else Color("178863")
+		for f in z.fills:
+			var ring := PackedVector2Array()
+			for p in f.points: ring.append(View.mm(p)-center)
+			var cutouts := [ring]
+			for loc in holes:
+				if Geometry2D.is_point_in_polygon(loc,ring): cutouts.append(holes[loc].loop)
+			traces.sheet(cutouts,s*(thickness/2+0.009),color,s)
 	var loops := contours.duplicate()
 	for loop in contours:
 		var inner := false

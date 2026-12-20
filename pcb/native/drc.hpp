@@ -95,7 +95,7 @@ inline Gap gap(const Shape &s, const Shape &t) {
 }
 
 inline std::vector<Shape> shapes(const Json &data) {
-	require(data.at("routingEnabled") == true, "Internal DRC supports two copper layers without zones, groups or arcs. Use KiCad DRC.");
+	require(data.at("routingEnabled") == true && data.at("zones") == 0, "Internal DRC supports two copper layers without zones, groups or arcs. Use KiCad DRC.");
 	std::map<string, string> nets;
 	for (auto &n : data.at("nets")) {
 		nets[n.at("id")] = n.at("name");

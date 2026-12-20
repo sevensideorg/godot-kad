@@ -57,7 +57,7 @@ struct Copper {
 				}
 			}
 		}
-		enabled = layers == std::set<string>{ "B.Cu", "F.Cu" } && !root.find("group") && !root.find("zone") && !root.find("arc");
+		enabled = layers == std::set<string>{ "B.Cu", "F.Cu" } && !root.find("group") && !root.find("arc");
 		data["routingEnabled"] = enabled;
 	}
 	void read(Expr &e, Json &data) {
@@ -140,7 +140,7 @@ struct Copper {
 		return op == "addTrack" || op == "updateTrack" || op == "deleteTrack" || op == "addVia" || op == "updateVia" || op == "deleteVia";
 	}
 	Json change(const Json &op, const Json &delta) const {
-		require(enabled, "routing requires a two-layer board without groups, zones or copper arcs");
+		require(enabled, "routing requires a two-layer board without groups, unsupported zones or copper arcs");
 		const string name = op.at("op"), id = op.at("id");
 		require(valid_uuid(id), "expected lowercase UUID", 2);
 		const bool via = name.ends_with("Via"), add = name.starts_with("add"), remove = name.starts_with("delete");

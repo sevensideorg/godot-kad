@@ -12,6 +12,7 @@ var layer_checks := {}
 var net_filter := CheckBox.new()
 var view := View.new()
 var spatial := preload("res://preview_3d.gd").new()
+var zones := preload("res://zones.gd").new()
 var routing_submitted := false
 var guides := preload("res://routing_guides.gd").new()
 var routing := preload("res://routing.gd").new()
@@ -55,7 +56,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -141,6 +142,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
 func _ready() -> void:
+	view.zones=zones
 	view.routing=routing
 	view.guides=guides
 	routing.view=view
@@ -304,11 +306,11 @@ func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("GridToggle"))
 	var bar := HBoxContainer.new()
 	add(box,bar)
-	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper"}
+	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler","route":"Route","via":"Via","copper":"Copper","zone":"Zone"}
 	for t in glyphs:
 		if t=="route":
 			add(bar,VSeparator.new())
-		var caption: String = t.capitalize() if t in ["move","route","via","copper"] else ""
+		var caption: String = t.capitalize() if t in ["move","route","via","copper","zone"] else ""
 		var b := button(bar,caption,glyphs[t],set_tool.bind(t))
 		b.toggle_mode = true
 		tools[t] = b
@@ -368,6 +370,8 @@ func build_inspector(tabs: TabContainer) -> void:
 	var panels := VBoxContainer.new()
 	add(scroll,panels,true,true)
 	add(panels,routing,true,true)
+	add(panels,zones,true,true)
+	zones.setup(self)
 	add(panels,props,true,true)
 	add(props,selection_label,true)
 	selection_label.clip_text = true
@@ -478,8 +482,9 @@ func set_tool(t: String) -> void:
 	view.tool=t
 	if routing.is_inside_tree():
 		routing.enter(t)
-		props.visible=not routing.visible
-		if routing.visible:
+		zones.enter(t=="zone")
+		props.visible=not routing.visible and not zones.visible
+		if routing.visible or zones.visible:
 			set_selection([])
 			docks.focus("Inspector")
 			view.grab_focus()
@@ -503,6 +508,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			spatial.fit()
 			return
 		if not view.is_visible_in_tree() and event.keycode!=KEY_ESCAPE: return
+	if zones.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if zones.key(event.keycode): return
 	if routing.visible and not event.ctrl_pressed and not get_viewport().gui_get_focus_owner() is LineEdit:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -558,11 +565,14 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
 		report("Finish the current operation first.")
+		return
+	if zones.busy:
+		report("Wait for the current zone refill before switching boards.")
 		return
 	if exporter.busy:
 		report("Finish or cancel the export before switching boards.")
@@ -573,6 +583,7 @@ func open_board(path: String) -> void:
 	guides.reset()
 	layout_waiting = false
 	set_tool("move")
+	zones.reset()
 	board_path = path
 	current={}
 	revision = -1
@@ -621,6 +632,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 		layout_request = ""
 		layout_plan = resolved
 		for change in response.data.changes:
+			if change.has("afterZone"): continue
 			view.proposed[change.id]=change.afterPose
 		arrange.show_preview(view.proposed.size(),response.data.warnings)
 		for warning in response.data.warnings:
@@ -630,6 +642,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 		report("Preview   ·   Apply to commit or Esc to cancel. Check clearances before saving.")
 		return
 	if not response.ok:
+		if command in ["plan","apply"]: zones.pending=""
 		report(str(response.errors[0].message))
 		if command=="inspect":
 			client.close()
@@ -656,6 +669,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			exporter.refresh(first)
 			routing.refresh(first)
 			guides.refresh()
+			zones.refresh(first)
 			routing_submitted=false
 			if first:
 				rebuild_tree()
@@ -674,6 +688,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
 			version.text="rev %d   |   %d parts   ·   %d tracks   ·   %d vias" % [revision,data.footprints.size(),data.segments.size(),data.vias.size()]
+			if data.zoneFillRequired: version.text+="   ·   Refill needed"
 			history.clear()
 			for entry in data.history.transactions:
 				var change: Dictionary = entry.changes[0]
@@ -688,8 +703,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 				review.text="Revision conflict. Inspect and replan before applying."
 				view.proposed.clear()
 				routing.preview.clear()
+				zones.preview.clear()
 			if first:
-				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper)])
+				report("PCB Studio %s   ·   F6   2D / 3D      %s   Route      %s   Via      %s   Edit copper      %s   Zone" % [ProjectSettings.get_setting("application/config/version"),OS.get_keycode_string(shortcuts.Route),OS.get_keycode_string(shortcuts.Via),OS.get_keycode_string(shortcuts.Copper),OS.get_keycode_string(shortcuts.Zone)])
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -701,6 +717,11 @@ func on_reply(command: String, response: Dictionary) -> void:
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
+				if change.has("afterZone"):
+					zones.preview.append(change)
+					var z=change.beforeZone if change.afterZone==null else change.afterZone
+					review.add_text("%s   %s   %s  %s  ·  %d corners  ·  %s mm gap\n" % [change.op,change.id,zones.net_name(z.net),z.layer,z.points.size(),float(z.clearance)/1e6])
+					continue
 				if change.has("afterCopper"):
 					routing.preview.append(change)
 					review.add_text("%s   %s   %s → %s\n" % [change.op,change.id,describe_copper(change.beforeCopper),describe_copper(change.afterCopper)])
@@ -811,7 +832,7 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
-	if routing.visible and not ids.is_empty():
+	if (routing.visible or zones.visible) and not ids.is_empty():
 		set_tool("move")
 	cancel_placement_preview()
 	view.cancel()
@@ -1023,12 +1044,14 @@ func transform_parts(kind: String, degrees := 0) -> void:
 		ops.append(op)
 	submit_batch(ops,revision)
 
-func submit_batch(ops: Array, base: int) -> void:
+func submit_batch(ops: Array, base: int) -> bool:
 	cancel_placement_preview()
 	var transaction := Crypto.new().generate_random_bytes(16).hex_encode()
 	var plan := {"transaction":transaction,"baseRevision":base,"operations":ops}
 	if not client.send({"command":"plan","plan":plan}):
 		report("Session busy. Edit was not submitted.")
+		return false
+	return true
 
 func travel(action: String) -> void:
 	cancel_placement_preview()
@@ -1041,6 +1064,9 @@ func travel(action: String) -> void:
 		report("Session busy. History was not changed.")
 
 func save() -> void:
+	if zones.changed or zones.busy:
+		report("Finish the zone draft or refill before saving.")
+		return
 	if not routing.steps.is_empty():
 		report("Finish or cancel the current route before saving.")
 		return
@@ -1051,6 +1077,7 @@ func save() -> void:
 		report("Session busy. Save was not submitted.")
 
 func clear_plan() -> void:
+	zones.preview.clear()
 	routing.preview.clear()
 	view.queue_redraw()
 	cancel_placement_preview()
@@ -1141,6 +1168,10 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--zones-preview"):
+		docks.focus("Scene")
+		docks.focus("Project")
+		set_tool("zone")
 	if OS.get_cmdline_user_args().has("--guides-preview"):
 		set_selection([])
 		docks.focus("Nets")

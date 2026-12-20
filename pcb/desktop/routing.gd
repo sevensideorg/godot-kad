@@ -129,6 +129,7 @@ func refresh(first: bool) -> void:
 		layer.select(0)
 		auto_net=false
 	enabled=view.board.routingEnabled
+	details.text="  Zone fills are cleared on edits. Refill and run KiCad DRC. Live warnings off." if view.board.zones>0 else "  Live gap warnings use the internal DRC minimum. Run KiCad DRC before fabrication."
 	if first or base!=view.revision:
 		cancel()
 
@@ -176,7 +177,7 @@ func update_controls() -> void:
 	summary.remove_theme_color_override("font_color")
 	summary.text=""
 	if not enabled:
-		help.text="Read only. Routing needs a two-layer board without groups, zones or copper arcs."
+		help.text="Read only. Routing needs a two-layer board without groups, unsupported zones or copper arcs."
 	elif editing:
 		help.text="Click a track or via. Drag a via or track end, or enter values in mm. Apply commits changes. Delete removes only the selected item."
 		if picked:

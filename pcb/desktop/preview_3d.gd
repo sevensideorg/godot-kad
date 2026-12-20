@@ -172,7 +172,8 @@ func refresh() -> void:
 		if view.board.preview3D.thickness==null: notes.append("Default thickness")
 		if view.board.layers.any(func(layer): return layer.ends_with(".Cu") and layer not in ["F.Cu","B.Cu"]): notes.append("Outer copper only")
 		if assembly.approximation: notes.append("Approx. pads / vias")
-		if view.board.zones>0: notes.append("Zones omitted")
+		if view.board.zoneFillRequired: notes.append("Refill zones")
+		elif view.board.zones>0 and not view.board.zonesEnabled: notes.append("Complex zones omitted")
 		warning.text="  ·  ".join(notes)+"   " if not notes.is_empty() else ""
 		warning.tooltip_text=warning.text
 		warning.visible=not notes.is_empty()

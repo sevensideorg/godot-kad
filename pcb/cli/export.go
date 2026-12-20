@@ -193,6 +193,9 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 		return result, err
 	}
 	snap := result["data"].(obj)
+	if snap["zoneFillRequired"] == true {
+		return failure(5, "Unfilled copper zones. Refill before DRC or export."), nil
+	}
 	source := snap["source"].(string)
 	layers := []string{}
 	warnings := []string{}

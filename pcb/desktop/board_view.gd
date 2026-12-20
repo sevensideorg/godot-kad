@@ -27,7 +27,7 @@ var measuring := false
 var ruler := PackedVector2Array()
 var targets := PackedVector2Array()
 var grid_mm := 0.25
-var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "Edge.Cuts":true}
+var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "Zones":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
@@ -40,6 +40,7 @@ var drag_revision := 0
 var axis := -1
 var routing
 var guides
+var zones
 var highlight := ""
 var proposed := {}
 var overlap := {}
@@ -171,6 +172,9 @@ func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		pointer_changed.emit(world(event.position))
+		if not panning and tool=="zone" and not board.is_empty():
+			zones.pointer(event)
+			return
 		if not panning and tool in routing.MODES and not board.is_empty():
 			routing.pointer(event)
 			return
@@ -198,6 +202,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		panning = false
+		if tool=="zone":
+			zones.pointer(event)
+			return
 		if tool in routing.MODES:
 			routing.pointer(event)
 			return
@@ -236,6 +243,10 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
+		return
+	if tool=="zone":
+		grab_focus()
+		zones.pointer(event)
 		return
 	if tool in routing.MODES:
 		grab_focus()
@@ -341,6 +352,7 @@ func _draw() -> void:
 				draw_rect(box,Color("98b6a4"),false,1.5)
 		elif layers["Edge.Cuts"]:
 			draw_line(a,b,Color("e8cb74"),2,true)
+	zones.draw_fills()
 	for line in board.segments:
 		if not show_copper(line):
 			continue
@@ -359,6 +371,7 @@ func _draw() -> void:
 		draw_ruler()
 		routing.draw_overlay()
 		guides.draw_clearance()
+		zones.draw_outline()
 		draw_drc()
 		return
 	var delta := Vector2.ZERO
@@ -394,6 +407,7 @@ func _draw() -> void:
 	draw_ruler()
 	routing.draw_overlay()
 	guides.draw_clearance()
+	zones.draw_outline()
 	draw_drc()
 
 func locate(points: PackedVector2Array, color: Color, caption: String) -> void:

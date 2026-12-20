@@ -56,7 +56,7 @@ try {
     Copy-Item tests/fixtures/orbit.kicad_pcb,README.md $stage
     Copy-Item licenses,skills,contracts -Recurse $stage
     $null = New-Item -ItemType Directory "$stage/docs"
-    Copy-Item docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
+    Copy-Item docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
     Copy-Item ../LICENSE.txt,../COPYRIGHT.txt,../AUTHORS.md "$stage/licenses/"
     $base = Join-Path $root "out/PCB-Studio-$version-$Target-$Architecture"
     if ($Target -eq 'windows') {

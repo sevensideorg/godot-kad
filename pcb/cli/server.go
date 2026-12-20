@@ -38,7 +38,7 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-const greeting = "PCB/9\n"
+const greeting = "PCB/10\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -228,7 +228,7 @@ func bridge(board string) error {
 		}
 		// Each background job uses a dedicated, single-request bridge. Closing its input
 		// cancels the worker without interrupting the editing connection.
-		if req["command"] == "drc" || req["command"] == "export" {
+		if req["command"] == "refill" || req["command"] == "drc" || req["command"] == "export" {
 			limit := 90 * time.Second
 			if req["command"] == "export" {
 				limit = 180 * time.Second
@@ -240,6 +240,8 @@ func bridge(board string) error {
 			var err error
 			if req["command"] == "export" {
 				result, err = runExport(ctx, board, req)
+			} else if req["command"] == "refill" {
+				result, err = runRefill(ctx, board, req)
 			} else {
 				result, err = runDRC(ctx, board, req)
 			}

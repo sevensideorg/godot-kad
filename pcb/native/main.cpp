@@ -1,5 +1,5 @@
 #include "guides.hpp"
-#include "parts.hpp"
+#include "netlist.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -91,7 +91,7 @@ struct Session {
 	std::vector<drc::Shape> guide_shapes;
 	string saved_bytes() const {
 		auto &members = state.at("savedMembers");
-		auto old = members == state.at("members") ? nullptr : parts::build(state.at("original").get_ref<const string &>(), members);
+		auto old = members == state.at("members") && state.at("netEdits") == state.at("savedNetEdits") ? nullptr : netlist::build(state, members, state.at("savedNetEdits"));
 		return (old ? *old : *board).render(state.at("saved"), state.at("savedCopper"), state.at("savedPours"), state.at("savedMechanical"));
 	}
 	Session(const string &file, const string &id) :
@@ -104,7 +104,10 @@ struct Session {
 			if (!state.contains("members")) {
 				state["members"] = state["savedMembers"] = Json::object();
 			}
-			board = parts::build(state.at("original").get_ref<const string &>(), state.at("members"));
+			if (!state.contains("netEdits")) {
+				state["netEdits"] = state["savedNetEdits"] = Json::object();
+			}
+			board = netlist::build(state, state.at("members"), state.at("netEdits"));
 			// Upgrade 0.1 position-only checkpoints, including their undo stack.
 			if (!state.contains("placements")) {
 				auto upgrade = [this](const string &id, const Json &pos) {
@@ -141,6 +144,7 @@ struct Session {
 				require(raw == board->render(state.at("placements"), state.at("copper"), state.at("pours"), state.at("mechanical")), "board changed outside recovered session", 4);
 				state["saved"] = state.at("placements");
 				state["savedMembers"] = state.at("members");
+				state["savedNetEdits"] = state.at("netEdits");
 				state["savedCopper"] = state.at("copper");
 				state["savedPours"] = state.at("pours");
 				state["savedMechanical"] = state.at("mechanical");
@@ -152,6 +156,7 @@ struct Session {
 				initial[fp["id"].get<string>()] = pose(fp);
 			}
 			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "placements", initial },
+				{ "netEdits", Json::object() }, { "savedNetEdits", Json::object() },
 				{ "members", Json::object() }, { "savedMembers", Json::object() },
 				{ "mechanical", board->data.at("mechanical") }, { "savedMechanical", board->data.at("mechanical") },
 				{ "pours", board->data.at("zoneItems") }, { "savedPours", board->data.at("zoneItems") },
@@ -159,11 +164,22 @@ struct Session {
 		}
 	}
 	int revision() const { return state.at("revision").get<int>(); }
-	bool dirty() const { return state.at("members") != state.at("savedMembers") || state.at("mechanical") != state.at("savedMechanical") || state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
+	bool dirty() const { return state.at("netEdits") != state.at("savedNetEdits") || state.at("members") != state.at("savedMembers") || state.at("mechanical") != state.at("savedMechanical") || state.at("savedPours") != state.at("pours") || state.at("saved") != state.at("placements") || state.at("copper") != state.at("savedCopper"); }
 
 	void write_change(Json &next, const Json &c, bool undo = false) const {
 		string id = c.at("id");
-		if (c.contains("afterFootprint")) {
+		if (c.contains("afterNet")) {
+			netlist::put(next["netEdits"], c, undo);
+		} else if (c.contains("afterFootprint")) {
+			if (c.contains("padEdits")) {
+				for (auto &[pad, value] : c.at("padEdits").items()) {
+					if (undo) {
+						next["netEdits"][pad] = value;
+					} else {
+						next["netEdits"].erase(pad);
+					}
+				}
+			}
 			parts::put(next["members"], c, undo);
 			const auto &fp = c.at(undo ? "beforeFootprint" : "afterFootprint");
 			if (fp.is_null()) {
@@ -194,8 +210,8 @@ struct Session {
 
 	void publish(Json next) {
 		std::unique_ptr<Board> updated;
-		if (next.at("members") != state.at("members")) {
-			updated = parts::build(next.at("original").get_ref<const string &>(), next.at("members"));
+		if (next.at("members") != state.at("members") || next.at("netEdits") != state.at("netEdits")) {
+			updated = netlist::build(next, next.at("members"), next.at("netEdits"));
 		}
 		const auto bytes = next.dump();
 		require(bytes.size() <= 128 * 1024 * 1024, "checkpoint size limit");
@@ -211,7 +227,7 @@ struct Session {
 		for (auto &entry : entries) {
 			for (auto &change : entry.at("changes")) {
 				if (change.contains("afterFootprint")) {
-					for (auto key : { "partSource", "beforeFootprint", "afterFootprint", "afterPose" }) {
+					for (auto key : { "partSource", "padEdits", "beforeFootprint", "afterFootprint", "afterPose" }) {
 						change.erase(key);
 					}
 				}
@@ -257,6 +273,7 @@ struct Session {
 		data["zoneItems"] = state.at("pours");
 		data["zones"] = state.at("pours").size();
 		data["zoneFillRequired"] = zones::pending(state.at("pours"));
+		data["netUsage"] = netlist::usage(*board, data);
 		data["padCenters"] = routing::anchors(data.at("footprints"));
 		data["dirty"] = dirty();
 		data["history"] = history();
@@ -270,7 +287,7 @@ struct Session {
 		plan["boardId"] = key;
 		auto id = plan.value("transaction", "");
 		require(!id.empty() && id.size() <= 128, "missing or invalid transaction", 2);
-		const auto &ops = plan.at("operations");
+		auto &ops = plan.at("operations");
 		require(ops.is_array() && !ops.empty() && ops.size() <= 1000, "expected 1..1000 operations", 2);
 		Json changes = Json::array();
 		Json affected = Json::object();
@@ -278,7 +295,12 @@ struct Session {
 		Json members = state.at("members");
 		std::set<string> refs;
 		bool part_batch = false;
+		bool net_batch = std::any_of(ops.begin(), ops.end(), [](const Json &op) { return netlist::accepts(op.at("op")); });
 		for (const auto &request : ops) {
+			if (net_batch) {
+				changes = netlist::edit(*board, state, ops);
+				break;
+			}
 			auto targets = expand_arrangement(request, *board, state.at("placements"));
 			require(affected.size() + targets.size() <= 1000, "at most 1000 targets per batch", 2);
 			for (const auto &op : targets) {
@@ -293,6 +315,14 @@ struct Session {
 						part_batch = true;
 					}
 					auto change = parts::edit(*board, state, op, refs);
+					if (change.at("op") == "deleteFootprint") {
+						for (auto &pad : change.at("beforeFootprint").at("pads")) {
+							string key = pad.at("id");
+							if (valid_uuid(key) && state.at("netEdits").contains(key)) {
+								change["padEdits"][key] = state.at("netEdits").at(key);
+							}
+						}
+					}
 					parts::put(members, change, false);
 					changes.push_back(std::move(change));
 					continue;
@@ -326,7 +356,7 @@ struct Session {
 		require(!changes.empty(), "empty transaction", 2);
 		std::unique_ptr<Board> projected_parts;
 		if (part_batch) {
-			projected_parts = parts::build(state.at("original").get_ref<const string &>(), members);
+			projected_parts = netlist::build(state, members, state.at("netEdits"));
 			const auto &uuids = projected_parts->copper.uuids;
 			for (auto &[key, count] : uuids) {
 				if (board->copper.uuids.contains(key) && count <= board->copper.uuids.at(key)) {
@@ -372,7 +402,7 @@ struct Session {
 				require(c.contains("afterMechanical") || !ids.contains(c.at("id").get<string>()), "UUID belongs to a mechanical item");
 			}
 		}
-		Json checks = { "id", "lock", "supportedSubset", "coordinateRange" };
+		Json checks = net_batch ? Json::array({ "id", "netNames", "netReferences", "padEligibility" }) : Json::array({ "id", "lock", "supportedSubset", "coordinateRange" });
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) { return c.contains("afterCopper"); })) {
 			routing::check(result, state, changes);
 			checks.push_back("copperDimensions");
@@ -380,7 +410,7 @@ struct Session {
 		}
 		// A single change can affect other pours, even on the opposite side
 		// through a via. Invalidate them in the same undoable transaction.
-		if (std::any_of(changes.begin(), changes.end(), [](auto &c) { return c.at("op") != "lock" && c.at("op") != "unlock"; })) {
+		if (std::any_of(changes.begin(), changes.end(), [](auto &c) { return c.at("op") != "lock" && c.at("op") != "unlock" && c.at("op") != "addNet" && c.at("op") != "renameNet" && c.at("op") != "deleteNet"; })) {
 			for (auto &[id, item] : state.at("pours").items()) {
 				if (!affected.contains(id) && item.at("editable") == true && item.at("filled") == true) {
 					auto cleared = item;
@@ -499,15 +529,35 @@ struct Session {
 			if (type == "zones") {
 				type = "zoneItems";
 			}
-			require(type == "footprints" || type == "segments" || type == "vias" || type == "zoneItems" || type == "mechanical", "expected footprints, segments, vias, zones or mechanical", 2);
-			auto all = inspect(Json::object()).at(type);
+			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "mechanical", "expected footprints, pads, nets, segments, vias, zones or mechanical", 2);
+			auto data = inspect(Json::object());
+			Json all;
+			if (type == "pads") {
+				all = Json::array();
+				for (auto &fp : data.at("footprints")) {
+					for (auto &pad : fp.at("pads")) {
+						pad["ref"] = fp.at("ref");
+						pad["footprint"] = fp.at("id");
+						string code = pad.at("net");
+						pad["name"] = board->pours.nets.contains(code) ? board->pours.nets.at(code) : "";
+						all.push_back(std::move(pad));
+					}
+				}
+			} else {
+				all = std::move(data.at(type));
+				if (type == "nets") {
+					for (auto &n : all) {
+						n["usage"] = data.at("netUsage").at(n.at("id").get<string>());
+					}
+				}
+			}
 			string filter = req.value("filter", "");
 			int offset = req.value("offset", 0), limit = req.value("limit", 100);
 			require(offset >= 0 && limit > 0 && limit <= 1000, "invalid page", 2);
 			int total = 0;
 			Json items = Json::array();
 			for (auto &fp : all) {
-				if ((fp.value("ref", "") + " " + fp.value("value", "") + " " + fp.value("package", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
+				if ((fp.value("ref", "") + (type == "pads" ? "." + fp.value("number", "") : "") + " " + fp.value("name", "") + " " + fp.value("value", "") + " " + fp.value("package", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
 					continue;
 				}
 				if (total++ >= offset && int(items.size()) < limit) {
@@ -562,6 +612,7 @@ struct Session {
 				auto next = state;
 				next["saved"] = state.at("placements");
 				next["savedMembers"] = state.at("members");
+				next["savedNetEdits"] = state.at("netEdits");
 				next["savedCopper"] = state.at("copper");
 				next["savedPours"] = state.at("pours");
 				next["savedMechanical"] = state.at("mechanical");
@@ -595,7 +646,7 @@ Json dispatch(const Json &req) {
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "library", "inspect", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "addFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
+				{ "operations", { "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "two copper layers, straight segments and through vias" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step" } }, { "stepBoardOnly", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

@@ -24,6 +24,7 @@ var picker := FileDialog.new()
 var hierarchy := Tree.new()
 var search := LineEdit.new()
 var nets := ItemList.new()
+var net_editor := preload("res://net_editor.gd").new()
 var cards := HBoxContainer.new()
 var console := RichTextLabel.new()
 var history := ItemList.new()
@@ -58,7 +59,7 @@ var selection_label := Label.new()
 var tree_items := {}
 var syncing := false
 var tree_queued := false
-var shortcuts := {"Add":KEY_A,"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var shortcuts := {"Nets":KEY_N,"Add":KEY_A,"Edge":KEY_O,"Zone":KEY_Z,"Route":KEY_X,"Via":KEY_T,"Copper":KEY_C,"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -207,6 +208,8 @@ func _ready() -> void:
 	docks.restore()
 	add_child(library)
 	library.setup(self)
+	add_child(net_editor)
+	net_editor.setup(self)
 	var args := OS.get_cmdline_user_args()
 	if args.size()>0 and not args[0].begins_with("--"):
 		open_board(args[0])
@@ -225,7 +228,7 @@ func top(root: Control) -> void:
 	add(root,row)
 	label(row,"   PCB Studio     ")
 	menu(row,"File",{"Open…    Ctrl+O":choose,"Save    Ctrl+S":save,"Export…    F8":exporter.show_panel,"Exit":get_tree().quit})
-	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Add footprint…":library.open,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
+	menu(row,"Edit",{"Undo    Ctrl+Z":travel.bind("undo"),"Redo    Ctrl+Y":travel.bind("redo"),"Net Editor…":net_editor.open,"Add footprint…":library.open,"Duplicate    Ctrl+D":library.copy_selection,"Delete footprints    Del":library.delete_selection,"Preferences…":preferences})
 	menu(row,"View",{"3D Preview    F6":spatial.toggle,"Frame Board":frame_active,"Reset Layout":docks.reset})
 	menu(row,"Window",{"Hierarchy":docks.focus.bind("Hierarchy"),"Layers":docks.focus.bind("Layers"),"Inspector":docks.focus.bind("Inspector"),"History":docks.focus.bind("History"),"DRC":docks.focus.bind("DRC"),"Finding":docks.focus.bind("Finding"),"Console":docks.focus.bind("Console"),"Review":docks.focus.bind("AI Review"),"Outputs":docks.focus.bind("Outputs")})
 	menu(row,"Help",{"About PCB Studio":about})
@@ -241,6 +244,7 @@ func top(root: Control) -> void:
 	button(toolbar,"","Redo",travel.bind("redo"),"Redo  Ctrl+Y")
 	add(toolbar,Control.new(),true)
 	button(toolbar,"Add","BoxMesh",library.open,"Add footprint from library")
+	button(toolbar,"Nets","ListSelect",net_editor.open,"Edit nets and pad assignments")
 	actions.left = button(toolbar,"","RotateLeft",transform_parts.bind("rotate",90),"Rotate +90°")
 	actions.right = button(toolbar,"","RotateRight",transform_parts.bind("rotate",-90),"Rotate −90°")
 	actions.flip = button(toolbar,"Flip","MirrorX",transform_parts.bind("flip"),"Reflect left/right and swap board sides")
@@ -285,6 +289,7 @@ func build_navigation(tabs: TabContainer) -> void:
 			set_selection(view.selection.keys()))
 		add(layer_box,check)
 	var net_box := docks.page(tabs,"Nets",icon("ListSelect"))
+	button(net_box,"Edit nets and pads…","ListSelect",net_editor.open)
 	add(net_box,nets,true,true)
 	var filter := net_filter
 	filter.text = "Only show selected net"
@@ -417,6 +422,8 @@ func build_inspector(tabs: TabContainer) -> void:
 				input.text_submitted.connect(submit_angle)
 			add(row,input,true)
 			info[key]=input
+		if heading=="Electrical":
+			button(content,"Assign pad nets…","ListSelect",net_editor.open)
 		if heading=="Transform":
 			add(props,arrange)
 			arrange.anchor_changed.connect(change_anchor)
@@ -509,7 +516,7 @@ func set_tool(t: String) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if library.visible: return
+	if library.visible or net_editor.visible: return
 	if not library.draft.is_empty():
 		if event.keycode==KEY_ESCAPE: library.cancel()
 		return
@@ -585,6 +592,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if event.keycode==shortcuts[action]:
 				match action:
 					"Add": library.open()
+					"Nets": net_editor.open()
 					"Frame": view.fit()
 					"Rotate": transform_parts("rotate",-90 if event.shift_pressed else 90)
 					"Flip": transform_parts("flip")
@@ -595,7 +603,7 @@ func choose() -> void:
 	picker.popup_centered_ratio(0.75)
 
 func has_preview() -> bool:
-	return not library.draft.is_empty() or not library.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
+	return net_editor.visible or not library.draft.is_empty() or not library.preview.is_empty() or edges.changed or not edges.preview.is_empty() or zones.changed or not zones.preview.is_empty() or not routing.steps.is_empty() or not view.proposed.is_empty() or not routing.preview.is_empty() or not routing.chosen.is_empty() or not view.dragging.is_empty()
 
 func open_board(path: String) -> void:
 	if not client.pending.is_empty() and client.pending!="inspect":
@@ -608,6 +616,7 @@ func open_board(path: String) -> void:
 		report("Finish or cancel the export before switching boards.")
 		return
 	if library.visible: library.close()
+	if net_editor.visible: net_editor.close()
 	library.confirm.hide()
 	library.incoming.clear()
 	exporter.clear()
@@ -708,23 +717,32 @@ func on_reply(command: String, response: Dictionary) -> void:
 				library.cancel()
 				report("Board changed. Placement cancelled.")
 			var changed: bool=data.footprints.size()!=view.by_id.size() or data.footprints.any(func(fp): return not view.by_id.has(fp.id))
+			if net_editor.visible and net_editor.base!=revision:
+				net_editor.close()
+				report("Board changed. Net draft discarded. Reopen Net Editor to review the new revision.")
+			var nets_changed: bool=first or view.board.nets!=data.nets
+			if nets_changed:
+				nets.clear()
+				nets.add_item("All nets")
+				nets.set_item_metadata(0,"")
+				nets.select(0)
+				for net in data.nets:
+					if net.name!="" and net.id!="0":
+						nets.add_item(net.name)
+						nets.set_item_metadata(nets.item_count-1,net.id)
+						if net.id==view.active_net: nets.select(nets.item_count-1)
+				view.active_net=nets.get_item_metadata(nets.get_selected_items()[0])
 			view.update(data,revision,first)
 			if changed or first:
 				rebuild_tree()
 				populate_cards()
 			exporter.refresh(first)
-			routing.refresh(first)
+			routing.refresh(nets_changed)
 			guides.refresh()
-			zones.refresh(first)
+			zones.refresh(first,nets_changed)
 			edges.refresh(first)
 			routing_submitted=false
 			if first:
-				nets.add_item("All nets")
-				nets.set_item_metadata(0,"")
-				for net in data.nets:
-					if net.name!="":
-						nets.add_item(net.name)
-						nets.set_item_metadata(nets.item_count-1,net.id)
 				if not data.footprints.is_empty():
 					select(data.footprints[0].id)
 			else:
@@ -765,6 +783,12 @@ func on_reply(command: String, response: Dictionary) -> void:
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
 			for change in data.changes:
+				if change.has("afterNet"):
+					var before=change.get("beforeName",change.beforeNet)
+					var after=change.get("afterName",change.afterNet)
+					var target: String=change.ref if change.op=="assignPadNet" else "Net "+change.id
+					review.add_text("%s    %s    %s → %s\n" % [change.op.capitalize(),target,before if before else "—",after if after else "—"])
+					continue
 				if change.has("afterFootprint"):
 					library.preview.append(change)
 					var fp=change.afterFootprint if change.afterFootprint!=null else change.beforeFootprint
@@ -925,7 +949,7 @@ func set_selection(ids: Array) -> void:
 		angles[fp.angle] = true
 		pads += fp.pads.size()
 		for pad in fp.pads:
-			if pad.net!="":
+			if pad.net!="" and pad.net!="0":
 				net_ids[pad.net]=true
 	var count := view.selection.size()
 	var multi := count>1
@@ -1046,7 +1070,7 @@ func apply_layout() -> void:
 
 # Capture arrows only over the board. A short burst is a single undo step.
 func _input(event: InputEvent) -> void:
-	if library.visible or not library.draft.is_empty(): return
+	if library.visible or net_editor.visible or not library.draft.is_empty(): return
 	if not event is InputEventKey or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
 	if event.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
@@ -1240,6 +1264,18 @@ func smoke() -> void:
 				row.select(0)
 				drc.tree.scroll_to_item(row,true)
 				break
+	if OS.get_cmdline_user_args().has("--nets-preview"):
+		docks.focus("Scene")
+		docks.focus("Project")
+		docks.focus("Inspector")
+		set_selection([view.board.footprints[0].id])
+		net_editor.open()
+		net_editor.name_input.text="LED_CTRL"
+		net_editor.save_name(true)
+		var row := net_editor.matrix.get_root().get_first_child()
+		row.select(0)
+		row.get_next().select(0)
+		net_editor.set_pads(net_editor.active)
 	if OS.get_cmdline_user_args().has("--library-preview"):
 		docks.focus("Scene")
 		docks.focus("Project")

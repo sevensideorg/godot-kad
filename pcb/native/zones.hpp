@@ -271,6 +271,8 @@ struct Store {
 				patches.erase(e);
 			} else if (initial.at(id) != items.at(id)) {
 				patches.edits[e.start] = { e.end - e.start, encode(items.at(id), source) };
+			} else if (enabled && nets.contains(e.value("net")) && nets.at(e.value("net")) != e.value("net_name")) {
+				patches.set(e.get("net_name").atoms.at(1), quote(nets.at(e.value("net"))));
 			}
 		}
 		for (auto &[id, z] : items.items()) {

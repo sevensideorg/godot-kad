@@ -6,12 +6,18 @@
 
 | 対象 | 確認内容 |
 | --- | --- |
-| Linux x64 | CLI 17件、Godot 10本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
+| Linux x64 | CLI 19件、Godot 11本の操作試験、PowerShell の操作例。描画は Godot 4.8 の OpenGL 互換モード |
 | Linux ARM64 | QEMU 上で CLI のバージョンと C++ コアの未接続147件、内蔵 DRC、配線時の接触警告を確認 |
 | Windows x64 | LLVM-MinGW と Go でクロスビルド。Wine 10 で CLI 11件を実行 |
 | Windows ARM64 | LLVM-MinGW、Go、Godot 公式 ARM64 テンプレートを使用。Windows ARM64 上での実行は未検証 |
 
 全パッケージで GUI、CLI、C++ コアの実行形式と CPU 種別を照合します。Windows 11 実機、実 GPU、Windows 版 KiCad との連携は未検証です。
+
+## [ネット編集](nets.png)
+
+- Linux x64 と Godot 4.8 で作成、改名、削除、使用中ネットの保護、複数パッドの選択、割り当てと解除、Undo・Redo、配線とゾーンの選択肢更新を確認しました。
+- Orbit に追加した抵抗のパッドを GND_MAIN と LED_CTRL に割り当て、KiCad 9.0.2 で保存結果を読み直しました。旧 GND の配線36本とビア4個は GND_MAIN に残り、LED_CTRL は割り当て解除後に削除できました。ゾーンのネット名変更とパッド変更後の再充填も確認しました。
+- Windows と ARM64 では今回の変更を未検証です。
 
 ## [部品ライブラリ](library.png)
 

@@ -8,6 +8,10 @@ struct Board {
 	string source;
 	Json data;
 	Copper copper;
+	Patches net_patches;
+	std::map<string, Expr> net_fields;
+	std::set<string> other_nets;
+	size_t net_position = 0;
 	zones::Store pours;
 	mechanical::Store mechanics;
 	std::map<string, Expr> footprints;
@@ -40,6 +44,8 @@ struct Board {
 		mechanics.init(root, copper, data);
 		const bool zones = root.find("zone") && !pours.enabled;
 		data["partsEnabled"] = !grouped && !zones;
+		data["netEditingEnabled"] = !grouped && !zones;
+		net_position = root.get("layers").end;
 		if (zones) {
 			copper.enabled = false;
 			data["routingEnabled"] = false;
@@ -47,7 +53,14 @@ struct Board {
 		for (auto &e : root.children) {
 			auto kind = e.at(0);
 			if (kind == "net") {
+				net_position = e.end;
+				if (!net_fields.emplace(e.at(1), e).second || (e.at(1) != "0" && !copper.nets.contains(e.at(1)))) {
+					data["netEditingEnabled"] = false;
+				}
 				data["nets"].push_back({ { "id", e.at(1) }, { "name", e.at(2) } });
+			}
+			if (kind != "via" && kind != "segment" && kind != "zone" && kind != "arc" && e.find("net")) {
+				other_nets.insert(e.value("net"));
 			}
 			if (kind == "zone") {
 				data["zones"] = data["zones"].get<int>() + 1;
@@ -118,10 +131,14 @@ struct Board {
 						}
 					}
 
-					fp["pads"].push_back({ { "id", item.value("uuid") }, { "number", item.at(1) },
+					const auto pad_id = item.value("uuid");
+					bool copper_pad = std::any_of(layers.begin(), layers.end(), [](const Json &l) { return l.get_ref<const string &>().ends_with(".Cu"); });
+					bool assignable = copper_pad && !item.at(1).empty() && item.at(2) != "np_thru_hole" && valid_uuid(pad_id) &&
+							copper.uuids.contains(pad_id) && copper.uuids.at(pad_id) == 1;
+					fp["pads"].push_back({ { "id", pad_id }, { "netEditable", assignable }, { "number", item.at(1) },
 							{ "layers", layers }, { "kind", item.at(2) }, { "shape", item.at(3) }, { "local", xy(loc) },
 							{ "angle", degrees(at_angle(loc)) },
-							{ "drillSize", drill_size(item) }, { "roundRatio", item.value("roundrect_rratio","0") },
+							{ "drillSize", drill_size(item) }, { "roundRatio", item.value("roundrect_rratio", "0") },
 							{ "simpleCopper", types.contains(item.at(2)) && shapes.contains(item.at(3)) && !item.find("padstack") && !item.find("primitives") && !item.find("chamfer") && !(item.find("drill") && item.get("drill").find("offset")) },
 							{ "size", xy(item.get("size")) }, { "net", item.value("net") } });
 				}
@@ -145,7 +162,7 @@ struct Board {
 		return data.at("footprints").at(indices.at(id));
 	}
 	string render(const Json &placements, const Json &edits, const Json &items, const Json &mechanical) const {
-		Patches patches;
+		Patches patches = net_patches;
 		for (const auto &[id, p] : placements.items()) {
 			if (p != pose(original(id))) {
 				patches.footprint(footprints.at(id), p);

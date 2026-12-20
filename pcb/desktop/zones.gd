@@ -195,10 +195,10 @@ func enter(on: bool) -> void:
 			if net.get_item_metadata(i)==view.active_net: net.select(i)
 	update_controls()
 
-func refresh(first: bool) -> void:
+func refresh(first: bool, nets_changed := false) -> void:
 	if not first and view.revision==base: return
 	if not first and changed and pending=="": editor.report("Board changed. Zone draft discarded.")
-	if first:
+	if first or nets_changed:
 		net.clear()
 		for n in view.board.nets:
 			if n.id=="0" or n.name=="": continue

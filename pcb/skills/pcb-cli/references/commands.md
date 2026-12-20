@@ -10,6 +10,8 @@ pcb library --filter "Starter 0603" --json
 pcb library --package "Starter:R_0603" --json
 pcb inspect --board $board --json --non-interactive
 pcb query --board $board --filter U1 --limit 20 --offset 0 --json
+pcb query --board $board --type nets --json
+pcb query --board $board --type pads --filter U1.1 --json
 pcb query --board $board --type segments --limit 20 --json
 pcb query --board $board --type vias --limit 20 --json
 pcb query --board $board --type zones --limit 20 --json
@@ -25,6 +27,21 @@ pcb export --board $board --revision $revision --format gerber,drill,step --outp
 ```
 
 Use `--library-dir` with library or plan to select a .pretty directory or its parent. Search results include the six bundled Starter footprints. See [placement](placement.md) for part operations.
+
+## Nets and pad assignments
+
+Check `netEditingEnabled`. Query nets for codes, names and usage counts. Query pads for the exact reference, pad number, pad UUID, `netEditable` and current net. Filters match substrings. Confirm the exact target before editing. The following plan input targets the original Orbit sample.
+
+```json
+{"baseRevision":0,"operations":[
+  {"op":"addNet","id":"5","name":"LED_CTRL"},
+  {"op":"assignPadNet","id":"0297b4d7-5295-5995-843e-fc021970f29a","net":"5"}
+]}
+```
+
+Use a separate plan for net operations. Omit the code on `addNet` for automatic numbering or provide an unused positive code when assigning pads in the same plan. Use `renameNet` with id and name to preserve the code. Use an empty net string on `assignPadNet` to detach a pad. Use `deleteNet` with id only after all references are removed. Code 0 is reserved. The board does not synchronize schematic or project rules. Recheck routing, zone fills and DRC after changes. See `contracts/v1/nets.schema.json`.
+
+## Inspection and verification
 
 For the 3D view, inspect returns data.preview3D with thickness (nullable), board edges, copper arcs and an incomplete flag for unsupported outline objects. Each pad includes drillSize as a width and height pair or null. Distances are decimal strings in nm. These fields are read-only. The desktop infers package shapes and heights for visualization only. STEP exports still contain only the board.
 

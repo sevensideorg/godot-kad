@@ -94,22 +94,44 @@ struct Session {
 		if (fs::exists(checkpoint)) {
 			state = Json::parse(load(checkpoint));
 			board = std::make_unique<Board>(state.at("original").get<string>());
+			// Upgrade 0.1 position-only checkpoints, including their undo stack.
+			if (!state.contains("placements")) {
+				auto upgrade = [this](const string &id, const Json &pos) {
+					auto p = pose(board->original(id));
+					p["position"] = pos;
+					return p;
+				};
+				state["placements"] = state.at("positions");
+				state.erase("positions");
+				for (auto key : { "saved", "placements" }) {
+					for (auto &[id, pos] : state.at(key).items()) {
+						pos = upgrade(id, pos);
+					}
+				}
+				for (auto &entry : state.at("history")) {
+					for (auto &c : entry.at("changes")) {
+						c["op"] = "move";
+						c["beforePose"] = upgrade(c.at("id"), c.at("before"));
+						c["afterPose"] = upgrade(c.at("id"), c.at("after"));
+					}
+				}
+			}
 			if (raw != board->render(state.at("saved"))) {
-				require(raw == board->render(state.at("positions")), "board changed outside recovered session", 4);
-				state["saved"] = state.at("positions");
+				require(raw == board->render(state.at("placements")), "board changed outside recovered session", 4);
+				state["saved"] = state.at("placements");
 			}
 		} else {
 			board = std::make_unique<Board>(raw);
 			Json initial = Json::object();
 			for (auto &fp : board->data["footprints"]) {
-				initial[fp["id"].get<string>()] = fp["position"];
+				initial[fp["id"].get<string>()] = pose(fp);
 			}
-			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "positions", initial },
+			state = { { "revision", 0 }, { "original", raw }, { "saved", initial }, { "placements", initial },
 				{ "history", Json::array() }, { "cursor", 0 }, { "applied", Json::object() } };
 		}
 	}
 	int revision() const { return state.at("revision").get<int>(); }
-	bool dirty() const { return state.at("saved") != state.at("positions"); }
+	bool dirty() const { return state.at("saved") != state.at("placements"); }
 
 	void publish(Json next) {
 		const auto bytes = next.dump();
@@ -130,7 +152,7 @@ struct Session {
 		}
 		auto data = board->data;
 		for (auto &fp : data["footprints"]) {
-			fp["position"] = state.at("positions").at(fp.at("id").get<string>());
+			fp = materialize(fp, state.at("placements").at(fp.at("id").get<string>()));
 		}
 		data["dirty"] = dirty();
 		data["history"] = history();
@@ -149,24 +171,19 @@ struct Session {
 		Json changes = Json::array();
 		Json affected = Json::object();
 		for (auto &op : ops) {
-			require(op.value("op", "") == "move" && op.size() == 4, "only move {op,id,x,y} supported", 2);
 			auto ref = op.at("id").get<string>();
 			require(!affected.contains(ref), "duplicate target", 2);
 			affected[ref] = true;
-			const auto &fps = board->data.at("footprints");
-			auto fp = std::find_if(fps.begin(), fps.end(), [&](auto &p) { return p.at("id") == ref; });
-			require(fp != fps.end(), "unknown footprint UUID");
-			require(fp->at("movable") == true, "locked or unsupported footprint / group / zone");
-			Json after = Json::array();
-			for (auto axis : { "x", "y" }) {
-				Nm n = nm(op.at(axis).get<string>(), true);
-				require(n >= -2147483647 && n <= 2147483647, "position outside KiCad range");
-				after.push_back(std::to_string(n));
+			auto &fp = board->original(ref);
+			const auto &before = state.at("placements").at(ref);
+			Json after = transform_pose(op, before, state.at("placements"), fp);
+			if (before == after) {
+				continue;
 			}
-			const auto &before = state.at("positions").at(ref);
-			require(before != after, "empty move", 2);
-			changes.push_back({ { "id", ref }, { "ref", fp->at("ref") }, { "before", before }, { "after", after } });
+			changes.push_back({ { "op", op.at("op") }, { "id", ref }, { "ref", fp.at("ref") },
+					{ "before", before.at("position") }, { "after", after.at("position") }, { "beforePose", before }, { "afterPose", after } });
 		}
+		require(!changes.empty(), "empty transaction", 2);
 		return { { "plan", plan }, { "changes", changes }, { "checks", { "id", "placementLock", "supportedSubset", "coordinateRange" } }, { "fullDrc", false } };
 	}
 	Json run(const Json &req) {
@@ -212,7 +229,7 @@ struct Session {
 			auto cursor = next.at("cursor").get<size_t>();
 			entries.erase(entries.begin() + cursor, entries.end());
 			for (auto &c : diff.at("changes")) {
-				next["positions"][c.at("id").get<string>()] = c.at("after");
+				next["placements"][c.at("id").get<string>()] = c.at("afterPose");
 			}
 			entries.push_back({ { "transaction", id }, { "changes", diff.at("changes") } });
 			next["cursor"] = cursor + 1;
@@ -230,7 +247,7 @@ struct Session {
 			bool undo = command == "undo";
 			const auto &changes = next.at("history").at(undo ? cursor - 1 : cursor).at("changes");
 			for (auto &c : changes) {
-				next["positions"][c.at("id").get<string>()] = c.at(undo ? "before" : "after");
+				next["placements"][c.at("id").get<string>()] = c.at(undo ? "beforePose" : "afterPose");
 			}
 			next["cursor"] = cursor + (undo ? -1 : 1);
 			next["revision"] = revision() + 1;
@@ -241,13 +258,13 @@ struct Session {
 			auto expected = board->render(state.at("saved"));
 			require(load(path) == expected, "external file modification; save refused", 4);
 			if (dirty()) {
-				auto bytes = board->render(state.at("positions"));
+				auto bytes = board->render(state.at("placements"));
 				auto check = Board(bytes).data;
 				auto current = inspect(Json::object());
 				require(check.at("footprints") == current.at("footprints"), "round trip failed");
 				replace_file(path, bytes, &expected);
 				auto next = state;
-				next["saved"] = state.at("positions");
+				next["saved"] = state.at("placements");
 				publish(std::move(next));
 			}
 			return { { "saved", true } };
@@ -272,9 +289,9 @@ Json dispatch(const Json &req) {
 		require(req.at("apiVersion") == "1", "incompatible API", 2);
 		string command = req.at("command");
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.1.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.3.0" }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "inspect", "query", "history", "plan", "diff", "apply", "undo", "redo", "save" } },
-				{ "operations", { "move" } }, { "fullDrc", false }, { "exports", false } };
+				{ "operations", { "move", "rotate", "flip", "lock", "unlock" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "maxBatch", 1000 }, { "fullDrc", false }, { "exports", false } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

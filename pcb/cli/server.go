@@ -38,7 +38,9 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-const greeting = "PCB/1\n"
+const greeting = "PCB/3\n"
+
+var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
 func ready(ctx context.Context, dir string) (net.Conn, error) {
 	conn, err := dial(ctx, dir)
@@ -54,6 +56,9 @@ func ready(ctx context.Context, dir string) (net.Conn, error) {
 	_, err = io.ReadFull(conn, header)
 	if err != nil || string(header) != greeting {
 		conn.Close()
+		if err == nil {
+			return nil, errBrokerVersion
+		}
 		return nil, errors.New("broker handshake failed")
 	}
 	conn.SetReadDeadline(time.Time{})
@@ -65,8 +70,8 @@ func connect(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 	conn, err := ready(ctx, dir)
-	if err == nil {
-		return conn, nil
+	if err == nil || errors.Is(err, errBrokerVersion) {
+		return conn, err
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

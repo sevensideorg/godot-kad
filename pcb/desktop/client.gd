@@ -7,6 +7,8 @@ var child := {}
 var pending := ""
 var queued := {}
 var buffer := PackedByteArray()
+var outgoing := PackedByteArray()
+var offset := 0
 var deadline := 0
 
 func open(board: String) -> void:
@@ -31,10 +33,8 @@ func send(request: Dictionary) -> bool:
 		return true
 	if child.is_empty() or not pending.is_empty():
 		return false
-	var pipe: FileAccess = child.stdio
-	if not pipe.store_buffer((JSON.stringify(request) + "\n").to_utf8_buffer()):
-		fail("Session write failed. Reopen and check history.")
-		return false
+	outgoing = (JSON.stringify(request) + "\n").to_utf8_buffer()
+	offset = 0
 	pending = request.command
 	deadline = Time.get_ticks_msec() + 25000
 	return true
@@ -46,6 +46,14 @@ func _process(_delta: float) -> void:
 		fail("Session disconnected. Reopen and check history before retrying.")
 		return
 	var pipe: FileAccess = child.stdio
+	# Bound writes so a large selection does not fill a non-blocking pipe.
+	if offset < outgoing.size():
+		var end := mini(offset + 2048,outgoing.size())
+		if not pipe.store_buffer(outgoing.slice(offset,end)):
+			fail("Session write failed. Reopen and check history.")
+			return
+		offset = end
+		return
 	var count := pipe.get_length()
 	if count <= 0:
 		return

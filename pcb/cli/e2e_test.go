@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -102,8 +103,65 @@ func TestBoardWorkflow(t *testing.T) {
 	if !bytes.Equal(restored, original) {
 		t.Fatal("undo did not restore exact source")
 	}
+	// Try to rotate a group containing a locked connector. The unlocked
+	// part must remain unchanged even if it was evaluated first.
+	u1, u2, j1 := part["id"], query("U2")["id"], query("J1")["id"]
+	rotate := func(id any) obj { return obj{"op": "rotate", "id": id, "pivotId": u1, "degrees": "90"} }
+	batch := func(rev int, ops ...obj) obj { return obj{"baseRevision": rev, "operations": ops} }
+	commit := func(rev int, ops ...obj) string {
+		t.Helper()
+		p := run(0, batch(rev, ops...), "plan", "--input", "-")["data"].(obj)["plan"].(obj)
+		run(0, p, "apply", "--input", "-")
+		return p["transaction"].(string)
+	}
+	run(5, batch(4, rotate(u2), rotate(j1)), "plan", "--input", "-")
+	run(2, batch(4, rotate(u2), rotate(u2)), "plan", "--input", "-")
+	for _, bad := range []string{"0.0000001", "NaN", "90mm", "1e3", "--1"} {
+		run(2, batch(4, obj{"op": "rotate", "id": u2, "degrees": bad}), "plan", "--input", "-")
+	}
+	run(2, batch(4, obj{"op": "rotate", "id": u2, "pivotId": u1, "degrees": "45"}), "plan", "--input", "-")
+	turn := commit(4, rotate(u2), rotate(u1))
+	after := query("U2")
+	pos := after["position"].([]any)
+	if pos[0] != "28000000" || pos[1] != "38000000" || after["angle"] != "90" || after["pads"].([]any)[0].(obj)["angle"] != "90" {
+		t.Fatal("rotation did not use a shared pivot and absolute pad angle")
+	}
+	run(0, nil, "undo", "--transaction", turn, "--revision", "5")
+	if query("U1")["angle"] != "0" || query("U2")["angle"] != "0" {
+		t.Fatal("partial undo")
+	}
+	run(0, nil, "redo", "--transaction", turn, "--revision", "6")
+	flip := commit(7, obj{"op": "flip", "id": u2, "pivotId": u1}, obj{"op": "flip", "id": u1, "pivotId": u1})
+	after = query("U2")
+	pad := after["pads"].([]any)[0].(obj)
+	if after["layer"] != "B.Cu" || after["position"].([]any)[0] != "44000000" || pad["layers"].([]any)[0] != "B.Cu" || pad["local"].([]any)[1] != "1000000" || pad["net"] != "1" {
+		t.Fatal("side, layer, net or local geometry")
+	}
+	lock := commit(8, obj{"op": "lock", "id": u1}, obj{"op": "lock", "id": u2})
+	run(5, batch(9, obj{"op": "flip", "id": u1}), "plan", "--input", "-")
+	run(5, batch(9, rotate(u2)), "plan", "--input", "-")
+	run(5, batch(9, first), "plan", "--input", "-")
+	run(0, nil, "save", "--revision", "9")
+	saved, _ := os.ReadFile(board)
+	if !bytes.Contains(saved, []byte("(justify mirror)")) || !bytes.Contains(saved, []byte("B.Paste")) {
+		t.Fatal("missing mirror")
+	}
+	for i, target := range []string{lock, flip, turn} {
+		run(0, nil, "undo", "--transaction", target, "--revision", strconv.Itoa(9+i))
+	}
+	run(0, nil, "save", "--revision", "12")
+	if restored, _ := os.ReadFile(board); !bytes.Equal(restored, original) {
+		t.Fatal("group undo did not restore source bytes")
+	}
+	commit(12, obj{"op": "unlock", "id": j1})
+	commit(13, obj{"op": "move", "id": j1, "dx": "1nm", "dy": "-1nm"}, obj{"op": "rotate", "id": u2, "angle": "-0.000001"})
+	if query("U2")["angle"] != "359.999999" || query("J1")["movable"] != true {
+		t.Fatal("absolute rotation or unlock")
+	}
+	run(0, nil, "save", "--revision", "14")
+
 	write(board, append(original, '\n'))
-	run(4, nil, "save", "--revision", "4")
+	run(4, nil, "save", "--revision", "14")
 }
 
 // Run the core directly in an isolated state directory. Each request gets a
@@ -150,6 +208,30 @@ func TestCheckpoint(t *testing.T) {
 	}
 	plan["operations"] = []obj{move}
 	request(obj{"command": "apply", "plan": plan}, 0)
+	// Recreate the 0.1 persisted shape and require recovery in a new process.
+	statePath := filepath.Join(dir, key+".json")
+	raw, err := os.ReadFile(statePath)
+	var old obj
+	if err != nil || json.Unmarshal(raw, &old) != nil {
+		t.Fatal("bad checkpoint")
+	}
+	for _, field := range []string{"placements", "saved"} {
+		m := old[field].(obj)
+		for id, p := range m {
+			m[id] = p.(obj)["position"]
+		}
+	}
+	old["positions"] = old["placements"]
+	delete(old, "placements")
+	change := old["history"].([]any)[0].(obj)["changes"].([]any)[0].(obj)
+	for _, field := range []string{"beforePose", "afterPose", "op"} {
+		delete(change, field)
+	}
+	raw, err = json.Marshal(old)
+	if err != nil || os.WriteFile(statePath, raw, 0600) != nil {
+		t.Fatal("legacy checkpoint")
+	}
+
 	recovered := request(obj{"command": "inspect"}, 0)
 	if recovered["revision"] != float64(1) || recovered["data"].(obj)["dirty"] != true {
 		t.Fatal("missing pending edit")

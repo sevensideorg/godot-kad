@@ -1,18 +1,30 @@
 extends Control
 
-signal picked(id: String)
-signal moved(id: String, target: Vector2, base_revision: int)
+signal picked(ids: Array)
+signal moved(ids: Array, delta: Vector2, base_revision: int)
 signal pointer_changed(point: Vector2)
 signal notice(text: String)
 
 var board := {}
 var revision := -1
 var selected := ""
+var selection := {}
+var by_id := {}
+var movable := false
+var marquee := false
+var additive := false
+var start := Vector2.ZERO
+var finish := Vector2.ZERO
 var active_net := ""
 var show_grid := true
 var snap := true
+var snap_points := false
+var filter_net := false
+var measuring := false
+var ruler := PackedVector2Array()
+var targets := PackedVector2Array()
 var grid_mm := 0.25
-var layers := {"F.Cu":true, "B.Cu":true, "Footprints":true, "References":true, "Edge.Cuts":true}
+var layers := {"F.Cu":true, "B.Cu":true, "Tracks":true, "Vias":true, "Footprints":true, "References":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
@@ -37,18 +49,23 @@ static func mm(pair: Array) -> Vector2:
 static func body(fp: Dictionary) -> Vector2:
 	var extent := Vector2(1.1,0.8)
 	for pad in fp.pads:
-		extent = extent.max(mm(pad.local).abs() + mm(pad.size)*0.5)
+		var a := deg_to_rad(float(pad.angle)-float(fp.angle))
+		var half := mm(pad.size)*0.5
+		var half_box := Vector2(half.x,0).rotated(a).abs()+Vector2(0,half.y).rotated(a).abs()
+		extent = extent.max(mm(pad.local).abs()+half_box)
 	return extent
 
 func update(data: Dictionary, rev: int, first: bool) -> void:
 	board = data
 	revision = rev
 	bodies.clear()
+	by_id.clear()
 	var pts := PackedVector2Array()
 	for line in data.outline:
 		pts.append(mm(line.start))
 		pts.append(mm(line.end))
 	for fp in data.footprints:
+		by_id[fp.id] = fp
 		bodies[fp.id] = body(fp)
 	if pts.is_empty():
 		for fp in data.footprints:
@@ -83,17 +100,63 @@ func magnify(ratio: float, at: Vector2) -> void:
 	pan += at - screen(fixed)
 	queue_redraw()
 
+func visible_part(fp: Dictionary) -> bool:
+	if not layers.Footprints or not layers.get(fp.layer,true):
+		return false
+	return not filter_net or active_net=="" or fp.pads.any(func(pad): return pad.net==active_net)
+
+func show_copper(item: Dictionary) -> bool:
+	if filter_net and active_net!="" and item.net!=active_net:
+		return false
+	if item.has("layer"):
+		return layers.Tracks and layers.get(item.layer,false)
+	return layers.Vias and (layers["F.Cu"] or layers["B.Cu"])
+
+func collect_targets() -> void:
+	targets.clear()
+	if not snap_points:
+		return
+	for line in board.segments:
+		if show_copper(line):
+			targets.append(mm(line.start))
+			targets.append(mm(line.end))
+	for via in board.vias:
+		if show_copper(via):
+			targets.append(mm(via.position))
+	for fp in board.footprints:
+		if not visible_part(fp) or (dragging!="" and fp.id in selection):
+			continue
+		for pad in fp.pads:
+			if not filter_net or active_net=="" or pad.net==active_net:
+				targets.append(mm(fp.position)+mm(pad.local).rotated(-deg_to_rad(float(fp.angle))))
+
+func snapped_point(point: Vector2) -> Vector2:
+	var result := point.snapped(Vector2.ONE*grid_mm) if snap else point
+	var radius := 9.0/factor()
+	for target in targets:
+		var distance := point.distance_to(target)
+		if distance<radius:
+			radius=distance
+			result=target
+	return result
+
 func cancel() -> void:
+	measuring = false
+	ruler.clear()
+	targets.clear()
+	marquee = false
 	dragging = ""
 	panning = false
 	queue_redraw()
 
 func begin_drag(fp: Dictionary, pos: Vector2, constraint := -1) -> void:
-	if not fp.movable:
-		notice.emit("Locked or unsupported footprint. View only.")
+	if not movable:
+		notice.emit("Selection contains locked or read-only parts. Placement unchanged.")
 		return
+	start = pos
 	axis = constraint
 	dragging = fp.id
+	collect_targets()
 	drag_revision = revision
 	candidate = mm(fp.position)
 	grab = candidate - world(pos)
@@ -103,10 +166,16 @@ func _gui_input(event: InputEvent) -> void:
 		pointer_changed.emit(world(event.position))
 		if panning:
 			pan += event.relative
+		elif measuring:
+			ruler[1] = snapped_point(world(event.position))
+		elif marquee:
+			finish = event.position
 		elif dragging != "":
-			var pos := world(event.position) + grab
-			if snap:
-				pos = pos.snapped(Vector2.ONE*grid_mm)
+			if event.position.distance_to(start)<3:
+				candidate = mm(by_id[dragging].position)
+				queue_redraw()
+				return
+			var pos := snapped_point(world(event.position)+grab)
 			if axis != 1:
 				candidate.x = pos.x
 			if axis != 0:
@@ -119,11 +188,25 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		panning = false
-		if event.button_index == MOUSE_BUTTON_LEFT and dragging != "":
-			var id := dragging
-			dragging = ""
+		if event.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if measuring:
+			ruler[1] = snapped_point(world(event.position))
+			measuring = false
 			queue_redraw()
-			moved.emit(id,candidate,drag_revision)
+		elif marquee:
+			var box := Rect2(start,event.position-start).abs()
+			var ids := selection.duplicate() if additive else {}
+			for fp in board.footprints:
+				if visible_part(fp) and box.has_point(screen(mm(fp.position))):
+					ids[fp.id] = true
+			cancel()
+			picked.emit(ids.keys())
+		elif dragging != "":
+			var delta := candidate-mm(by_id[dragging].position)
+			cancel()
+			if not delta.is_zero_approx():
+				moved.emit(selection.keys(),delta,drag_revision)
 		return
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		magnify(1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1/1.15,event.position)
@@ -131,9 +214,19 @@ func _gui_input(event: InputEvent) -> void:
 	if event.button_index == MOUSE_BUTTON_MIDDLE or tool == "pan":
 		panning = true
 		return
-	if board.is_empty() or not layers.Footprints or event.button_index != MOUSE_BUTTON_LEFT:
+	if board.is_empty() or event.button_index != MOUSE_BUTTON_LEFT:
 		return
-	if tool == "move":
+	if tool=="measure":
+		collect_targets()
+		var pt := snapped_point(world(event.position))
+		ruler = PackedVector2Array([pt,pt])
+		measuring = true
+		queue_redraw()
+		return
+	if not layers.Footprints:
+		return
+	additive = event.shift_pressed or event.ctrl_pressed or event.meta_pressed
+	if tool == "move" and movable and not additive:
 		for fp in board.footprints:
 			if fp.id == selected:
 				var v: Vector2 = event.position - screen(mm(fp.position))
@@ -146,15 +239,52 @@ func _gui_input(event: InputEvent) -> void:
 	var hit = null
 	var nearest := INF
 	for fp in board.footprints:
+		if not visible_part(fp):
+			continue
 		var distance := (world(event.position)-mm(fp.position)).rotated(deg_to_rad(float(fp.angle))).abs()
 		var limit: Vector2 = bodies[fp.id]+Vector2.ONE*0.25
 		if distance.x<=limit.x and distance.y<=limit.y and distance.length()<nearest:
 			nearest = distance.length()
 			hit = fp
-	if hit != null:
-		picked.emit(hit.id)
+	if hit == null:
+		marquee = true
+		start = event.position
+		finish = start
+	elif additive:
+		var ids := selection.keys()
+		if hit.id in selection:
+			ids.erase(hit.id)
+		else:
+			ids.append(hit.id)
+		picked.emit(ids)
+	else:
+		if tool != "move" or not hit.id in selection:
+			picked.emit([hit.id])
 		if tool == "move":
 			begin_drag(hit,event.position)
+
+func outline(id: String, pos: Vector2, angle: float, color: Color) -> void:
+	var extent: Vector2 = bodies[id]*factor()+Vector2.ONE*4
+	draw_set_transform(pos,-deg_to_rad(angle))
+	draw_rect(Rect2(-extent,extent*2),color,false,2)
+	draw_set_transform(Vector2.ZERO)
+
+func draw_ruler() -> void:
+	if ruler.size()!=2:
+		return
+	var a := screen(ruler[0])
+	var b := screen(ruler[1])
+	var distance := ruler[1]-ruler[0]
+	var ink := Color("85efff")
+	draw_line(a,b,ink,1.5,true)
+	draw_circle(a,3,ink)
+	draw_circle(b,3,ink)
+	var text := "%.3f mm    ΔX %.3f    ΔY %.3f" % [distance.length(),distance.x,distance.y]
+	var font := get_theme_default_font()
+	var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+16
+	var origin := ((a+b)*0.5-Vector2(width/2,32)).clamp(Vector2.ZERO,(size-Vector2(width,24)).max(Vector2.ZERO))
+	draw_rect(Rect2(origin,Vector2(width,24)),Color("15232a"))
+	draw_string(font,origin+Vector2(8,16),text,HORIZONTAL_ALIGNMENT_LEFT,-1,12,ink)
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,size),Color("202326"))
@@ -184,41 +314,46 @@ func _draw() -> void:
 		elif layers["Edge.Cuts"]:
 			draw_line(a,b,Color("e8cb74"),2,true)
 	for line in board.segments:
-		if not layers.get(line.layer,false):
+		if not show_copper(line):
 			continue
 		var c := Color("49a680") if line.layer == "F.Cu" else Color("558ee6")
 		if line.net == active_net and active_net != "":
 			c = Color("f9cf58")
 		draw_line(screen(mm(line.start)),screen(mm(line.end)),c,maxf(1,float(line.width)*k/1e6),true)
 	for via in board.vias:
+		if not show_copper(via):
+			continue
 		var loc := screen(mm(via.position))
 		draw_circle(loc,float(via.size)*k/2e6,Color("dfb86a"))
 		draw_circle(loc,float(via.size)*k/4e6,Color("172729"))
 	if not layers.Footprints:
+		draw_ruler()
 		return
-	var chosen := {}
+	var delta := Vector2.ZERO
+	if dragging != "":
+		delta = candidate-mm(by_id[dragging].position)
 	for fp in board.footprints:
-		var point := mm(fp.position)
-		if fp.id == dragging:
-			point = candidate
-		draw_part(fp,point)
-		if fp.id == selected:
-			chosen = fp
-	if chosen.is_empty():
-		return
-	var pos := screen(candidate if dragging == selected else mm(chosen.position))
-	var extent: Vector2 = bodies[selected]*k+Vector2.ONE*4
-	draw_set_transform(pos,-deg_to_rad(float(chosen.angle)))
-	draw_rect(Rect2(-extent,extent*2),Color("ff9c37"),false,2)
-	draw_set_transform(Vector2.ZERO)
-	if proposed.has(selected):
-		draw_rect(Rect2(screen(proposed[selected])-extent,extent*2),Color("60e9ff"),false,2)
-	if tool == "move" and chosen.movable:
+		if visible_part(fp):
+			draw_part(fp,mm(fp.position)+(delta if fp.id in selection else Vector2.ZERO))
+	for id in selection:
+		var fp: Dictionary = by_id[id]
+		var ink := Color("ffa646") if id==selected else Color("7cbcff")
+		outline(id,screen(mm(fp.position)+delta),float(fp.angle),ink)
+	for id in proposed:
+		var after: Dictionary = proposed[id]
+		outline(id,screen(mm(after.position)),float(after.angle),Color("60e9ff"))
+	if marquee:
+		var box := Rect2(start,finish-start).abs()
+		draw_rect(box,Color("559de83b"))
+		draw_rect(box,Color("73baff"),false,1)
+	elif tool == "move" and movable:
+		var pos := screen(mm(by_id[selected].position)+delta)
 		for direction in [Vector2.RIGHT,Vector2.UP]:
 			var c := Color("ff6253") if direction == Vector2.RIGHT else Color("9adb4e")
 			draw_line(pos,pos+direction*80,c,3)
 			draw_colored_polygon([pos+direction*96,pos+direction*78+direction.orthogonal()*6,pos+direction*78-direction.orthogonal()*6],c)
 		draw_rect(Rect2(pos-Vector2(5,5),Vector2(10,10)),Color("70a4ea"))
+	draw_ruler()
 
 func draw_part(fp: Dictionary, point: Vector2) -> void:
 	var k := factor()
@@ -237,7 +372,7 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		draw_rect(Rect2(-package_size+Vector2(2,3),package_size*2),Color("00000044"))
 		draw_rect(Rect2(-package_size,package_size*2),color)
 		if fp.ref.begins_with("U"):
-			draw_circle(-package_size*0.73,minf(3,k*0.2),Color("131519"))
+			draw_circle(-package_size*Vector2(0.73,-0.73 if fp.layer=="B.Cu" else 0.73),minf(3,k*0.2),Color("131519"))
 		if fp.ref.begins_with("J"):
 			for s in [-1,1]:
 				var slot := Vector2(0,s*package_size.y*0.6)
@@ -254,6 +389,8 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		var wh := mm(pad.size)*k
 		draw_set_transform(loc,-deg_to_rad(float(pad.angle)))
 		var ink := Color("f3cd7c") if header else Color("dec896")
+		if fp.layer=="B.Cu" and not header:
+			ink = Color("74b0ff")
 		if active_net != "" and pad.net == active_net:
 			ink = Color("ff743b")
 		if pad.shape=="circle":
@@ -261,10 +398,14 @@ func draw_part(fp: Dictionary, point: Vector2) -> void:
 		else:
 			draw_rect(Rect2(-wh/2,wh),ink)
 			if fp.pads.size()>4 and pad.net!=active_net:
-				draw_rect(Rect2(-wh*0.4,wh*0.8),Color("e8e6d9"))
+				draw_rect(Rect2(-wh*0.4,wh*0.8),Color("b6d4ff") if fp.layer=="B.Cu" else Color("e8e6d9"))
 		if pad.kind == "thru_hole":
 			draw_circle(Vector2.ZERO,wh.x*0.28,Color("202326"))
 	draw_set_transform(Vector2.ZERO)
 	if layers.References:
-		var caption: String = fp.ref + ("  [L]" if fp.locked else "")
-		draw_string(get_theme_default_font(),pt+Vector2(-30,-extent.y-6),caption,HORIZONTAL_ALIGNMENT_CENTER,60,11,Color("edf1e7"))
+		var caption: String = fp.ref + (" [B]" if fp.layer=="B.Cu" else "") + (" [L]" if fp.locked else "")
+		var label_pos := pt+Vector2(-40,-absf(sin(angle))*extent.x-absf(cos(angle))*extent.y-7)
+		if fp.id==selected and movable and tool=="move":
+			label_pos.x+=20
+		draw_string_outline(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,3,Color("143931"))
+		draw_string(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,Color("edf1e7"))

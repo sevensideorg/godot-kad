@@ -27,6 +27,14 @@ func wait_for_revision(number: int) -> void:
 		await create_timer(0.03).timeout
 	check(false,"Expected revision %d: %s" % [number,editor.status.text])
 
+func click(pos: Vector2, pressed: bool, shift := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = pressed
+	event.shift_pressed = shift
+	event.position = pos
+	editor.view._gui_input(event)
+
 func run() -> void:
 	board=OS.get_cmdline_user_args()[0]
 	if not board.ends_with("shared-test.kicad_pcb") or FileAccess.file_exists(board):
@@ -70,6 +78,71 @@ func run() -> void:
 	editor.save()
 	await create_timer(0.4).timeout
 	check(FileAccess.get_file_as_string(board).contains("(at 37.000001 20)"),"GUI save")
+	var view = editor.view
+	var second: String = view.board.footprints[1].id
+	var third: String = view.board.footprints[2].id
+	var a: Vector2 = view.screen(Vector2(18,12))
+	var b: Vector2 = view.screen(Vector2(53,16))
+	click(a,true)
+	click(a,false)
+	click(b,true,true)
+	click(b,false,true)
+	check(view.selection.keys()==[second,third] and view.selected==third,"additive pick")
+	check(editor.tree_items[second].is_selected(0) and editor.tree_items[third].is_selected(0),"tree sync")
+	click(b,true,true)
+	click(b,false,true)
+	check(view.selection.keys()==[second],"toggle")
+	click(view.screen(Vector2(15,10)),true)
+	click(view.screen(Vector2(55,17)),false)
+	check(view.selection.keys()==[second,third],"box selection")
+	click(a,true)
+	var motion := InputEventMouseMotion.new()
+	motion.position=view.screen(Vector2(19,13))
+	view._gui_input(motion)
+	click(motion.position,false)
+	await wait_for_revision(5)
+	check(view.by_id[second].position==["19000000","13000000"] and view.by_id[third].position==["54000000","17000000"],"group drag")
+	editor.actions.left.pressed.emit()
+	await wait_for_revision(6)
+	check(view.by_id[second].position==["50000000","52000000"] and view.by_id[third].angle=="90","active pivot rotation")
+	editor.travel("undo")
+	await wait_for_revision(7)
+	check(view.by_id[second].angle=="0" and view.by_id[third].angle=="0","group undo")
+	editor.pivot.selected=1
+	editor.actions.flip.pressed.emit()
+	await wait_for_revision(8)
+	check(view.by_id[second].layer=="B.Cu" and view.by_id[third].position==["54000000","17000000"],"individual flip")
+	check(view.by_id[second].pads[0].local[1]=="1000000","mirrored pad")
+	editor.actions.lock.pressed.emit()
+	await wait_for_revision(9)
+	check(editor.actions.lock.text=="Unlock" and editor.actions.flip.disabled and editor.actions.left.disabled,"lock UI")
+	editor.transform_parts("rotate",90)
+	check(editor.revision==9 and view.by_id[third].locked,"locked group")
+	editor.toggle_lock()
+	await wait_for_revision(10)
+	editor.select(second)
+	editor.info["Rotation"].text_submitted.emit("12.375°")
+	await wait_for_revision(11)
+	check(editor.current.angle=="12.375" and editor.current.movable,"absolute rotation")
+	editor.save()
+	await create_timer(0.45).timeout
+	check(FileAccess.get_file_as_string(board).contains("(at 19 13 12.375)"),"serialized rotation")
+	editor.tree_items[third].select(0)
+	editor.sync_from_tree()
+	check(view.selection.size()==2 and not editor.info["Rotation"].editable,"multi inspector")
+	editor.set_tool("measure")
+	view.snap_points=true
+	var pad_at: Vector2 = view.mm(view.by_id[third].position)+view.mm(view.by_id[third].pads[0].local).rotated(-deg_to_rad(float(view.by_id[third].angle)))
+	click(view.screen(pad_at)+Vector2(0.2,0.2),true)
+	var endpoint: Vector2=view.mm(view.board.segments[0].start)
+	click(view.screen(endpoint)+Vector2(0.2,0.2),false)
+	check(view.ruler.size()==2 and view.ruler[0].is_equal_approx(pad_at) and view.ruler[1].is_equal_approx(endpoint),"measure pad to endpoint")
+	view.cancel()
+	check(view.ruler.is_empty(),"cancel ruler")
+	editor.set_tool("move")
+	editor.view.layers["B.Cu"]=false
+	editor.set_selection(view.selection.keys())
+	check(view.selection.is_empty(),"hidden parts deselected")
 	editor.docks.float_page(editor.docks.pages["History"])
 	await process_frame
 	check(editor.docks.detached.has("History"),"floating panel")

@@ -94,7 +94,7 @@ func execute(ctx context.Context, args []string) int {
 				return errors.New("timeout must be positive")
 			}
 			if name == "version" {
-				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.1.0"}, "errors": []obj{}}
+				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.3.0"}, "errors": []obj{}}
 				return nil
 			}
 			if name != "doctor" && name != "schema" && board == "" {

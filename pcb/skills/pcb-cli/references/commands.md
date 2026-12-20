@@ -1,4 +1,4 @@
-# PCB Studio 0.1.0
+# PCB Studio 0.3.0
 
 Use PowerShell 7 and the matching CLI on PATH. Set the paths and take revision and IDs from current results.
 

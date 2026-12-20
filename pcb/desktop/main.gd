@@ -31,7 +31,14 @@ var pending_plan := {}
 var poll := 0.0
 var dirty := false
 var icons := {}
-var shortcuts := {"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
+var actions := {}
+var all_locked := false
+var pivot := OptionButton.new()
+var selection_label := Label.new()
+var tree_items := {}
+var syncing := false
+var tree_queued := false
+var shortcuts := {"Measure":KEY_M,"Rotate":KEY_E,"Flip":KEY_B,"Lock":KEY_L,"Move":KEY_W,"Pan":KEY_Q,"Select":KEY_V,"Frame":KEY_F}
 var settings := AcceptDialog.new()
 var grid := OptionButton.new()
 
@@ -194,7 +201,18 @@ func top(root: Control) -> void:
 	button(toolbar,"","UndoRedo",travel.bind("undo"),"Undo  Ctrl+Z")
 	button(toolbar,"","Redo",travel.bind("redo"),"Redo  Ctrl+Y")
 	add(toolbar,Control.new(),true)
-	button(toolbar,"2D Board","Grid",docks.focus.bind("Scene"))
+	actions.left = button(toolbar,"","RotateLeft",transform_parts.bind("rotate",90),"Rotate +90°")
+	actions.right = button(toolbar,"","RotateRight",transform_parts.bind("rotate",-90),"Rotate −90°")
+	actions.flip = button(toolbar,"Flip","MirrorX",transform_parts.bind("flip"),"Reflect left/right and swap board sides")
+	actions.lock = button(toolbar,"Lock","Lock",toggle_lock,"Lock selection")
+	for b in actions.values():
+		b.disabled = true
+	pivot.add_item("Active pivot")
+	pivot.add_item("Individual")
+	pivot.tooltip_text = "Rotate or flip around the last selected part or each part’s own origin"
+	pivot.disabled = true
+	add(toolbar,pivot)
+	add(toolbar,VSeparator.new())
 	button(toolbar,"Frame","EditPivot",view.fit)
 	add(toolbar,Control.new(),true)
 	button(toolbar,"Layers","GridToggle",docks.focus.bind("Layers"))
@@ -208,36 +226,49 @@ func build_navigation(tabs: TabContainer) -> void:
 	add(box,search)
 	add(box,hierarchy,true,true)
 	hierarchy.hide_root = true
-	hierarchy.item_selected.connect(func():
-		var item := hierarchy.get_selected()
-		if item and item.get_metadata(0) is String:
-			select(item.get_metadata(0)))
+	hierarchy.allow_search = false
+	hierarchy.select_mode = Tree.SELECT_MULTI
+	hierarchy.multi_selected.connect(func(_item,_column,_selected):
+		if not syncing and not tree_queued:
+			tree_queued = true
+			sync_from_tree.call_deferred())
 	var layer_box := docks.page(tabs,"Layers",icon("GridToggle"))
 	for key in view.layers:
 		var check := CheckBox.new()
 		check.text = key
 		check.button_pressed = true
-		check.toggled.connect(func(v): view.layers[key]=v; view.queue_redraw())
+		check.toggled.connect(func(v):
+			view.layers[key]=v
+			set_selection(view.selection.keys()))
 		add(layer_box,check)
 	var net_box := docks.page(tabs,"Nets",icon("ListSelect"))
 	add(net_box,nets,true,true)
-	nets.item_selected.connect(func(i): view.active_net=nets.get_item_metadata(i); view.queue_redraw())
+	var filter := CheckBox.new()
+	filter.text = "Only show selected net"
+	add(net_box,filter)
+	filter.toggled.connect(func(v):
+		view.filter_net=v
+		set_selection(view.selection.keys()))
+	nets.item_selected.connect(func(i):
+		view.active_net=nets.get_item_metadata(i)
+		set_selection(view.selection.keys()))
 
 func build_scene(tabs: TabContainer) -> void:
 	var box := docks.page(tabs,"Scene",icon("BoxMesh"))
 	var bar := HBoxContainer.new()
 	add(box,bar)
-	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove"}
+	var glyphs := {"select":"ToolSelect","pan":"ToolPan","move":"ToolMove","measure":"Ruler"}
 	for t in glyphs:
-		var b := button(bar,t.capitalize(),glyphs[t],set_tool.bind(t))
+		var b := button(bar,"" if t=="measure" else t.capitalize(),glyphs[t],set_tool.bind(t),t.capitalize())
 		b.toggle_mode = true
 		tools[t] = b
 	set_tool("move")
 	add(bar,Control.new(),true)
-	for key in ["show_grid","snap"]:
-		var b := button(bar,"","Snap" if key=="snap" else "Grid",func(): view[key]=not view[key]; view.queue_redraw(),key)
+	var toggles := {"show_grid":["Grid","Show grid"], "snap":["SnapGrid","Snap to grid"], "snap_points":["Snap","Snap to pads, vias and track endpoints"]}
+	for key in toggles:
+		var b := button(bar,"",toggles[key][0],func(): view[key]=not view[key]; view.queue_redraw(),toggles[key][1])
 		b.toggle_mode = true
-		b.button_pressed = true
+		b.button_pressed = view[key]
 	for step in ["0.1","0.25","0.5","1.0"]:
 		grid.add_item(step+" mm")
 	grid.selected = docks.preferences.get_value("editor","grid",1)
@@ -247,7 +278,7 @@ func build_scene(tabs: TabContainer) -> void:
 	button(bar,"","ZoomLess",func(): view.magnify(0.8,view.size/2))
 	button(bar,"","ZoomMore",func(): view.magnify(1.25,view.size/2))
 	add(box,view,true,true)
-	view.picked.connect(select)
+	view.picked.connect(set_selection)
 	view.moved.connect(move)
 	view.pointer_changed.connect(func(p): coords.text="X  %.3f    Y  %.3f mm      " % [p.x,p.y])
 	view.notice.connect(report)
@@ -284,6 +315,10 @@ func build_inspector(tabs: TabContainer) -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var props := VBoxContainer.new()
 	add(scroll,props,true,true)
+	add(props,selection_label,true)
+	selection_label.clip_text = true
+	selection_label.text = "  No selection"
+	selection_label.custom_minimum_size.y = 25
 	var fields := {"Transform":["X (mm)","Y (mm)","Rotation","Layer","Placement"],
 		"Footprint":["Reference","Value","Package","UUID"],"Electrical":["Pads","Nets"]}
 	for heading in fields:
@@ -300,6 +335,8 @@ func build_inspector(tabs: TabContainer) -> void:
 			input.editable = false
 			if key in ["X (mm)","Y (mm)"]:
 				input.text_submitted.connect(func(_s): submit_position())
+			if key=="Rotation":
+				input.text_submitted.connect(submit_angle)
 			add(row,input,true)
 			info[key]=input
 	label(props,"   Package Preview    ·    Simplified")
@@ -338,7 +375,7 @@ func build_settings() -> void:
 		save_settings())
 
 func preferences() -> void:
-	settings.popup_centered(Vector2i(390,230))
+	settings.popup_centered(Vector2i(390,330))
 
 func save_settings() -> void:
 	for action in shortcuts:
@@ -349,8 +386,8 @@ func save_settings() -> void:
 func about() -> void:
 	var box := AcceptDialog.new()
 	add_child(box)
-	box.title="PCB Studio 0.1.0"
-	box.dialog_text="KiCad 9 (20241229) • limited footprint translation.\nTracks are not rerouted. Run external DRC after editing.\nBuilt with Godot Engine 4.8 • see bundled licenses."
+	box.title="PCB Studio 0.3.0"
+	box.dialog_text="KiCad 9 (20241229) • footprint placement preview.\nTracks are not rerouted. Run external DRC after editing.\nBuilt with Godot Engine 4.8 • see bundled licenses."
 	box.popup_centered()
 	box.visibility_changed.connect(func():
 		if not box.visible: box.queue_free())
@@ -365,10 +402,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.keycode==KEY_ESCAPE:
+		if view.dragging.is_empty() and not view.marquee and view.ruler.is_empty() and not get_viewport().gui_get_focus_owner() is LineEdit:
+			set_selection([])
 		view.cancel()
 		get_viewport().gui_release_focus()
 	elif event.ctrl_pressed:
 		match event.keycode:
+			KEY_A:
+				if not get_viewport().gui_get_focus_owner() is LineEdit:
+					set_selection(tree_items.keys())
 			KEY_S: save()
 			KEY_O: choose()
 			KEY_Z: travel("undo")
@@ -376,8 +418,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif not get_viewport().gui_get_focus_owner() is LineEdit:
 		for action in shortcuts:
 			if event.keycode==shortcuts[action]:
-				if action=="Frame": view.fit()
-				else: set_tool(action.to_lower())
+				match action:
+					"Frame": view.fit()
+					"Rotate": transform_parts("rotate",-90 if event.shift_pressed else 90)
+					"Flip": transform_parts("flip")
+					"Lock": toggle_lock()
+					_: set_tool(action.to_lower())
 
 func choose() -> void:
 	picker.popup_centered_ratio(0.75)
@@ -391,7 +437,9 @@ func open_board(path: String) -> void:
 	revision = -1
 	view.board = {}
 	view.cancel()
-	view.selected = ""
+	view.by_id.clear()
+	tree_items.clear()
+	set_selection([])
 	view.active_net = ""
 	for input in info.values():
 		input.text = ""
@@ -422,6 +470,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 		elif command=="diff":
 			review.text=str(response.errors[0].message)
 		else:
+			set_selection(view.selection.keys())
 			client.send({"command":"inspect"})
 		return
 	var data: Dictionary = response.data
@@ -444,21 +493,26 @@ func on_reply(command: String, response: Dictionary) -> void:
 						nets.set_item_metadata(nets.item_count-1,net.id)
 				if not data.footprints.is_empty():
 					select(data.footprints[0].id)
-			elif view.selected!="":
-				select(view.selected)
+			else:
+				set_selection(view.selection.keys())
 			file_label.text=board_path.get_file()+("  *" if dirty else "")
 			get_window().title=file_label.text+"   —   PCB Studio"
 			version.text="rev %d   |   %d components   |   DRC not run    " % [revision,data.footprints.size()]
 			history.clear()
 			for entry in data.history.transactions:
-				var detail: String = str(entry.changes[0].ref)+"    "+entry.transaction
-				history.add_item(("Move   " if history.item_count<int(data.history.cursor) else "Undone   ")+detail)
+				var change: Dictionary = entry.changes[0]
+				var desc: String = change.op.capitalize()
+				if entry.changes.any(func(c): return c.op!=change.op):
+					desc = "Batch"
+				var detail: String = change.ref if entry.changes.size()==1 else "%d parts" % entry.changes.size()
+				var prefix := "" if history.item_count<int(data.history.cursor) else "Undone   "
+				history.add_item(prefix+desc+"    "+detail+"    "+entry.transaction)
 			if not pending_plan.is_empty() and int(pending_plan.baseRevision)!=revision:
 				accept.disabled=true
 				review.text="Revision conflict. Inspect and replan before applying."
 				view.proposed.clear()
 			if first:
-				report("Connected   ·   "+board_path.get_file()+"   ·   Limited preview. Tracks stay fixed during moves.")
+				report("PCB Studio 0.3   ·   Shift+click or drag a box to select parts   ·   Tracks stay fixed.")
 		"plan","diff":
 			if command=="plan":
 				client.send({"command":"apply","plan":data.plan})
@@ -468,9 +522,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 			review.text="Revision %d   ·   Placement checks only. Tracks stay fixed.\n" % revision
 			view.proposed.clear()
 			for change in data.changes:
-				review.add_text("%s   %s → %s mm\n" % [change.ref,View.mm(change.before),View.mm(change.after)])
-				view.proposed[change.id]=View.mm(change.after)
-			select(data.changes[0].id)
+				review.add_text("%s %s    %s → %s\n" % [change.op.capitalize(),change.ref,describe(change.beforePose),describe(change.afterPose)])
+				view.proposed[change.id]=change.afterPose
+			set_selection(view.proposed.keys())
 		_:
 			clear_plan()
 			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Tracks fixed. Recheck DRC before use.")
@@ -482,7 +536,21 @@ func _process(delta: float) -> void:
 		poll=0
 		client.send({"command":"inspect","since":revision,"dirty":dirty})
 
+func describe(pose: Dictionary) -> String:
+	return "%s mm  %s°  %s  %s" % [View.mm(pose.position),pose.angle,pose.layer,"Locked" if pose.locked else "Unlocked"]
+
+func sync_from_tree() -> void:
+	tree_queued = false
+	var ids := view.selection.duplicate()
+	for id in tree_items:
+		if tree_items[id].is_selected(0):
+			ids[id] = true
+		else:
+			ids.erase(id)
+	set_selection(ids.keys())
+
 func rebuild_tree() -> void:
+	tree_items.clear()
 	hierarchy.clear()
 	var root := hierarchy.create_item()
 	if view.board.is_empty():
@@ -504,10 +572,25 @@ func rebuild_tree() -> void:
 			groups[category]=group
 		var item := hierarchy.create_item(groups[category])
 		item.set_metadata(0,fp.id)
-		item.set_text(0,fp.ref+"    "+fp.value)
+		tree_items[fp.id]=item
+	if not search.text.is_empty():
+		set_selection(view.selection.keys().filter(func(id): return tree_items.has(id)))
+	else:
+		sync_tree()
+
+func sync_tree() -> void:
+	syncing = true
+	for id in tree_items:
+		var item: TreeItem = tree_items[id]
+		var fp: Dictionary = view.by_id[id]
 		item.set_icon(0,icon("Lock" if fp.locked else "BoxMesh"))
-		if fp.id==view.selected:
+		item.set_text(0,fp.ref+"    "+fp.value+("   [B]" if fp.layer=="B.Cu" else ""))
+		if id in view.selection and not item.is_selected(0):
 			item.select(0)
+		elif not id in view.selection and item.is_selected(0):
+			item.deselect(0)
+		item.set_selectable(0,view.visible_part(fp))
+	syncing = false
 
 func populate_cards(category := "All footprints") -> void:
 	for card in cards.get_children():
@@ -521,59 +604,128 @@ func populate_cards(category := "All footprints") -> void:
 		var card := Package.new()
 		card.custom_minimum_size.x=118
 		card.part=fp
-		card.selected=fp.id==view.selected
+		card.selected=fp.id in view.selection
 		card.chosen.connect(select)
 		card.tooltip_text=fp.package
 		add(cards,card,false,true)
 
 func select(id: String) -> void:
-	for fp in view.board.footprints:
-		if fp.id!=id:
+	if view.by_id.has(id) and not view.visible_part(view.by_id[id]):
+		report("Part hidden by layer or net filter.")
+		return
+	set_selection([id])
+
+func set_selection(ids: Array) -> void:
+	view.cancel()
+	view.selection.clear()
+	view.selected = ""
+	current = {}
+	var locked := 0
+	var can_edit := true
+	var can_flip := true
+	var can_lock := true
+	var pads := 0
+	var net_ids := {}
+	var layers := {}
+	var angles := {}
+	for id in ids:
+		if not view.by_id.has(id) or not view.visible_part(view.by_id[id]):
 			continue
-		view.selected=id
-		view.queue_redraw()
-		current=fp
-		var net_ids := {}
+		var fp: Dictionary = view.by_id[id]
+		view.selection[id] = true
+		view.selected = id
+		current = fp
+		locked += int(fp.locked)
+		can_edit = can_edit and fp.movable
+		can_flip = can_flip and fp.flippable
+		can_lock = can_lock and fp.lockable
+		layers[fp.layer] = true
+		angles[fp.angle] = true
+		pads += fp.pads.size()
 		for pad in fp.pads:
 			if pad.net!="":
 				net_ids[pad.net]=true
-		var values := {"Reference":fp.ref,"Value":fp.value,"Package":fp.package,"UUID":id,
-			"Layer":fp.layer,"Rotation":fp.angle+"°","Pads":str(fp.pads.size()),"Nets":str(net_ids.size()),
-			"Placement":"Editable" if fp.movable else "Locked" if fp.locked else "Read only",
-			"X (mm)":"%.6f" % (float(fp.position[0])/1e6),"Y (mm)":"%.6f" % (float(fp.position[1])/1e6)}
-		for key in values:
-			info[key].text=values[key]
-			info[key].tooltip_text=values[key]
-		for key in ["X (mm)","Y (mm)"]:
-			info[key].editable=fp.movable
-		preview.part=fp
-		preview.queue_redraw()
-		for card in cards.get_children():
-			card.selected=card.part.id==id
-			card.queue_redraw()
-		var item := hierarchy.get_root()
-		while item:
-			if item.get_metadata(0)==id:
-				if not item.is_selected(0):
-					item.select(0)
-				break
-			item=item.get_next_in_tree()
-		break
+	var count := view.selection.size()
+	var multi := count>1
+	view.movable = can_edit and count>0
+	pivot.disabled = not multi
+	actions.left.disabled = not view.movable
+	actions.right.disabled = not view.movable
+	actions.flip.disabled = not view.movable or not can_flip
+	actions.lock.disabled = count==0 or not can_lock
+	all_locked = count>0 and locked==count
+	actions.lock.text = "Unlock" if all_locked else "Lock"
+	actions.lock.icon = icon(actions.lock.text)
+	actions.lock.tooltip_text = actions.lock.text+" all selected parts   "+OS.get_keycode_string(shortcuts.Lock)
+	actions.flip.tooltip_text = "Flip left/right and swap sides   "+OS.get_keycode_string(shortcuts.Flip)
+	actions.left.tooltip_text = "Rotate +90°   "+OS.get_keycode_string(shortcuts.Rotate)
+	actions.right.tooltip_text = "Rotate −90°   Shift+"+OS.get_keycode_string(shortcuts.Rotate)
+	selection_label.text = "  No selection"
+	var values := {}
+	if count:
+		selection_label.text = "  %d selected    ·    Active  %s" % [count,current.ref] if multi else "  "+current.ref+"    "+current.value
+		values = {"Reference":current.ref,"Value":current.value,"Package":current.package,"UUID":current.id,
+			"Layer":current.layer if layers.size()==1 else "Mixed","Rotation":current.angle+"°" if angles.size()==1 else "Mixed",
+			"Pads":str(pads),"Nets":str(net_ids.size()),"Placement":"Editable" if can_edit else "Read only",
+			"X (mm)":"%.6f" % (float(current.position[0])/1e6),"Y (mm)":"%.6f" % (float(current.position[1])/1e6)}
+		if locked:
+			values.Placement = "Locked" if all_locked else "%d of %d locked" % [locked,count]
+		if multi:
+			for key in ["Value","Package","UUID","X (mm)","Y (mm)"]:
+				values[key]="—"
+			values.Reference=", ".join(view.selection.keys().map(func(id): return view.by_id[id].ref))
+	for key in info:
+		info[key].text=values.get(key,"")
+		info[key].tooltip_text=info[key].text
+		info[key].editable=view.movable and not multi and key in ["X (mm)","Y (mm)","Rotation"]
+	preview.part=current
+	preview.queue_redraw()
+	for card in cards.get_children():
+		if view.by_id.has(card.part.id):
+			card.part=view.by_id[card.part.id]
+		card.selected=card.part.id in view.selection
+		card.queue_redraw()
+	sync_tree()
+	view.queue_redraw()
+
+func submit_angle(text: String) -> void:
+	if view.movable and view.selection.size()==1:
+		submit_batch([{"op":"rotate","id":current.id,"angle":text.strip_edges().trim_suffix("°")}],revision)
 
 func submit_position() -> void:
+	if view.movable and view.selection.size()==1:
+		submit_batch([{"op":"move","id":current.id,"x":info["X (mm)"].text+"mm","y":info["Y (mm)"].text+"mm"}],revision)
+
+func move(ids: Array, delta: Vector2, base: int) -> void:
+	var ops := []
+	for id in ids:
+		ops.append({"op":"move","id":id,"dx":str(roundi(delta.x*1e6))+"nm","dy":str(roundi(delta.y*1e6))+"nm"})
+	submit_batch(ops,base)
+
+func toggle_lock() -> void:
+	if not actions.lock.disabled:
+		transform_parts("unlock" if all_locked else "lock")
+
+func transform_parts(kind: String, degrees := 0) -> void:
 	if current.is_empty():
 		return
-	request_move(current.id,info["X (mm)"].text+"mm",info["Y (mm)"].text+"mm",revision)
-
-func move(id: String, target: Vector2, base: int) -> void:
-	if id==current.id and target==View.mm(current.position):
+	if kind in ["rotate","flip"] and (not view.movable or (kind=="flip" and actions.flip.disabled)):
+		report("Selection contains locked or unsupported parts. Placement unchanged.")
 		return
-	request_move(id,str(roundi(target.x*1e6))+"nm",str(roundi(target.y*1e6))+"nm",base)
+	view.cancel()
+	var ops := []
+	for id in view.selection:
+		var op := {"op":kind,"id":id}
+		if kind=="rotate":
+			op.degrees=str(degrees)
+		if kind in ["rotate","flip"] and view.selection.size()>1 and pivot.selected==0:
+			op.pivotId=view.selected
+		ops.append(op)
+	submit_batch(ops,revision)
 
-func request_move(id: String, x: String, y: String, base: int) -> void:
+func submit_batch(ops: Array, base: int) -> void:
 	var transaction := Crypto.new().generate_random_bytes(16).hex_encode()
-	var plan := {"transaction":transaction,"baseRevision":base,
-		"operations":[{"op":"move","id":id,"x":x,"y":y}]}
+	var plan := {"transaction":transaction,"baseRevision":base,"operations":ops}
 	if not client.send({"command":"plan","plan":plan}):
 		report("Session busy. Edit was not submitted.")
 
@@ -635,6 +787,8 @@ func smoke() -> void:
 		push_error(status.text)
 		get_tree().quit(1)
 		return
+	if view.board.footprints.size()>=3:
+		set_selection([view.board.footprints[1].id,view.board.footprints[2].id,view.board.footprints[0].id])
 	await get_tree().create_timer(0.5).timeout
 	if DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("PCB_SCREENSHOT"))

@@ -16,6 +16,9 @@ This alpha is intended for evaluation, not manufacturing signoff. Full DRC/ERC a
 
 ## Build from source
 
+PCB Studio additions are MIT licensed. Godot and third-party notices are retained;
+see the [license and bundled-material inventory](pcb/licenses/README.md).
+
 Install the Visual Studio 2022 C++ tools. In PowerShell 7.3+, make sure CMake 3.22+, Go 1.24.5+, and Godot 4.8 (as `godot`) are on your PATH.
 
 ```powershell

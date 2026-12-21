@@ -1,0 +1,17 @@
+{
+  "github.com/Microsoft/go-winio@v0.6.2": ["go-winio@v0.6.2.txt"],
+  "github.com/dustin/go-humanize@v1.0.1": ["github.com_dustin_go-humanize@v1.0.1-LICENSE.txt"],
+  "github.com/google/uuid@v1.6.0": ["github.com_google_uuid@v1.6.0-LICENSE.txt"],
+  "github.com/inconshreveable/mousetrap@v1.1.0": ["mousetrap@v1.1.0.txt"],
+  "github.com/mattn/go-isatty@v0.0.20": ["github.com_mattn_go-isatty@v0.0.20-LICENSE.txt"],
+  "github.com/ncruces/go-strftime@v0.1.9": ["github.com_ncruces_go-strftime@v0.1.9-LICENSE.txt"],
+  "github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec": ["github.com_remyoudompheng_bigfft@v0.0.0-20230129092748-24d4a6f8daec-LICENSE.txt"],
+  "github.com/spf13/cobra@v1.9.1": ["cobra@v1.9.1.txt"],
+  "github.com/spf13/pflag@v1.0.6": ["pflag@v1.0.6.txt"],
+  "golang.org/x/exp@v0.0.0-20230315142452-642cacee5cc0": ["golang.org_x_exp@v0.0.0-20230315142452-642cacee5cc0-LICENSE.txt"],
+  "golang.org/x/sys@v0.31.0": ["golang.org_x_sys@v0.31.0-LICENSE.txt"],
+  "modernc.org/libc@v1.61.13": ["modernc.org_libc@v1.61.13-LICENSE.txt", "modernc.org_libc@v1.61.13-LICENSE-GO.txt", "modernc.org_libc@v1.61.13-netdb-LICENSE.txt"],
+  "modernc.org/mathutil@v1.7.1": ["modernc.org_mathutil@v1.7.1-LICENSE.txt"],
+  "modernc.org/memory@v1.8.2": ["modernc.org_memory@v1.8.2-LICENSE.txt", "modernc.org_memory@v1.8.2-LICENSE-GO.txt", "modernc.org_memory@v1.8.2-LICENSE-MMAP-GO.txt"],
+  "modernc.org/sqlite@v1.36.3": ["modernc.org_sqlite@v1.36.3-LICENSE.txt", "modernc.org_sqlite@v1.36.3-SQLITE-LICENSE.txt"]
+}

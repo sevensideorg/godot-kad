@@ -35,3 +35,6 @@ before reinstalling the same build.
 
 See `User-Guide.ja.md`, `docs/alpha-plan.ja.md`, `docs/verification-display.ja.md`
 and `licenses/` for capabilities, limitations, verification and notices.
+
+PCB Studio additions are MIT licensed. Godot and bundled dependencies retain
+their own notices; see `licenses/README.md` for the inventory and license texts.

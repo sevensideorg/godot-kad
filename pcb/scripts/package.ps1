@@ -37,6 +37,7 @@ try {
     Copy-Item README.md "$stage/User-Guide.ja.md"
     Copy-Item licenses,skills,contracts,docs,benchmarks -Recurse $stage
     Copy-Item ../LICENSE.txt,../COPYRIGHT.txt,../AUTHORS.md "$stage/licenses/"
+    & "$PSScriptRoot/notices.ps1" -Cli (Join-Path $stage $tools[0]) -Notices "$stage/licenses"
     Get-ChildItem $stage -Directory -Recurse -Filter __pycache__ | Remove-Item -Recurse -Force
     $files = Get-BundleFiles $stage $Target $Architecture
     [ordered]@{ version=$version; release="$version$Suffix"; platform=$Target; architecture=$Architecture

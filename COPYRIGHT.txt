@@ -45,6 +45,23 @@ Copyright: 2014-present, Godot Engine contributors
  2007-2014, Juan Linietsky, Ariel Manzur
 License: Expat
 
+Files: pcb/*
+Comment: PCB Studio additions; third-party notices are in pcb/licenses/.
+Copyright: 2026, PCB Studio contributors
+License: Expat
+
+Files: pcb/desktop/icons/*
+Comment: Godot editor icons and PCB Studio additions
+Copyright: 2014-present, Godot Engine contributors
+ 2026, PCB Studio contributors
+License: Expat
+
+Files: pcb/examples/parts/keyed-2/*
+Comment: Original synthetic part example, explicitly dedicated to CC0
+Copyright: 2026, PCB Studio contributors
+License: CC0-1.0
+ See pcb/licenses/CC0-1.0.txt for the complete dedication.
+
 Files: core/math/convex_hull.cpp
  core/math/convex_hull.h
 Comment: Bullet Continuous Collision Detection and Physics Library

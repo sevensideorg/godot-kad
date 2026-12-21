@@ -11,6 +11,7 @@ $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
 $Output = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'Choose a new installer output path' }
 $meta = Test-Bundle $Bundle (Get-FileHash -LiteralPath "$Bundle/bundle.json").Hash
+& "$PSScriptRoot/notices.ps1" -Cli "$Bundle/pcb.exe" -Notices "$Bundle/licenses"
 if ($meta.platform -ne 'windows' -or $meta.release -notmatch '^0\.0\.1\.0-alpha([.][0-9]+)?$') {
     throw 'Expected a Windows alpha bundle'
 }

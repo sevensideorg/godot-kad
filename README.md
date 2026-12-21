@@ -1,6 +1,6 @@
 # PCB Studio
 
-Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history.
+Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history. Hierarchical KiCad schematics retain their source and multi-unit symbols.
 
 ![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
 
@@ -22,6 +22,6 @@ godot --path desktop
 
 In [Projects](pcb/docs/projects.png), choose 2, 4, 6 or 8 layers, reopen a recent project, or choose **Open sample** for Orbit. Press **Ctrl+N** to return here.
 
-The CLI imports authorized local KiCad, EasyEDA Std and Pro part data, including selected parts from Pro project ZIPs. Custom copper and offset holes share 2D/3D geometry; supported parts can be moved, rotated and flipped without editing their shapes. See the [supported formats and limits](pcb/skills/pcb-part-import/references/import.md).
+The CLI imports authorized local KiCad, EasyEDA Std and Pro part data, including selected parts from Pro project ZIPs. Custom copper and offset holes share 2D/3D geometry; supported parts can be moved, rotated and flipped without editing their shapes. Placement plans report opened contacts and can add local reconnects while keeping existing copper fixed. See the [supported formats and limits](pcb/skills/pcb-part-import/references/import.md).
 
 [User guide (Japanese)](pcb/README.md) · [LED example](pcb/skills/pcb-cli/templates/led-board.ps1) · [AI skills](pcb/skills/pcb-cli/SKILL.md) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)

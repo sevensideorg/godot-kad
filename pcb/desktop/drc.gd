@@ -44,7 +44,7 @@ func setup(app, lower: TabContainer, right: TabContainer) -> void:
 	run_button=editor.button(bar,"Run DRC","DRC",run,"Run on the current revision   F7")
 	engine.add_item("Internal")
 	engine.add_item("KiCad 9")
-	engine.tooltip_text="Internal checks simple copper geometry. KiCad 9 uses kicad-cli and project rules."
+	engine.tooltip_text="Internal checks shared copper geometry and reports its tolerance. KiCad 9 uses kicad-cli and project rules."
 	editor.add(bar,engine)
 	var caption: Label=editor.label(bar,"  Min gap")
 	gap.text="0.20"
@@ -248,7 +248,7 @@ func receive(_command: String, reply: Dictionary) -> void:
 	new_only.disabled=not compare
 	spec=config
 	baseline=keys
-	var mode: String="Internal · partial" if results.engine=="internal" else "KiCad "+results.version+(" · defaults" if results.ruleFiles.is_empty() else " · project")
+	var mode: String=("Internal · unverified contacts" if not results.get("coverage",{}).get("complete",true) else "Internal · partial") if results.engine=="internal" else "KiCad "+results.version+(" · defaults" if results.ruleFiles.is_empty() else " · project")
 	status.text="  %s   ·   rev %d%s%s   ·   Select a row to locate" % [mode,checked," (unsaved)" if results.dirty else "",delta]
 	status.tooltip_text=status.text+"\n"+str(results.get("log",""))
 	for k in filters:
@@ -289,7 +289,7 @@ func rebuild() -> void:
 		rows.append(row)
 	if rows.is_empty():
 		var empty := tree.create_item(root)
-		empty.set_text(0,"No findings" if results.findings.is_empty() else "No matches")
+		empty.set_text(0,"No findings in checked scope" if results.findings.is_empty() else "No matches")
 		for column in 5: empty.set_selectable(column,false)
 
 func step(direction: int) -> void:

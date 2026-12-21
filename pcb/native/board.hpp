@@ -54,6 +54,26 @@ struct Board {
 				data["gerberLayers"].push_back(layer);
 			}
 		}
+		Json board_graphics = Json::array();
+		data["boardGeometryIssues"] = Json::array();
+		for (auto &e : root.children) {
+			string kind = e.at(0);
+			if (!e.value("layer").ends_with(".Cu") || kind == "footprint" || kind == "segment" || kind == "arc" || kind == "via" || kind == "zone") {
+				continue;
+			}
+			try {
+				auto g = geometry::graphic(e);
+				g["id"] = e.value("uuid");
+				g["layer"] = e.value("layer");
+				g["net"] = e.value("net");
+				board_graphics.push_back(g);
+			} catch (const Error &error) {
+				data["boardGeometryIssues"].push_back({ { "id", e.value("uuid") }, { "reason", error.what() } });
+			}
+		}
+		if (!board_graphics.empty()) {
+			data["boardGraphicsRef"] = geometry_profiles.add({ { "elements", board_graphics } });
+		}
 		copper.init(root, data);
 		const bool grouped = root.find("group") != nullptr;
 		pours.init(root, copper, data);
@@ -225,6 +245,14 @@ struct Board {
 						patches.insert(original_part.end - 1, "\n    (model " + zones::quote(p.at("modelPath")) + ")");
 					}
 				}
+				if (p.contains("ref")) {
+					for (auto &item : original_part.children) {
+						if (item.at(0) == "property" && item.at(1) == "Reference") {
+							patches.set(item.atoms.at(2), zones::quote(p.at("ref")));
+						}
+					}
+				}
+
 				if (p.contains("value")) {
 					for (auto &item : original_part.children) {
 						if (item.at(0) == "property" && item.at(1) == "Value") {

@@ -1,5 +1,5 @@
 #pragma once
-#include "zones.hpp"
+#include "schematic.hpp"
 
 namespace pcb::design {
 // A symbol describes electrical intent. Its pin numbers, never pad order,
@@ -32,11 +32,25 @@ inline bool valid_text(const string &s) {
 
 inline void validate_model(const string &name, const Json &model) {
 	static const std::set<string> types = { "input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in", "power_out", "open_collector", "open_emitter", "no_connect" };
-	require(valid_text(name) && !builtins().contains(name) && model.size() == 2 && valid_text(model.at("prefix")), "Invalid or reserved symbol name");
+	require(valid_text(name) && !builtins().contains(name) && model.size() == 2u + model.contains("source") && valid_text(model.at("prefix")), "Invalid or reserved symbol name");
 	auto &pins = model.at("pins");
 	require(pins.is_object() && !pins.empty() && pins.size() <= 1024, "Expected 1..1024 numbered pins");
 	for (auto &[number, pin] : pins.items()) {
-		require(valid_text(number) && pin.size() == 2 && types.contains(pin.at("type").get<string>()) && (pin.at("label") == "" || valid_text(pin.at("label"))), "Invalid symbol terminal");
+		require(valid_text(number) && pin.size() == 2u + 4u * pin.contains("unit") && types.contains(pin.at("type").get<string>()) && (pin.at("label") == "" || valid_text(pin.at("label"))), "Invalid symbol terminal");
+		if (pin.contains("unit")) {
+			require(pin.at("unit").is_number_integer() && pin.at("unit") >= 0 && pin.at("unit") <= 64, "Invalid symbol unit");
+			for (auto &v : pin.at("position")) {
+				Copper::length(v.get<string>() + "nm");
+			}
+			angle(pin.at("angle"));
+			Copper::length(pin.at("length").get<string>() + "nm", true);
+		}
+	}
+	if (model.contains("source")) {
+		string source = model.at("source");
+		require(source.size() <= 2 * 1024 * 1024, "Oversized symbol");
+		auto parsed = schematic::model(Parser(source).parse("symbol"), source);
+		require(parsed == model, "Symbol source and terminals differ");
 	}
 }
 
@@ -51,32 +65,15 @@ inline Json read_library(const string &source) {
 		if (symbol.at(0) != "symbol") {
 			continue;
 		}
-		string name = symbol.at(1), prefix = "U";
-		Json pins = Json::object();
-		bool supported = !symbol.find("extends") && !symbol.find("power");
-		for (auto &unit : symbol.children) {
-			if (unit.at(0) == "property" && unit.at(1) == "Reference") {
-				prefix = unit.at(2);
-			}
-			if (unit.at(0) != "symbol") {
-				continue;
-			}
-			for (auto &pin : unit.children) {
-				if (pin.at(0) != "pin") {
-					continue;
-				}
-				string number = pin.value("number"), label = pin.value("name");
-				if (!(unit.at(1).ends_with("_1_1") || unit.at(1).ends_with("_0_1")) || pins.contains(number)) {
-					supported = false;
-				}
-				pins[number] = { { "label", label == "~" ? "" : label }, { "type", pin.at(1) } };
-			}
-		}
-		if (!supported || pins.empty()) {
+		string name = symbol.at(1);
+		Json model;
+		try {
+			model = schematic::model(symbol, source);
+		} catch (const Error &) {
 			++skipped;
 			continue;
 		}
-		Json model = { { "prefix", prefix }, { "pins", std::move(pins) } };
+
 		string key = "KiCad:" + name;
 		try {
 			validate_model(key, model);

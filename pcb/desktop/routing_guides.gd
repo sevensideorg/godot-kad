@@ -60,7 +60,7 @@ func refresh() -> void:
 	last_delta=Vector2.ZERO
 	toggle.disabled=not view.board.routingEnabled
 	toggle.text="Ratsnest"
-	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for unsupported zones, groups or arcs"
+	toggle.tooltip_text="Show missing connections" if not toggle.disabled else "Use KiCad DRC for unverified geometry; inspect the reported scope"
 	if client.child.is_empty() and not toggle.disabled:
 		client.open(editor.board_path,false)
 
@@ -134,9 +134,6 @@ func receive(_command: String, reply: Dictionary) -> void:
 		links=reply.data.links if reply.ok else []
 		toggle.text="Ratsnest  %d" % links.size() if reply.ok else "Ratsnest  —"
 		toggle.tooltip_text="Missing connections across all nets" if reply.ok else reason
-		if reply.ok and view.board.zoneFillRequired:
-			toggle.text+=" *"
-			toggle.tooltip_text="Provisional count. Unfilled zones are excluded."
 	view.queue_redraw()
 
 func highlighted_net() -> String:

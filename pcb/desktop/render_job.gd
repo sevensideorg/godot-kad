@@ -53,6 +53,10 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 		c.load_visible()
 		c.capture_labels=true
 		meta.sheet=c.sheets.current
+		meta.schematic={"retainedSource":job.board.circuit.get("project")!=null,"scope":"symbol strokes, pins, wires, junctions and labels; other source artwork is preserved","incompleteSymbols":[]}
+		for symbol in c.symbols.values():
+			if not symbol.get("geometryComplete",true): meta.schematic.incompleteSymbols.append(symbol.id)
+		if not meta.schematic.incompleteSymbols.is_empty(): meta.warnings.append("Some symbol drawings are not rendered; inspect source and schematic.incompleteSymbols")
 	elif job.view=="3d":
 		canvas=p.page
 		for child in canvas.get_children(): child.visible=child==p.overlay.get_parent()
@@ -98,7 +102,11 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 		if meta.targets.size()==100:
 			meta.warnings.append("Only the first 100 component centers are listed")
 			break
-		meta.targets.append({"id":part.id,"ref":part.ref,"centerPx":pair(point)})
+		var target := {"id":part.id,"ref":part.ref,"centerPx":pair(point)}
+		if canvas==c:
+			target.unit=part.get("unit",1)
+			target.footprint=part.get("footprint",part.id)
+		meta.targets.append(target)
 	var image: Image=app.get_viewport().get_texture().get_image()
 	if image==null or image.save_png(dir.path_join("image.png"))!=OK: return {"error":"Cannot write PNG"}
 	return meta

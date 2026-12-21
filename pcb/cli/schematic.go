@@ -64,45 +64,75 @@ func hierarchy(base string, sheets obj) map[string]*sheetPage {
 }
 
 func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
+	if sheet["project"] != nil {
+		return writeRetainedSchematic(ctx, cli, path, sheet)
+	}
 	base := strings.TrimSuffix(filepath.Base(path), ".kicad_sch")
 	pages := hierarchy(base, sheet["sheets"].(obj))
 	starterUsed := false
 	expected := map[terminal]string{}
 	refs := map[string]sheetPart{}
+	seen := map[string]string{}
 	mm := func(v any) float64 { n, _ := strconv.ParseInt(v.(string), 10, 64); return float64(n) / 1e6 }
 	const font = "(effects (font (size 1.27 1.27)))"
 	for _, v := range sheet["symbols"].([]any) {
 		fp := v.(obj)
 		ref, id := fp["ref"].(string), fp["id"].(string)
+		physical, _ := fp["footprint"].(string)
+		if physical == "" {
+			physical = id
+		}
+		unit := 1
+		if n, ok := fp["unit"].(float64); ok {
+			unit = int(n)
+		}
+		first := seen[ref] == ""
 		page := pages[fp["sheet"].(string)]
 		libs, parts := &page.lib, &page.body
 		starterUsed = starterUsed || strings.HasPrefix(fp["package"].(string), "Starter:")
-		if _, exists := refs[ref]; exists || ref == "?" || ref == "" {
+		if (seen[ref] != "" && seen[ref] != physical) || ref == "?" || ref == "" {
 			return fmt.Errorf("invalid or duplicate schematic reference %q", ref)
 		}
+		seen[ref] = physical
 		expectedPart := sheetPart{Ref: ref, Value: fp["value"].(string), Package: fp["package"].(string)}
 		expectedPart.Location.Path = page.namePath
 		refs[ref] = expectedPart
 		pos := fp["position"].([]any)
 		x, y, h := mm(pos[0]), mm(pos[1]), mm(fp["halfHeight"])
-		name := "P_" + strings.ReplaceAll(id, "-", "")
+		name := "P_" + strings.ReplaceAll(physical, "-", "")
 		lib := "PCBStudio:" + name
-		fmt.Fprintf(libs, " (symbol %q (pin_names (offset 0.75)) (in_bom yes) (on_board yes)\n", lib)
-		fmt.Fprintf(libs, " (property \"Reference\" \"U\" (at 0 %.6f 0) %s) (property \"Value\" %q (at 0 %.6f 0) %s)\n", h+2.54, font, fp["value"], -h-2.54, font)
-		fmt.Fprintf(libs, " (symbol %q", name+"_0_1")
-		paths := fp["strokes"].([]any)
-		if len(paths) == 0 {
-			fmt.Fprintf(libs, " (rectangle (start -7.62 %.6f) (end 7.62 %.6f) (stroke (width 0.254) (type default)) (fill (type background)))", h, -h)
+		definition := obj(nil)
+		if key, ok := fp["definitionRef"].(string); ok {
+			definition, _ = sheet["definitions"].(obj)[key].(obj)
 		}
-		for _, line := range paths {
-			libs.WriteString(" (polyline (pts")
-			for _, point := range line.([]any) {
-				p := point.([]any)
-				fmt.Fprintf(libs, " (xy %.6f %.6f)", p[0].(float64)*1.27, -p[1].(float64)*1.27)
+		if definition != nil && first {
+			renamed, err := call(ctx, "", obj{"command": "renameSymbol", "source": definition["source"], "name": lib})
+			if err != nil {
+				return err
 			}
-			libs.WriteString(") (stroke (width 0.254) (type default)) (fill (type none)))")
+			if renamed["ok"] != true {
+				return fmt.Errorf("invalid symbol definition")
+			}
+			fmt.Fprintln(libs, renamed["data"])
 		}
-		fmt.Fprintf(libs, ") (symbol %q\n", name+"_1_1")
+		if definition == nil {
+			fmt.Fprintf(libs, " (symbol %q (pin_names (offset 0.75)) (in_bom yes) (on_board yes)\n", lib)
+			fmt.Fprintf(libs, " (property \"Reference\" \"U\" (at 0 %.6f 0) %s) (property \"Value\" %q (at 0 %.6f 0) %s)\n", h+2.54, font, fp["value"], -h-2.54, font)
+			fmt.Fprintf(libs, " (symbol %q", name+"_0_1")
+			paths := fp["strokes"].([]any)
+			if len(paths) == 0 {
+				fmt.Fprintf(libs, " (rectangle (start -7.62 %.6f) (end 7.62 %.6f) (stroke (width 0.254) (type default)) (fill (type background)))", h, -h)
+			}
+			for _, line := range paths {
+				libs.WriteString(" (polyline (pts")
+				for _, point := range line.([]any) {
+					p := point.([]any)
+					fmt.Fprintf(libs, " (xy %.6f %.6f)", p[0].(float64)*1.27, -p[1].(float64)*1.27)
+				}
+				libs.WriteString(") (stroke (width 0.254) (type default)) (fill (type none)))")
+			}
+			fmt.Fprintf(libs, ") (symbol %q\n", name+"_1_1")
+		}
 		var pins strings.Builder
 		for _, p := range fp["pins"].([]any) {
 			pin := p.(obj)
@@ -123,7 +153,9 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			if label == "" {
 				label = "~"
 			}
-			fmt.Fprintf(libs, " (pin %s line (at %.6f %.6f %d) (length 5.08) (name %q %s) (number %q %s))\n", kind, dx, -dy, angle, label, font, num, font)
+			if definition == nil {
+				fmt.Fprintf(libs, " (pin %s line (at %.6f %.6f %d) (length 5.08) (name %q %s) (number %q %s))\n", kind, dx, -dy, angle, label, font, num, font)
+			}
 			key := id + "/" + num
 			fmt.Fprintf(&pins, " (pin %q (uuid %q))", num, sheetID(key))
 			if net == "" {
@@ -132,17 +164,19 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			expected[terminal{ref, num}] = net
 			fmt.Fprintf(parts, " (global_label %q (shape bidirectional) (at %.6f %.6f %d) (effects (font (size 1.27 1.27)) (justify %s)) (uuid %q))\n", net, x+dx, y+dy, 180-angle, align, sheetID("label/"+key))
 		}
-		libs.WriteString(" ))\n")
+		if definition == nil {
+			libs.WriteString(" ))\n")
+		}
 		flag := func(v any) string {
 			if v == true {
 				return "yes"
 			}
 			return "no"
 		}
-		fmt.Fprintf(parts, " (symbol (lib_id %q) (at %.6f %.6f 0) (unit 1) (in_bom %s) (on_board yes) (dnp %s) (uuid %q)\n", lib, x, y, flag(fp["inBom"]), flag(fp["dnp"]), id)
+		fmt.Fprintf(parts, " (symbol (lib_id %q) (at %.6f %.6f 0) (unit %d) (in_bom %s) (on_board yes) (dnp %s) (uuid %q)\n", lib, x, y, unit, flag(fp["inBom"]), flag(fp["dnp"]), id)
 		fmt.Fprintf(parts, " (property \"Reference\" %q (at %.6f %.6f 0) %s) (property \"Value\" %q (at %.6f %.6f 0) %s)\n", ref, x, y-h-2.54, font, fp["value"], x, y+h+2.54, font)
 		fmt.Fprintf(parts, " (property \"Footprint\" %q (at %.6f %.6f 0) (effects (font (size 1.27 1.27)) hide))%s\n", fp["package"], x, y, pins.String())
-		fmt.Fprintf(parts, " (instances (project %q (path %q (reference %q) (unit 1)))))\n", base, page.instance, ref)
+		fmt.Fprintf(parts, " (instances (project %q (path %q (reference %q) (unit %d)))))\n", base, page.instance, ref, unit)
 	}
 	dir := filepath.Dir(path)
 	var libs strings.Builder
@@ -158,23 +192,12 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 		}
 		libs.WriteString(page.lib.String())
 	}
-	// A standalone project lets KiCad resolve project-local library tables.
-	project, err := json.Marshal(obj{"meta": obj{"filename": base + ".kicad_pro", "version": 1}})
-	if err != nil {
+	if err := writeSchematicLibraries(dir, base, libs.String()); err != nil {
 		return err
 	}
-	symbols := strings.ReplaceAll(libs.String(), `(symbol "PCBStudio:`, `(symbol "`)
-	for name, raw := range map[string]string{
-		base + ".kicad_pro":   string(project),
-		"sym-lib-table":       `(sym_lib_table (version 7) (lib (name "PCBStudio")(type "KiCad")(uri "${KIPRJMOD}/PCBStudio.kicad_sym")(options "")(descr "PCB Studio symbols")))`,
-		"PCBStudio.kicad_sym": "(kicad_symbol_lib (version 20241209) (generator \"pcb_studio\")\n" + symbols + ")\n",
-	} {
-		if err = os.WriteFile(filepath.Join(dir, name), []byte(raw), 0600); err != nil {
-			return err
-		}
-	}
+
 	if starterUsed {
-		if err = writeStarter(dir); err != nil {
+		if err := writeStarter(dir); err != nil {
 			return err
 		}
 	}
@@ -205,6 +228,25 @@ func writeSchematic(ctx context.Context, cli, path string, sheet obj) error {
 			}
 		}
 		return fmt.Errorf("schematic contains unexpected connections")
+	}
+	return nil
+}
+
+func writeSchematicLibraries(dir, base, library string) error {
+	// A standalone project lets KiCad resolve project-local library tables.
+	project, err := json.Marshal(obj{"meta": obj{"filename": base + ".kicad_pro", "version": 1}})
+	if err != nil {
+		return err
+	}
+	symbols := strings.ReplaceAll(library, `(symbol "PCBStudio:`, `(symbol "`)
+	for name, raw := range map[string]string{
+		base + ".kicad_pro":   string(project),
+		"sym-lib-table":       `(sym_lib_table (version 7) (lib (name "PCBStudio")(type "KiCad")(uri "${KIPRJMOD}/PCBStudio.kicad_sym")(options "")(descr "PCB Studio symbols")))`,
+		"PCBStudio.kicad_sym": "(kicad_symbol_lib (version 20241209) (generator \"pcb_studio\")\n" + symbols + ")\n",
+	} {
+		if err = os.WriteFile(filepath.Join(dir, name), []byte(raw), 0600); err != nil {
+			return err
+		}
 	}
 	return nil
 }

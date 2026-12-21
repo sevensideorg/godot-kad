@@ -46,7 +46,7 @@ func run() -> void:
 	var id: String=panel.selected
 	check(view.board.zoneFillRequired and view.board.zoneItems.has(id),"new zone needs refill")
 	await wait_guides()
-	check(editor.guides.links.size()==before and editor.guides.toggle.text.ends_with("*"),"pending outline does not connect pads")
+	check(editor.guides.links.is_empty() and editor.guides.error.contains("Refill zones") and editor.guides.toggle.tooltip_text==editor.guides.error,"pending fill leaves connectivity unverified")
 	var rev := 1
 	if OS.get_environment("PCB_TEST_REFILL")=="1":
 		panel.refill()

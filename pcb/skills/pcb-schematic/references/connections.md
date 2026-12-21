@@ -16,11 +16,15 @@ For a new circuit, check the package with `pcb library --package Starter:R_0805 
 
 Sync reads a KiCad 9 root schematic. Review additions, removals, new nets and pad assignments before applying the single plan. If `data.unchanged` is true, no plan is written. Use `--keep-extra` to retain unmatched board parts. Board-only parts are protected.
 
-Parts match by reference and pins by number. Renumbering appears as removal and addition. Resolve value, package, pin or locked-removal conflicts first. New parts need a matching footprint library and receive provisional positions in the board layout. Only sheet paths needed for new parts are imported. Existing tracks, vias and zones keep their nets. Check placement, routing and DRC after applying.
+First imports match references and numbered pins; retained projects then track sheet paths and symbol UUIDs, preserving physical placement across reference/value edits. Resolve package, pin or locked-removal conflicts. New parts need a footprint library and receive provisional PCB positions. Existing copper keeps its nets.
 
-Use `defineSymbol` in a separate plan with a unique id and a definition from `pcb symbols` under data.models. This imports a single unit's pin names and electrical types. Bind an existing part with `setSymbol` or pass model and sheet on `addFootprint`. Pin numbers must match. A blank model restores automatic selection.
+`symbols[].id` addresses one schematic unit; `footprint` addresses the shared PCB part. Definitions and units are shared, and BOM counts the physical part once. Read `netScopes`: identically named local labels in different sheets are separate nets. Preserve qualified names.
 
-Use `setSheet` with name and parent to create a child. Pass its existing UUID to rename or reparent it. The root ID is an empty string. Use `deleteSheet` on a single empty leaf. Moving a part between sheets preserves board coordinates and all net assignments. Net names are global.
+`defineSymbol` imports resolved shapes, pins and units from `pcb symbols`. Bind with `setSymbol` or pass model on `addFootprint`; numbered terminals must match. Unresolved inheritance and alternate bodies are refused.
+
+For retained source projects, change wiring/hierarchy in the source and Sync. Use `moveSymbol` for a unit, `setValue`/`setReference` for its physical part. Export rechecks the retained graph with KiCad and refuses divergent board-only wiring. See [schematic contract](../../../docs/schematic.md).
+
+Use `setSheet` with name and parent to create a child. Pass its existing UUID to rename or reparent it. The root ID is an empty string. Use `deleteSheet` on a single empty leaf. Moving a part between sheets preserves board coordinates and all net assignments. Generated circuits share net names. Retained source hierarchy is edited through Sync.
 
 ```json
 {"baseRevision":0,"operations":[

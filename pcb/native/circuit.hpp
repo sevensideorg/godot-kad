@@ -44,6 +44,45 @@ inline Nm geometry(Json &symbol, Json pins, const string &shape) {
 	return half;
 }
 
+inline void model_geometry(Json &symbol, const Json &model, int unit) {
+	auto geometry = schematic::geometry(model, unit);
+	Json selected = Json::array();
+	for (auto pin : geometry.at("pins")) {
+		for (auto &base : symbol.at("pins")) {
+			if (pin.at("number") == base.at("number")) {
+				auto offset = pin.value("offset", base.at("offset"));
+				auto n = base;
+				for (auto key : { "type", "label", "length", "angle" }) {
+					if (pin.contains(key)) {
+						n[key] = pin.at(key);
+					}
+				}
+				n["offset"] = schematic::transform_point(offset, symbol);
+				if (pin.contains("length")) {
+					double a = angle(pin.at("angle")) * std::numbers::pi / 180000000.;
+					double len = nm(pin.at("length").get<string>() + "nm");
+					Json end = { std::to_string(nm(offset[0].get<string>() + "nm") + std::llround(len * std::cos(a))), std::to_string(nm(offset[1].get<string>() + "nm") - std::llround(len * std::sin(a))) };
+					n["tip"] = schematic::transform_point(end, symbol);
+				}
+				selected.push_back(n);
+			}
+		}
+	}
+	symbol["pins"] = selected;
+	symbol["drawings"] = geometry.at("drawings");
+	for (auto &g : symbol["drawings"]) {
+		for (auto &p : g["points"]) {
+			p = schematic::transform_point(p, symbol);
+		}
+		if (g.contains("position")) {
+			g["position"] = schematic::transform_point(g.at("position"), symbol);
+		}
+	}
+	symbol["geometryComplete"] = geometry.at("complete");
+	symbol["unit"] = unit;
+	symbol["strokes"] = Json::array();
+}
+
 inline Json catalog(const Json &design) {
 	Json result = Json::object();
 	auto append = [&](const Json &models) {
@@ -56,6 +95,10 @@ inline Json catalog(const Json &design) {
 				pins.back()["number"] = number;
 			}
 			geometry(item, std::move(pins), name);
+			item["units"] = schematic::units(model);
+			if (model.contains("source")) {
+				model_geometry(item, model, 1);
+			}
 		}
 	};
 	append(builtins());
@@ -77,10 +120,33 @@ inline string infer_model(const string &ref, const string &package) {
 }
 // Coordinates are nm. Pin offsets use a 100 mil pitch.
 inline Json circuit(const Json &data) {
-	Json symbols = Json::array(), issues = Json::array();
+	Json symbols = Json::array(), issues = Json::array(), definitions = Json::object();
 	auto &design = data.at("design");
 	auto &positions = design.at("symbols");
 	auto &bindings = records(design, "bindings");
+	auto &project = schematic::project(design);
+	Json docs = Json::object(), source_pins = Json::object();
+	if (!project.is_null()) {
+		for (auto &[id, d] : project.at("documents").items()) {
+			docs[id] = schematic::read(d.at("source"));
+		}
+		for (auto &i : project.at("instances")) {
+			string fp = i.at("footprint"), doc = i.at("document");
+			if (fp.empty()) {
+				continue;
+			}
+			for (auto &s : docs.at(doc).at("symbols")) {
+				if (s.at("id") == i.at("symbol")) {
+					auto &pins = docs.at(doc).at("models").at(s.at("modelRef").get<string>()).at("pins");
+					if (source_pins.contains(fp)) {
+						require(source_pins.at(fp) == pins, "Conflicting pin definitions between units");
+					} else {
+						source_pins[fp] = pins;
+					}
+				}
+			}
+		}
+	}
 	std::map<string, string> names;
 	for (auto &n : data.at("nets")) {
 		names[n.at("id")] = n.at("name");
@@ -98,7 +164,8 @@ inline Json circuit(const Json &data) {
 		string id = fp.at("id"), ref = fp.at("ref");
 		auto binding = bindings.value(id, Json::object());
 		string model = binding.value("model", ""), sheet = binding.value("sheet", "");
-		const Json *terminals = model.empty() ? nullptr : &model_for(design, model).at("pins");
+		const Json *terminals = source_pins.contains(id) ? &source_pins.at(id) : model.empty() ? nullptr
+																							   : &model_for(design, model).at("pins");
 		Json pins = Json::array();
 		Json symbol = { { "model", model }, { "sheet", sheet }, { "id", id }, { "ref", ref }, { "value", fp.at("value") }, { "package", fp.at("package") }, { "dnp", fp.at("dnp") }, { "inBom", fp.at("inBom") } };
 		if (!refs.insert(ref).second || ref == "?") {
@@ -154,7 +221,22 @@ inline Json circuit(const Json &data) {
 		}
 		row = std::max(row, 2 * half + 17780000);
 		symbol["position"] = positions.contains(id) ? positions.at(id) : Json::array({ std::to_string(38100000 + col * 63500000), std::to_string(y + half) });
-		symbols.push_back(std::move(symbol));
+		symbol["footprint"] = id;
+		symbol["unit"] = 1;
+		if (!model.empty() && model_for(design, model).contains("source")) {
+			auto &definition = model_for(design, model);
+			definitions[model] = definition;
+			for (int u = 1; u <= schematic::units(definition); ++u) {
+				auto instance = symbol;
+				instance["definitionRef"] = model;
+				instance["id"] = u == 1 ? id : mechanical::sibling(id, 0xf4000000 + u);
+				instance["position"] = positions.contains(instance.at("id").get<string>()) ? positions.at(instance.at("id").get<string>()) : Json::array({ std::to_string(nm(symbol.at("position")[0].get<string>() + "nm") + (u - 1) * 38100000), symbol.at("position")[1].get<string>() });
+				model_geometry(instance, definition, u);
+				symbols.push_back(instance);
+			}
+		} else {
+			symbols.push_back(std::move(symbol));
+		}
 	}
 	for (auto &[net, list] : nodes) {
 		if (list.size() == 1) {
@@ -175,6 +257,105 @@ inline Json circuit(const Json &data) {
 			output = true;
 		}
 	}
-	return { { "sheets", records(design, "sheets") }, { "symbols", std::move(symbols) }, { "findings", std::move(issues) } };
+	Json sheet_pages = records(design, "sheets"), artwork = Json::object();
+	if (!project.is_null()) {
+		std::map<string, Json> base;
+		for (auto &s : symbols) {
+			base[s.at("footprint")] = s;
+		}
+		Json expanded = Json::array();
+		std::set<string> bound;
+		for (auto &[id, p] : project.at("pages").items()) {
+			if (!id.empty()) {
+				sheet_pages[id] = { { "parent", p.at("parent") }, { "name", p.at("name") } };
+			}
+			artwork[id] = docs.at(p.at("document").get<string>()).at("artwork");
+		}
+		for (auto &[id, i] : project.at("instances").items()) {
+			string physical = i.at("footprint"), document = i.at("document");
+			if (!physical.empty() && !base.contains(physical)) {
+				continue;
+			}
+			for (auto source : docs.at(document).at("symbols")) {
+				if (source.at("id") == i.at("symbol")) {
+					Json s = physical.empty() ? Json{ { "pins", Json::array() }, { "halfHeight", "5080000" }, { "dnp", false }, { "inBom", false }, { "strokes", Json::array() } } : base.at(physical);
+					if (physical.empty()) {
+						s["ref"] = i.at("ref");
+						s["value"] = source.at("value");
+						s["package"] = source.at("package");
+						auto &terminals = docs.at(document).at("models").at(source.at("modelRef").get<string>()).at("pins");
+						Json pins = Json::array();
+						for (auto &[number, pin] : terminals.items()) {
+							pins.push_back({ { "number", number }, { "type", pin.at("type") }, { "label", pin.at("label") }, { "net", "" }, { "name", "" }, { "pads", Json::array() }, { "editable", false } });
+						}
+						geometry(s, pins, "");
+					}
+					s["id"] = id;
+					s["footprint"] = physical;
+					s["sheet"] = i.at("sheet");
+					s["document"] = document;
+					s["sourceId"] = i.at("symbol");
+					s["position"] = positions.value(id, source.at("position"));
+					s["angle"] = source.at("angle");
+					s["mirror"] = source.at("mirror");
+					string definition = document + "/" + source.at("modelRef").get<string>();
+					auto &model = docs.at(document).at("models").at(source.at("modelRef").get<string>());
+					definitions[definition] = model;
+					s["definitionRef"] = definition;
+					model_geometry(s, model, source.at("unit"));
+					expanded.push_back(s);
+					bound.insert(physical);
+				}
+			}
+		}
+		for (auto &s : symbols) {
+			if (!bound.contains(s.at("footprint"))) {
+				expanded.push_back(s);
+			}
+		}
+		symbols = std::move(expanded);
+		auto encoded = schematic::encode(project, symbols);
+		for (auto &[id, p] : project.at("pages").items()) {
+			string key = p.at("document") == project.at("root") ? "root" : "sheet-" + p.at("document").get<string>() + ".kicad_sch";
+			artwork[id] = schematic::read(encoded.at(key)).at("artwork");
+		}
+	}
+	Json scopes = Json::array();
+	for (auto &net : data.at("nets")) {
+		string name = net.at("name");
+		if (name.empty()) {
+			continue;
+		}
+		string kind = "global", scope = "", label = name;
+		if (!project.is_null()) {
+			auto slash = name.find_last_of('/');
+			if (name.starts_with("/") && slash != string::npos) {
+				kind = "local";
+				scope = name.substr(0, slash + 1);
+				label = name.substr(slash + 1);
+			} else {
+				kind = "implicit";
+				for (auto &items : artwork) {
+					for (auto &item : items) {
+						if (item.at("kind") == "label" && item.value("text", "") == name && kind == "implicit") {
+							kind = "local";
+						}
+						if (item.at("kind") == "global_label" && item.value("text", "") == name) {
+							kind = "global";
+						}
+					}
+				}
+			}
+			for (auto &items : artwork) {
+				for (auto &item : items) {
+					if (item.at("kind") == "hierarchical_label" && item.value("text", "") == label) {
+						kind = "hierarchical";
+					}
+				}
+			}
+		}
+		scopes.push_back({ { "id", net.at("id") }, { "name", name }, { "kind", kind }, { "sheetPath", scope }, { "label", label } });
+	}
+	return { { "definitions", definitions }, { "netScopes", scopes }, { "sheets", sheet_pages }, { "symbols", std::move(symbols) }, { "findings", std::move(issues) }, { "artwork", artwork }, { "project", project } };
 }
 } // namespace pcb::design

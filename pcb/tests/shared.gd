@@ -34,6 +34,12 @@ func wait_for_preview() -> void:
 		await create_timer(0.03).timeout
 	check(false,"Expected preview: "+editor.status.text)
 
+func wait_for_review() -> void:
+	for i in 180:
+		if not editor.accept.disabled and editor.client.pending=="": return
+		await create_timer(0.03).timeout
+	check(false,"Expected plan review: "+editor.status.text)
+
 func click(pos: Vector2, pressed: bool, shift := false) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
@@ -66,7 +72,7 @@ func run() -> void:
 	file.close()
 	var plan := call_cli(["plan","--input",path,"--output",path+".plan"])
 	editor.load_plan(path+".plan")
-	await create_timer(0.3).timeout
+	await wait_for_review()
 	check(not editor.accept.disabled and editor.revision==0,"plan review")
 	call_cli(["apply","--input",path+".plan"])
 	await wait_for_revision(1)

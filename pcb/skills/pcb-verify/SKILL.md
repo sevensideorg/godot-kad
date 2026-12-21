@@ -11,4 +11,4 @@ Run `pcb verify --board BOARD --revision N --input intent.json --json` with expe
 
 Read `data.matches`, expected and actual terminals, and `ercFindings` separately. Unlisted nets and values are unchecked. A successful command can report mismatches.
 
-Compare [DRC](../pcb-cli/references/verification.md) at the same revision and settings. Read each footprint’s `capabilities.internalDrc` separately from rendering and movement; unsupported copper requires KiCad checking. Use `pcb doctor` for installed external tools. Use `pcb models` for STEP checks. Discard stale results. Report new, persistent, resolved and untested issues with IDs and evidence.
+Compare [DRC](../pcb-cli/references/verification.md) at the same revision and settings. Read each footprint’s `capabilities.internalDrc` separately from rendering and movement; unsupported copper requires KiCad checking. Read `coverage.complete`, `untested` and tolerance warnings; completeness applies only to the listed scope. Use `pcb doctor` for installed external tools. Use `pcb models` for STEP checks. Discard stale results. Report new, persistent, resolved and untested issues with IDs and evidence.

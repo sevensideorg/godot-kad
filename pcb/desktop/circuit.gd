@@ -37,7 +37,7 @@ func setup(app,tabs: TabContainer,lower: TabContainer) -> void:
 	sheets.setup(editor)
 	add_child(catalog)
 	catalog.setup(editor)
-	editor.button(bar,"Symbol","BoxMesh",catalog.open,"Choose a symbol from the project or import KiCad pin definitions")
+	editor.button(bar,"Symbol","BoxMesh",catalog.open,"Choose a symbol or import KiCad symbols and units")
 	editor.button(bar,"Nets","",func(): editor.net_editor.open())
 	editor.button(bar,"Sync","",sync_sheet,"Preview parts and connections from a KiCad schematic")
 	editor.button(bar,"Rules","",editor.docks.focus.bind("Rules"))
@@ -98,6 +98,7 @@ func hint() -> void:
 	if caption==null: return
 	if not pending.is_empty(): caption.text="  Click to place "+pending.ref+". The PCB footprint can be moved in Scene."
 	elif not start.is_empty(): caption.text="  Choose a second pin    ·    Delete disconnects the first pin    ·    Esc cancels"
+	elif editor.view.board.get("circuit",{}).get("project")!=null: caption.text="  Retained source wiring · Drag a unit · Edit source and Sync for graph or hierarchy changes"
 	else: caption.text="  Click two pins to wire    ·    Drag symbols    ·    Wheel to zoom    ·    Middle drag to pan"
 
 func refresh(first: bool) -> void:
@@ -135,15 +136,25 @@ func switch_sheet() -> void:
 
 func reveal(id: String) -> void:
 	var binding: Dictionary=editor.view.board.design.get("bindings",{}).get(id,{})
-	if not symbols.has(id): sheets.navigate(binding.get("sheet",""))
+	if not symbols.has(id):
+		for s in editor.view.board.circuit.symbols:
+			if s.get("footprint",s.id)==id:
+				sheets.navigate(s.sheet)
+				return
+		sheets.navigate(binding.get("sheet",""))
 
 func jump(index: int) -> void:
 	var id=issues.get_item_metadata(index)
 	if id==null: return
 	editor.docks.focus("Schematic")
 	reveal(id)
+	if not symbols.has(id):
+		for s in symbols.values():
+			if s.get("footprint",s.id)==id:
+				id=s.id
+				break
 	if not symbols.has(id): return
-	editor.select(id)
+	editor.select(symbols[id].get("footprint",id))
 	center=View.mm(symbols[id].position)
 	scale_mm=maxf(scale_mm,4)
 	fitted=true
@@ -152,12 +163,19 @@ func jump(index: int) -> void:
 func fit(selection_only := false) -> void:
 	if size.x<100 or size.y<100 or editor.revision<0: return
 	var bounds := Rect2()
-	var ids: Array=editor.view.selection.keys().filter(func(id): return symbols.has(id)) if selection_only else []
+	var ids: Array=symbols.keys().filter(func(id): return editor.view.selection.has(symbols[id].get("footprint",id)) or editor.view.selection.has(id)) if selection_only else []
 	for id in (ids if not ids.is_empty() else symbols.keys()):
 		var s: Dictionary=symbols[id]
 		var half := Vector2(23,float(s.halfHeight)/1e6+14)
 		var box := Rect2(View.mm(s.position)-half,half*2)
 		bounds=bounds.merge(box) if bounds.has_area() else box
+	if not selection_only:
+		for item in editor.view.board.circuit.get("artwork",{}).get(sheets.current,[]):
+			var points: Array=item.get("points",[]).duplicate()
+			if item.has("position"): points.append(item.position)
+			for p in points:
+				var box := Rect2(View.mm(p)-Vector2(8,5),Vector2(16,10))
+				bounds=bounds.merge(box) if bounds.has_area() else box
 	if not bounds.has_area(): bounds=Rect2(0,0,180,110)
 	center=bounds.get_center()
 	scale_mm=clampf(minf((size.x-64)/bounds.size.x,(size.y-70)/bounds.size.y),0.05,8)
@@ -200,6 +218,9 @@ func commands(pin: Dictionary,code: String) -> Array:
 	return ops
 
 func wire(pin: Dictionary,at: Vector2) -> void:
+	if editor.view.board.circuit.get("project")!=null:
+		editor.report("This sheet retains source wiring. Edit its source, then Sync to preview connection changes.")
+		return
 	if not pin.editable or not editor.view.board.netEditingEnabled:
 		editor.report("This pin cannot be reassigned.")
 		return
@@ -290,7 +311,9 @@ func _gui_input(event: InputEvent) -> void:
 		for s in symbols.values():
 			var d := cursor-loc(s)
 			if absf(d.x)<10 and absf(d.y)<float(s.halfHeight)/1e6+3:
-				editor.select(s.id)
+				var physical: String=s.get("footprint",s.id)
+				if physical=="": return
+				editor.select(physical)
 				offset=d
 				dragging=s.id
 				return
@@ -310,7 +333,13 @@ func draw_symbol(canvas: Control,s: Dictionary,c: Vector2,k: float,ink: Color) -
 	var h := float(s.halfHeight)*k/1e6
 	var w := 7.62*k
 	var box := Rect2(c-Vector2(w,h),Vector2(w,h)*2)
-	if not s.strokes.is_empty():
+	if s.has("drawings"):
+		for drawing in s.drawings:
+			var points := PackedVector2Array()
+			for p in drawing.points: points.append(c+View.mm(p)*k)
+			if points.size()>1: canvas.draw_polyline(points,ink,1.5,true)
+			if drawing.has("text"): text_at(c+View.mm(drawing.position)*k,drawing.text,ink,11,canvas)
+	elif not s.strokes.is_empty():
 		for stroke in s.strokes:
 			var line := PackedVector2Array()
 			for p in stroke: line.append(c+Vector2(float(p[0]),float(p[1]))*k*1.27)
@@ -321,16 +350,18 @@ func draw_symbol(canvas: Control,s: Dictionary,c: Vector2,k: float,ink: Color) -
 	for pin in s.pins:
 		var p := c+View.mm(pin.offset)*k
 		var sign_x := signf(p.x-c.x)
-		var q := Vector2(c.x+sign_x*w,p.y)
+		var q := c+View.mm(pin.tip)*k if pin.has("tip") else Vector2(c.x+sign_x*w,p.y)
 		canvas.draw_line(p,q,ink,1.5,true)
 		canvas.draw_circle(p,clampf(k*0.7,2,4),LINE if pin.get("net","")!="" else HOT)
 		if k>3:
-			text_at((p+q)/2-Vector2(0,7),pin.number,Color("a6b9c9"),10,canvas)
+			var direction := (q-p).normalized()
+			text_at((p+q)/2+Vector2(direction.y,-direction.x)*7,pin.number,Color("a6b9c9"),10,canvas)
 			if pin.label!="" and s.strokes.is_empty():
-				text_at(q-Vector2(sign_x*w*0.5,0),pin.label.left(6),ink,10,canvas)
+				text_at(q+direction*10 if pin.has("tip") else q-Vector2(sign_x*w*0.5,0),pin.label.left(6),ink,10,canvas)
+
 	if not s.has("ref"): return
 	var dy := h+12 if s.strokes.is_empty() else w*0.4+13
-	text_at(c-Vector2(0,dy),s.ref,ink,13,self,s.id)
+	text_at(c-Vector2(0,dy),s.ref+(" · "+str(int(s.unit)) if int(s.get("unit",1))>1 else ""),ink,13,self,s.id)
 	if k>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12,self,s.id)
 
 func draw_net(pins: Array,lane: int) -> int:
@@ -363,6 +394,17 @@ func _draw() -> void:
 			draw_circle(Vector2(fposmod(zero.x,step)+step*i,fposmod(zero.y,step)+step*j),1,Color("3c444f"))
 	if editor.revision<0: return
 	if symbols.is_empty() and pending.is_empty(): text_at(size/2,"Add a symbol to start a circuit",INK,16)
+	var retained: bool=editor.view.board.circuit.get("project")!=null
+	if retained:
+		for item in editor.view.board.circuit.get("artwork",{}).get(sheets.current,[]):
+			if item.has("points"):
+				var points := PackedVector2Array()
+				for p in item.points: points.append(screen(View.mm(p)))
+				if points.size()>1: draw_polyline(points,LINE,2,true)
+			if item.has("position"):
+				var at := screen(View.mm(item.position))
+				if item.kind=="junction": draw_circle(at,3,LINE)
+				elif item.has("text"): text_at(at-Vector2(0,8),item.text,LINE,12)
 	var nets := {}
 	for s in symbols.values():
 		for pin in s.pins:
@@ -370,8 +412,9 @@ func _draw() -> void:
 			if not nets.has(pin.net): nets[pin.net]=[]
 			nets[pin.net].append({"at":screen(pin_at(s,pin)),"dir":signf(float(pin.offset[0])),"name":pin.name})
 	var lane := 0
-	for pins in nets.values(): lane=draw_net(pins,lane)
-	for s in symbols.values(): draw_symbol(self,s,screen(loc(s)),scale_mm,HOT if editor.view.selection.has(s.id) else INK)
+	if not retained:
+		for pins in nets.values(): lane=draw_net(pins,lane)
+	for s in symbols.values(): draw_symbol(self,s,screen(loc(s)),scale_mm,HOT if editor.view.selection.has(s.get("footprint",s.id)) else INK)
 	if not start.is_empty(): draw_line(screen(start.at),screen(cursor),HOT,2,true)
 	if not pending.is_empty():
 		draw_rect(Rect2(screen(cursor)-Vector2(34,22),Vector2(68,44)),HOT,false,2)

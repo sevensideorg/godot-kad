@@ -12,7 +12,10 @@ struct Metadata {
 		const auto &symbols = data.at("symbols"), &classes = data.at("classes");
 		require(symbols.is_object() && classes.is_object(), "Invalid design metadata");
 		for (auto &[key, entries] : data.items()) {
-			require((key == "symbols" || key == "classes" || key == "bindings" || key == "sheets" || key == "models") && entries.is_object(), "Invalid design collection");
+			require((key == "symbols" || key == "classes" || key == "bindings" || key == "sheets" || key == "models" || key == "schematic") && entries.is_object(), "Invalid design collection");
+		}
+		if (!schematic::project(data).is_null()) {
+			schematic::validate(schematic::project(data));
 		}
 		auto &sheets = records(data, "sheets");
 		validate_sheets(sheets);

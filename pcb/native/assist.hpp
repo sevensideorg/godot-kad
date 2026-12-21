@@ -19,7 +19,7 @@ struct Router {
 	double minimum;
 
 	Router(const Json &data, double gap) :
-			scene(drc::shapes(data, true)), minimum(gap) {
+			scene(drc::shapes(drc::routing_scene(data), true)), minimum(gap) {
 		auto &items = data.at("mechanical");
 		require(data.at("mechanicalEnabled") == true && items.contains("outline"), "Assisted routing requires a supported closed outline");
 		outline = mechanical::corners(items.at("outline"));
@@ -48,17 +48,18 @@ struct Router {
 			return false;
 		}
 		double m = margin(a, b);
-		return a.low.x < b.high.x + m && a.high.x + m > b.low.x && a.low.y < b.high.y + m && a.high.y + m > b.low.y && drc::gap(a, b).distance + 1e-5 < m;
+		return a.low.x < b.high.x + m && a.high.x + m > b.low.x && a.low.y < b.high.y + m && a.high.y + m > b.low.y && drc::safe_distance(a, b, drc::gap(a, b)) + 1e-5 < m;
 	}
 	bool on_board(const Shape &s) const {
-		auto line = s.edges.front();
+		auto line = s.via ? Line{ s.location, s.location } : s.edges.front();
+		double radius = s.via ? s.outerRadius : s.radius;
 		if (!mechanical::inside({ Nm(line.a.x), Nm(line.a.y) }, outline)) {
 			return false;
 		}
 		auto prev = outline.back().p;
 		for (auto &c : outline) {
 			Point p{ double(c.p.first), double(c.p.second) };
-			if (line.distance(Line{ { double(prev.first), double(prev.second) }, p }) < s.radius + minimum || line.distance(p) < c.r + s.radius + minimum) {
+			if (line.distance(Line{ { double(prev.first), double(prev.second) }, p }) < radius + minimum || line.distance(p) < c.r + radius + minimum) {
 				return false;
 			}
 			prev = c.p;
@@ -78,6 +79,12 @@ struct Router {
 		return false;
 	}
 	Path route(Shape s) const {
+		if (s.via) {
+			if (!on_board(s) || std::any_of(scene.begin(), scene.end(), [&](auto &t) { return blocks(s, t); })) {
+				return {};
+			}
+			return { s.location, s.location };
+		}
 		auto [a, b] = s.edges.front();
 		Point lo{ INFINITY, INFINITY }, hi{ -INFINITY, -INFINITY };
 		for (auto &t : scene) {
@@ -176,7 +183,7 @@ inline Json resolve(const Board &board, const Json &state, Json data, const Json
 		auto n = router.scene.size();
 		for (size_t i = 0; i < n; ++i) {
 			const auto &candidate = router.scene[i];
-			if (!candidate.track || sources.contains(candidate.id) || !std::any_of(draft.begin(), draft.end(), [&](auto &t) { return router.blocks(candidate, t); })) {
+			if (!candidate.track || candidate.edges.size() != 1 || sources.contains(candidate.id) || !std::any_of(draft.begin(), draft.end(), [&](auto &t) { return router.blocks(candidate, t); })) {
 				continue;
 			}
 			auto s = candidate;

@@ -77,7 +77,7 @@ func receive(_command: String,result: Dictionary) -> void:
 		summary.text=result.errors[0].message
 		return
 	load_models(result.data.models,true)
-	summary.text="%d single-unit symbols   ·   %d unsupported   ·   Import pin names and types" % [models.size(),result.data.skipped]
+	summary.text="%d symbols   ·   %d unsupported   ·   Import shapes, units and pins" % [models.size(),result.data.skipped]
 
 func load_models(data: Dictionary,external: bool) -> void:
 	models=data

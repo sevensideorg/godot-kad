@@ -289,7 +289,10 @@ func runDRC(ctx context.Context, board string, req obj) (obj, error) {
 	}
 	snap := result["data"].(obj)
 	if snap["zoneFillRequired"] == true {
-		return failure(5, "Unfilled copper zones. Refill before DRC or export."), nil
+		blocked := failure(5, "Unfilled copper zones. Refill before DRC or export.")
+		blocked["revision"] = result["revision"]
+		blocked["data"] = obj{"coverage": obj{"complete": false, "refillRequired": true, "untested": []obj{{"id": "zones", "reason": "Refill required at the current revision"}}}}
+		return blocked, nil
 	}
 	source := snap["source"].(string)
 	var data obj
@@ -320,6 +323,9 @@ func runDRC(ctx context.Context, board string, req obj) (obj, error) {
 	data["boardId"] = snap["boardId"]
 	data["dirty"] = snap["dirty"]
 	data["fullDrc"] = engine == "kicad"
+	if engine == "kicad" {
+		data["coverage"] = obj{"complete": true, "scope": "KiCad project DRC", "engine": "kicad"}
+	}
 	latest, err := call(ctx, board, obj{"command": "inspect", "since": result["revision"], "dirty": snap["dirty"]})
 	if err != nil || latest["ok"] != true {
 		return latest, err

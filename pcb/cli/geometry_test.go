@@ -49,7 +49,7 @@ func TestGeometryCapabilities(t *testing.T) {
 			t.Fatal(op, caps)
 		}
 	}
-	if fp["editable"] != false || fp["movable"] != true || caps["internalDrc"].(obj)["supported"] != false {
+	if fp["editable"] != false || fp["movable"] != true || caps["internalDrc"].(obj)["supported"] != true {
 		t.Fatal(fp)
 	}
 	profiles := snap["data"].(obj)["geometryProfiles"].(obj)
@@ -62,7 +62,7 @@ func TestGeometryCapabilities(t *testing.T) {
 		t.Fatal(fp)
 	}
 	// Queries expose support without silently skipping the custom copper.
-	run(5, nil, "drc", "--engine", "internal")
+	run(0, nil, "drc", "--engine", "internal")
 	geometryOracle(t, board, snap)
 }
 
@@ -147,10 +147,10 @@ func TestGeometryPartialSupport(t *testing.T) {
 		}
 		snap := run(0, nil, "inspect")
 		fp := snap["data"].(obj)["footprints"].([]any)[0].(obj)
-		if fp["capabilities"].(obj)["internalDrc"].(obj)["supported"] != false || fp["movable"] != true {
+		if fp["capabilities"].(obj)["internalDrc"].(obj)["supported"] != true || fp["movable"] != true {
 			t.Fatal(fp)
 		}
-		run(5, nil, "drc", "--engine", "internal")
+		run(0, nil, "drc", "--engine", "internal")
 	})
 
 }

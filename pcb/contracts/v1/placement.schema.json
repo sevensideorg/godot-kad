@@ -7,6 +7,8 @@
     "baseRevision": {"type": "integer", "minimum": 0},
     "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "transaction": {"type": "string", "minLength": 1, "maxLength": 128},
+    "placementRouting": {"enum": ["fixed", "repair"], "default": "fixed", "description": "Keep existing copper fixed; repair adds checked local reconnect tracks in the same transaction."},
+    "repairClearance": {"$ref": "#/$defs/length", "default": "0.2mm", "description": "Positive minimum gap for local reconnects; net-class rules also apply."},
     "operations": {
       "type": "array", "minItems": 1, "maxItems": 1000,
       "description": "At most 1000 unique targets after expanding groups. All pivots use the base revision.",

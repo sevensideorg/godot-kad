@@ -19,6 +19,20 @@ inline Json ratsnest(std::vector<Shape> all, const Json &req) {
 					e.a = e.a + delta;
 					e.b = e.b + delta;
 				}
+				if (s.inner) {
+					s.inner = std::make_shared<Shape>(*s.inner);
+					for (auto &e : s.inner->edges) {
+						e.a = e.a + delta;
+						e.b = e.b + delta;
+					}
+					s.inner->index.clear();
+					s.inner->partition(0, s.inner->edges.size());
+					s.inner->bounds();
+				}
+				s.index.clear();
+				if (s.polygon || s.pour) {
+					s.partition(0, s.edges.size());
+				}
 				s.bounds();
 			}
 		}
@@ -27,7 +41,7 @@ inline Json ratsnest(std::vector<Shape> all, const Json &req) {
 	std::map<string, std::vector<size_t>> nets;
 	size_t pairs = 0;
 	for (size_t i = 0; i < all.size(); ++i) {
-		if (all[i].net.empty()) {
+		if (all[i].net.empty() || !all[i].conductive) {
 			continue;
 		}
 		auto &net = nets[all[i].net];
@@ -81,7 +95,7 @@ inline Json clearance(const std::vector<Shape> &all, const Json &req, const Json
 				continue;
 			}
 			auto g = drc::gap(s, other);
-			if (g.distance + 1e-5 < bound) {
+			if (drc::safe_distance(s, other, g) + 1e-5 < bound) {
 				best = g.distance;
 				hit = { { "leg", i }, { "item", other.item(g.b) }, { "zone", other.pour },
 					{ "position", s.item(g.a).at("position") }, { "required", std::to_string(Nm(minimum)) },

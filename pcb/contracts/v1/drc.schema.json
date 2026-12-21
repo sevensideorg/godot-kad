@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PCB Studio 0.6 completed DRC response",
+  "title": "PCB Studio DRC response",
   "type": "object", "required": ["apiVersion", "ok", "revision", "data", "errors"],
   "properties": {
     "apiVersion": {"const": "1"}, "ok": {"const": true},
@@ -8,7 +8,7 @@
     "errors": {"const": []},
     "data": {
       "type": "object",
-      "required": ["boardId", "engine", "units", "fullDrc", "dirty", "stale", "counts", "findings"],
+      "required": ["boardId", "engine", "units", "fullDrc", "dirty", "stale", "counts", "findings", "coverage"],
       "properties": {
         "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "engine": {"enum": ["internal", "kicad"]},
@@ -16,6 +16,7 @@
         "fullDrc": {"type": "boolean"},
         "dirty": {"type": "boolean"}, "stale": {"type": "boolean"},
         "clearance": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "coverage": {"type": "object", "required": ["complete", "scope"], "properties": {"complete": {"type": "boolean"}, "scope": {"type": "string"}, "uncertain": {"type": "integer", "minimum": 0}, "refillRequired": {"type": "boolean"}, "untested": {"type": "array", "items": {"type": "object", "required": ["id", "reason"]}}}},
         "version": {"type": "string"}, "ruleDigest": {"type": "string"},
         "ruleFiles": {"type": "array", "items": {"type": "string"}},
         "counts": {
@@ -38,6 +39,7 @@
         "type": {"enum": ["clearance", "unconnected", "dangling", "other"]},
         "severity": {"type": "string"}, "description": {"type": "string"},
         "rule": {"type": "string"}, "actual": {"$ref": "#/$defs/nm"}, "required": {"$ref": "#/$defs/nm"},
+        "possibleActual": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/nm"}},
         "items": {
           "type": "array",
           "items": {

@@ -43,6 +43,7 @@ var portraits := preload("res://package_renderer.gd").new()
 var arrange := preload("res://arrange_panel.gd").new()
 var position_row := HBoxContainer.new()
 var position_mode := OptionButton.new()
+var placement_routing := OptionButton.new()
 var layout_plan := {}
 var layout_request := ""
 var layout_waiting := false
@@ -474,6 +475,13 @@ func build_inspector(tabs: TabContainer) -> void:
 			position_mode.add_item("Move by")
 			position_mode.item_selected.connect(func(_i): refresh_coordinates())
 			add(position_row,position_mode,true)
+			var policy := HBoxContainer.new()
+			add(content,policy)
+			label(policy,"  Routing").custom_minimum_size.x=104
+			placement_routing.add_item("Fixed")
+			placement_routing.add_item("Reconnect")
+			placement_routing.tooltip_text="Keep existing tracks and branches fixed. Reconnect adds verified local tracks as part of the same Undo step; unavailable paths leave the placement unchanged."
+			add(policy,placement_routing,true)
 		for key in fields[heading]:
 			var row := HBoxContainer.new()
 			add(content,row)
@@ -893,6 +901,10 @@ func on_reply(command: String, response: Dictionary) -> void:
 			if command=="sync":
 				if added or not removals.is_empty(): docks.focus("Scene")
 				review.add_text("Add %d   ·   Remove %d   ·   Assign %d pads   ·   Tracks, vias and zones keep their nets. Check placement and routing.\n" % [added,removals.size(),pads])
+			var connections: Dictionary=data.get("connections",{}) if data.get("connections")!=null else {}
+			if not connections.is_empty():
+				review.add_text("Endpoint contacts: %d lost, %d gained, %d retained. Routing: %s.\n" % [connections.lost,connections.gained,connections.retained,connections.get("mode","fixed")])
+				if not connections.complete: review.add_text("Connectivity impact is incomplete: "+connections.get("reason","unverified geometry")+"\n")
 			view.proposed.clear()
 			for warning in data.get("warnings",[]):
 				review.add_text("Check pad bounds overlap   %s / %s\n" % [warning.ref,warning.otherRef])
@@ -966,6 +978,9 @@ func on_reply(command: String, response: Dictionary) -> void:
 					if change.get("afterFootprint")!=null: library.incoming.append(change.id)
 			routing_submitted=command=="apply" and not routing.steps.is_empty()
 			clear_plan()
+			var impact: Dictionary=data.get("connections",{}) if data.get("connections")!=null else {}
+			if not impact.is_empty() and int(impact.lost)>0:
+				console.append_text("Placement: %d direct endpoint contacts opened. %s; recheck DRC.\n" % [impact.lost,"Local reconnect tracks added" if impact.get("mode")=="repair" else "Existing tracks kept fixed"])
 			report(command.capitalize()+"   ·   revision "+str(int(response.revision))+"   ·   Recheck DRC before use.")
 			if not data.get("warnings",[]).is_empty():
 				var warning: Dictionary=data.warnings[0]
@@ -1233,6 +1248,7 @@ func request_layout(op: Dictionary) -> void:
 	clear_plan()
 	var tx := Crypto.new().generate_random_bytes(16).hex_encode()
 	var plan := {"transaction":tx,"baseRevision":revision,"boardId":view.board.boardId,"operations":[op]}
+	add_placement_policy(plan)
 	if client.send({"command":"diff","plan":plan}):
 		layout_request = tx
 		layout_waiting = true
@@ -1315,10 +1331,16 @@ func transform_parts(kind: String, degrees := 0) -> void:
 		ops.append(op)
 	submit_batch(ops,revision)
 
+func add_placement_policy(plan: Dictionary) -> void:
+	if plan.operations.any(func(op): return op.op in ["move","rotate","flip","translate","align","distribute","replaceFootprint"]):
+		plan.placementRouting="repair" if placement_routing.selected==1 else "fixed"
+		plan.repairClearance=drc.gap.text.strip_edges()+"mm"
+
 func submit_batch(ops: Array, base: int, assist := 0) -> bool:
 	cancel_placement_preview()
 	var transaction := Crypto.new().generate_random_bytes(16).hex_encode()
 	var plan := {"transaction":transaction,"baseRevision":base,"operations":ops}
+	add_placement_policy(plan)
 	if assist:
 		plan.routing="shove" if assist==2 else "avoid"
 		plan.clearance=drc.gap.text.strip_edges()+"mm"

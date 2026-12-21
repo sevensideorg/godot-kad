@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ type sheetPart struct {
 	Location struct {
 		Path string `xml:"names,attr"`
 	} `xml:"sheetpath"`
+	Stamps     string `xml:"tstamps"`
 	Package    string `xml:"footprint"`
 	Value      string `xml:"value"`
 	Properties []struct {
@@ -204,14 +206,18 @@ func stageParts(data obj, parts map[string]sheetPart, dir, tx string) ([]obj, er
 }
 
 // Remove matched references from parts so only additions need a library lookup.
-func matchParts(data obj, parts map[string]sheetPart, keepExtra bool) ([]obj, []obj, error) {
+func matchParts(data obj, parts map[string]sheetPart, keepExtra bool, identities map[string]string, update bool) ([]obj, []obj, error) {
 	var ops []obj
 	var footprints []obj
 	seen := map[string]bool{}
 	for _, item := range data["footprints"].([]any) {
 		fp := item.(obj)
 		ref := fp["ref"].(string)
-		source, ok := parts[ref]
+		sourceRef := ref
+		if identities[fp["id"].(string)] != "" {
+			sourceRef = identities[fp["id"].(string)]
+		}
+		source, ok := parts[sourceRef]
 		if fp["boardOnly"] == true {
 			if ok {
 				return nil, nil, fmt.Errorf("reference %s belongs to a board-only part", ref)
@@ -233,11 +239,21 @@ func matchParts(data obj, parts map[string]sheetPart, keepExtra bool) ([]obj, []
 			ops = append(ops, obj{"op": "deleteFootprint", "id": fp["id"]})
 			continue
 		}
-		if fp["package"] != source.Package || fp["value"] != source.Value {
+		if fp["package"] != source.Package || (!update && fp["value"] != source.Value) {
 			return nil, nil, fmt.Errorf("value or footprint mismatch at %s", ref)
 		}
+		if update && (ref != source.Ref || fp["value"] != source.Value) {
+			op := obj{"op": "setValue", "id": fp["id"], "value": source.Value}
+			if ref != source.Ref {
+				op["op"] = "setReference"
+				op["ref"] = source.Ref
+			}
+			ops = append(ops, op)
+		}
+		fp = maps.Clone(fp)
+		fp["ref"] = source.Ref
 		footprints = append(footprints, fp)
-		delete(parts, ref)
+		delete(parts, sourceRef)
 	}
 	return footprints, ops, nil
 }
@@ -305,11 +321,17 @@ func syncSheet(ctx context.Context, board string, req obj) (obj, error) {
 	if info["reason"] != nil {
 		return failure(3, info["reason"].(string)), nil
 	}
+	project, preserve, err := loadSchematic(ctx, path)
+	if err != nil {
+		return failure(5, err.Error()), nil
+	}
 	parts, pins, err := readSheet(ctx, info["path"].(string), path)
 	if err != nil {
 		return nil, err
 	}
 	data := state["data"].(obj)
+	previous := retainedProject(data)
+	preserve = preserve || previous != nil
 	var id [16]byte
 	if _, err = rand.Read(id[:]); err != nil {
 		return nil, err
@@ -319,7 +341,13 @@ func syncSheet(ctx context.Context, board string, req obj) (obj, error) {
 		plan := obj{"baseRevision": state["revision"], "boardId": data["boardId"], "transaction": tx, "operations": ops}
 		return call(ctx, board, obj{"command": "plan", "plan": plan})
 	}
-	footprints, ops, err := matchParts(data, parts, req["keepExtra"] == true)
+	identities := sourceMatches(project, previous)
+	for _, ref := range identities {
+		if ref == "!conflicting-units" {
+			return failure(5, "Conflicting references across units of one physical part"), nil
+		}
+	}
+	footprints, ops, err := matchParts(data, parts, req["keepExtra"] == true, identities, preserve)
 	if err != nil {
 		return failure(5, err.Error()), nil
 	}
@@ -331,6 +359,12 @@ func syncSheet(ctx context.Context, board string, req obj) (obj, error) {
 	var staged obj
 	if len(parts) > 0 {
 		dir, _ := req["directory"].(string)
+		if preserve {
+			for ref, p := range parts {
+				p.Location.Path = ""
+				parts[ref] = p
+			}
+		}
 		additions, err := stageParts(data, parts, dir, tx)
 		if err != nil {
 			return failure(5, err.Error()), nil
@@ -350,7 +384,13 @@ func syncSheet(ctx context.Context, board string, req obj) (obj, error) {
 	if err != nil {
 		return failure(5, err.Error()), nil
 	}
-	if len(wiring) == 0 && staged != nil {
+	if preserve {
+		bindSchematic(project, footprints)
+		if !reflect.DeepEqual(previous, project) && !sameSchematic(ctx, project, previous, data["circuit"].(obj)) {
+			ops = append(ops, obj{"op": "setSchematic", "id": "project", "project": project})
+		}
+	}
+	if !preserve && len(wiring) == 0 && staged != nil {
 		return staged, nil
 	}
 	if len(ops)+len(wiring) == 0 {

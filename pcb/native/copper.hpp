@@ -29,6 +29,7 @@ struct Copper {
 	std::set<string> nets;
 	size_t insertion = 0;
 	bool enabled = false;
+	std::set<string> grouped;
 	Json layers = Json::array();
 	bool has_layer(const string &layer) const { return std::find(layers.begin(), layers.end(), layer) != layers.end(); }
 
@@ -47,6 +48,7 @@ struct Copper {
 	}
 	void init(const Expr &root, Json &data) {
 		insertion = root.end - 1;
+		data["unsupportedCopper"] = Json::array();
 		collect(root);
 		for (const auto &l : root.get("layers").children) {
 			if (l.at(1).ends_with(".Cu")) {
@@ -58,11 +60,12 @@ struct Copper {
 			canonical &= layers[i] == stackup::name(i, layers.size());
 		}
 		data["stackup"] = stackup::read(root, layers, canonical);
-		enabled = canonical && !root.find("group") && !root.find("arc");
+		enabled = canonical;
 		for (const auto &e : root.children) {
-			if (e.at(0) == "via") {
-				const auto *span = e.find("layers");
-				enabled &= e.atoms.size() == 1 && span && span->atoms.size() == 3 && span->at(1) == "F.Cu" && span->at(2) == "B.Cu" && !e.find("padstack") && !e.find("zone_layer_connections") && e.value("remove_unused_layers") != "yes";
+			if (e.at(0) == "group" && e.find("members")) {
+				for (size_t i = 1; i < e.get("members").atoms.size(); ++i) {
+					grouped.insert(e.get("members").at(i));
+				}
 			}
 			if (e.at(0) == "net" && !e.at(2).empty()) {
 				const auto &id = e.at(1);
@@ -77,7 +80,7 @@ struct Copper {
 		bool via = e.at(0) == "via";
 		string id = e.value("uuid");
 		bool locked = e.find("locked") && e.value("locked") != "no";
-		bool editable = enabled && valid_uuid(id) && uuids[id] == 1 && !locked && e.atoms.size() == 1 && e.find("net");
+		bool editable = enabled && !grouped.contains(id) && valid_uuid(id) && uuids[id] == 1 && !locked && e.atoms.size() == 1 && e.find("net");
 		Json item = { { "kind", e.at(0) }, { "id", id }, { "net", e.value("net") }, { "locked", locked } };
 		if (via) {
 			item["position"] = xy(e.get("at"));
@@ -90,7 +93,11 @@ struct Copper {
 				}
 			}
 			item["layers"] = layers;
-			editable = editable && e.find("drill");
+			bool supported = e.find("drill") && e.atoms.size() == 1 && layers.size() == 2 && layers[0] == "F.Cu" && layers[1] == "B.Cu" && !e.find("padstack") && !e.find("zone_layer_connections") && e.value("remove_unused_layers") != "yes";
+			if (!supported) {
+				data["unsupportedCopper"].push_back({ { "id", id }, { "reason", "Unsupported via stack or span" } });
+			}
+			editable = editable && supported;
 		} else {
 			item["start"] = xy(e.get("start"));
 			item["end"] = xy(e.get("end"));

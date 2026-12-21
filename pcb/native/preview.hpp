@@ -16,7 +16,7 @@ inline Json preview_geometry(const Expr &root) {
 		const auto &type = e.at(0);
 		if (type == "arc") {
 			result["arcs"].push_back({ { "points", Json::array({ xy(e.get("start")), xy(e.get("mid")), xy(e.get("end")) }) },
-					{ "width", std::to_string(nm(e.value("width"))) }, { "layer", e.value("layer") }, { "net", e.value("net") } });
+					{ "width", std::to_string(nm(e.value("width"))) }, { "id",e.value("uuid") }, { "kind","arc" }, { "editable",false }, { "locked",e.find("locked") && e.value("locked")!="no" }, { "layer", e.value("layer") }, { "net", e.value("net") } });
 		}
 		if (e.value("layer") != "Edge.Cuts") {
 			continue;

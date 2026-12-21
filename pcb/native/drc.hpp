@@ -1,7 +1,9 @@
 #pragma once
+#include "regions.hpp"
 #include "routing_checks.hpp"
 
 #include <array>
+#include <memory>
 #include <numeric>
 
 namespace pcb::drc {
@@ -11,12 +13,17 @@ using routing::Point;
 // A convex core expanded by a disk, or one connected filled polygon.
 // The latter uses an edge index for repeated queries against the same board.
 struct Shape {
-	string id, net, label, footprint;
+	string id, net, label, footprint, owner;
 	int layers = 0; // One bit per copper layer, front to back.
 	double radius = 0;
 	std::vector<Line> edges;
 	Point low{}, high{};
-	bool via = false, track = false, pour = false;
+	bool via = false, track = false, pour = false, polygon = false, conductive = true;
+	double error = 0;
+	Point location{}, start{}, finish{};
+	double outerRadius = 0;
+	std::shared_ptr<Shape> inner;
+	regions::Loops contours;
 	double clearance = 0;
 	struct Node {
 		Point lo, hi;
@@ -83,7 +90,7 @@ struct Shape {
 		high = high + Point{ radius, radius };
 	}
 	bool inside(Point p) const {
-		if (pour) {
+		if (pour || polygon) {
 			bool odd = false;
 			visit(p, { high.x, p.y }, 0., [&](Line e) {
 				if ((e.a.y > p.y) != (e.b.y > p.y) && p.x < e.a.x + (p.y - e.a.y) * (e.b.x - e.a.x) / (e.b.y - e.a.y)) {
@@ -92,13 +99,13 @@ struct Shape {
 			});
 			return odd;
 		}
-		return edges.size() == 4 && std::all_of(edges.begin(), edges.end(), [p](auto e) { return (e.b - e.a).cross(p - e.a) >= 0; });
+		return edges.size() == 4 && edges.back().b == edges.front().a && std::all_of(edges.begin(), edges.end(), [p](auto e) { return (e.b - e.a).cross(p - e.a) >= 0; });
 	}
 	bool touches(Point p, double extra) const {
 		return inside(p) || std::any_of(edges.begin(), edges.end(), [&](auto e) { return e.distance(p) <= radius + extra + 1e-5; });
 	}
 	Json item(Point p) const {
-		return { { "id", id }, { "description", label }, { "position", { std::to_string(std::llround(p.x)), std::to_string(std::llround(p.y)) } } };
+		return { { "id", owner.empty() ? id : owner }, { "description", label }, { "position", { std::to_string(std::llround(p.x)), std::to_string(std::llround(p.y)) } } };
 	}
 };
 
@@ -128,33 +135,37 @@ inline Gap gap(const Shape &s, const Shape &t) {
 		return result;
 	}
 	// Connected shapes with no crossing edges can intersect only by containment.
-	if (t.inside(s.edges[0].a)) {
-		return { 0, s.edges[0].a, s.edges[0].a };
+	for (auto &e : s.edges) {
+		if (t.inside(e.a)) {
+			return { 0, e.a, e.a };
+		}
 	}
-	if (s.inside(t.edges[0].a)) {
-		return { 0, t.edges[0].a, t.edges[0].a };
+	for (auto &e : t.edges) {
+		if (s.inside(e.a)) {
+			return { 0, e.a, e.a };
+		}
 	}
 	Gap g;
 	for (auto e : s.edges) {
 		t.visit({ std::min(e.a.x, e.b.x), std::min(e.a.y, e.b.y) },
 				{ std::max(e.a.x, e.b.x), std::max(e.a.y, e.b.y) }, g.distance, [&](Line f) {
-			Point u = e.b - e.a, v = f.b - f.a, w = f.a - e.a;
-			double det = u.cross(v);
-			if (det != 0) {
-				double x = w.cross(v) / det, y = w.cross(u) / det;
-				if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
-					Point p = e.a + u.scaled(x);
-					g = { 0, p, p };
-					return;
-				}
-			}
-			for (auto p : { e.a, e.b }) {
-				g.consider(p, nearest(f, p));
-			}
-			for (auto p : { f.a, f.b }) {
-				g.consider(nearest(e, p), p);
-			}
-		});
+					Point u = e.b - e.a, v = f.b - f.a, w = f.a - e.a;
+					double det = u.cross(v);
+					if (det != 0) {
+						double x = w.cross(v) / det, y = w.cross(u) / det;
+						if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+							Point p = e.a + u.scaled(x);
+							g = { 0, p, p };
+							return;
+						}
+					}
+					for (auto p : { e.a, e.b }) {
+						g.consider(p, nearest(f, p));
+					}
+					for (auto p : { f.a, f.b }) {
+						g.consider(nearest(e, p), p);
+					}
+				});
 		if (g.distance == 0) {
 			return g;
 		}
@@ -167,8 +178,111 @@ inline Gap gap(const Shape &s, const Shape &t) {
 	return { g.distance - s.radius - t.radius, g.a + unit.scaled(s.radius), g.b - unit.scaled(t.radius) };
 }
 
+inline bool outer_contains(const Shape &s, Point point) {
+	if (!s.polygon || s.contours.empty()) {
+		return false;
+	}
+	bool odd = false;
+	auto &loop = s.contours.front();
+	for (size_t i = 0; i < loop.size(); ++i) {
+		auto a = loop[i], b = loop[(i + 1) % loop.size()];
+		if ((a.y > point.y) != (b.y > point.y) && point.x < a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+			odd = !odd;
+		}
+	}
+	return odd;
+}
+
+inline double safe_distance(const Shape &a, const Shape &b, const Gap &g) {
+	return std::max(0., g.distance - a.error - b.error);
+}
+inline bool contact(const Shape &a, const Shape &b, const Gap &g) {
+	if (!(a.layers & b.layers) || !a.conductive || !b.conductive || g.distance > a.error + b.error) {
+		return false;
+	}
+	if (!a.error && !b.error) {
+		return g.distance == 0;
+	}
+	if ((a.error && !a.inner) || (b.error && !b.inner)) {
+		return false;
+	}
+	return gap(a.inner ? *a.inner : a, b.inner ? *b.inner : b).distance == 0;
+}
+inline bool endpoint_contact(const Shape &source, const Shape &other, Point p) {
+	if (source.via) {
+		return contact(source, other, gap(source, other));
+	}
+	Shape probe;
+	probe.edges = { { p, p } };
+	probe.radius = source.radius;
+	probe.layers = source.layers;
+	probe.bounds();
+	return contact(probe, other, gap(probe, other)) || (outer_contains(other, p) && contact(source, other, gap(source, other)));
+}
+
+inline void polygon(Shape &s, const regions::Loops &contours, bool inner = false) {
+	s.polygon = true;
+	s.contours = contours;
+	s.radius = 0;
+	s.edges.clear();
+	s.index.clear();
+	for (auto &loop : contours) {
+		for (size_t i = 0; i < loop.size(); ++i) {
+			auto a = loop[i], b = loop[(i + 1) % loop.size()];
+			s.edges.push_back({ { a.x, a.y }, { b.x, b.y } });
+		}
+	}
+	require(!s.edges.empty(), "Empty copper polygon");
+	s.partition(0, s.edges.size());
+	s.bounds();
+	if (s.error > 0 && !inner) {
+		auto inset = regions::inset(contours, s.error + 2);
+		if (!inset.empty()) {
+			s.inner = std::make_shared<Shape>();
+			polygon(*s.inner, inset, true);
+		}
+	}
+}
+
+inline Json coverage(const Json &data) {
+	Json untested = Json::array();
+	for (auto &fp : data.at("footprints")) {
+		if (fp.at("capabilities").at("internalDrc").at("supported") != true) {
+			untested.push_back({ { "id", fp.at("id") }, { "reason", fp.at("capabilities").at("internalDrc").at("reason") } });
+		}
+	}
+	for (string key : { "boardGeometryIssues", "unsupportedCopper" }) {
+		for (auto &item : data.value(key, Json::array())) {
+			untested.push_back(item);
+		}
+	}
+	if (data.at("routingEnabled") != true) {
+		untested.push_back({ { "id", "board" }, { "reason", "Unsupported layer stack" } });
+	}
+	if (data.at("zones") != 0 && data.at("zonesEnabled") != true) {
+		untested.push_back({ { "id", "zones" }, { "reason", "Unsupported zone geometry" } });
+	}
+	bool pending = data.value("zoneFillRequired", false);
+	return { { "supported", untested.empty() }, { "available", untested.empty() && !pending }, { "complete", untested.empty() && !pending }, { "untested", untested }, { "refillRequired", pending }, { "scope", "planar copper contact, clearance and drill obstacles" }, { "excluded", { "annular ring", "board edge", "solder mask", "custom KiCad rules" } }, { "profileToleranceNm", "500" } };
+}
+
+// Editable zone fills are regenerated after routing. Their old cached copper
+// must not block the new track which will create its clearance void.
+inline Json routing_scene(Json data) {
+	for (auto &zone : data["zoneItems"]) {
+		if (zone.at("editable") == true) {
+			zone["filled"] = false;
+			zone["fills"] = Json::array();
+		}
+	}
+	return data;
+}
+
 inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 	require(data.at("routingEnabled") == true && (include_pours || data.at("zones") == 0), "Unsupported geometry for internal checks. Use KiCad DRC.");
+	require(data.value("boardGeometryIssues", Json::array()).empty(), "Unsupported board copper graphic. See boardGeometryIssues and use KiCad DRC.");
+	require(data.value("unsupportedCopper", Json::array()).empty(), "Unsupported via geometry. See unsupportedCopper and use KiCad DRC.");
+	require(data.at("zones") == 0 || data.at("zonesEnabled") == true, "Unsupported zone geometry. Use KiCad DRC.");
 	std::map<string, string> nets;
 	for (auto &n : data.at("nets")) {
 		nets[n.at("id")] = n.at("name");
@@ -191,14 +305,93 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 		s.bounds();
 		out.push_back(std::move(s));
 	};
+	std::map<string, regions::Islands> cached;
+	auto profiles = [&](Shape base, const Json &instance, Point origin, Angle rotation) {
+		string ref = instance.at("geometryRef");
+		if (!cached.contains(ref)) {
+			cached[ref] = regions::profile(data.at("geometryProfiles").at(ref));
+		}
+		bool mirror = instance.value("geometryMirrored", false);
+		for (auto &island : cached.at(ref)) {
+			regions::Loops world = island;
+			for (auto &loop : world) {
+				for (auto &p : loop) {
+					auto q = Point{ p.x, mirror ? -p.y : p.y }.rotated(rotation) + origin;
+					p = { q.x, q.y };
+				}
+			}
+			auto shape = base;
+			shape.error = 500;
+			polygon(shape, world);
+			add(std::move(shape));
+		}
+	};
+	auto drill = [&](Shape base, const Json &profile, const string &ref, Point center, Angle rotation, bool mirror = false) {
+		if (profile.at("holes").empty()) {
+			return;
+		}
+		string key = ref + "/drill";
+		if (!cached.contains(key)) {
+			cached[key] = regions::profile({ { "elements", profile.at("holes") } });
+		}
+		base.owner = base.id;
+		base.id += "/drill";
+		base.label += " drill";
+		base.conductive = false;
+		base.via = false;
+		base.track = false;
+		profiles(base, { { "geometryRef", key }, { "geometryMirrored", mirror } }, center, rotation);
+	};
 	for (auto &fp : data.at("footprints")) {
-		if (fp.contains("capabilities")) require(fp.at("capabilities").at("internalDrc").at("supported") == true, "Unsupported copper on footprint " + fp.at("id").get<string>() + ". Use KiCad DRC.");
+		if (fp.contains("capabilities")) {
+			require(fp.at("capabilities").at("internalDrc").at("supported") == true, "Unsupported copper on footprint " + fp.at("id").get<string>() + ". Use KiCad DRC.");
+		}
 		for (auto &pad : fp.at("pads")) {
 			if (pad.at("kind") == "np_thru_hole") {
+				string ref = pad.at("geometryRef").get<string>() + "/drill";
+				if (!cached.contains(ref)) {
+					cached[ref] = regions::profile({ { "elements", data.at("geometryProfiles").at(pad.at("geometryRef").get<string>()).at("holes") } });
+				}
+				auto proxy = pad;
+				proxy["geometryRef"] = ref;
+				Shape base;
+				base.id = pad.at("id");
+				base.footprint = fp.at("id");
+				base.label = fp.at("ref").get<string>() + " non-plated drill";
+				base.layers = stackup::mask(layers, "*.Cu");
+				base.conductive = false;
+				profiles(base, proxy, routing::pad_center(fp, pad), angle(pad.at("angle")));
 				continue;
 			}
-			require(pad.at("simpleCopper") == true, "Unsupported pad geometry. Use KiCad DRC.");
 			routing::Pad p(fp, pad, layers);
+			if (!pad.at("drillSize").is_null()) {
+				Shape base;
+				base.id = pad.at("id");
+				base.footprint = fp.at("id");
+				base.net = p.net;
+				base.label = p.ref;
+				base.layers = stackup::mask(layers, "*.Cu");
+				drill(base, data.at("geometryProfiles").at(pad.at("geometryRef").get<string>()), pad.at("geometryRef"), p.center, p.rotation, pad.value("geometryMirrored", false));
+			}
+			if (pad.at("simpleCopper") != true || !pad.at("drillSize").is_null()) {
+				Shape base;
+				base.id = pad.at("id");
+				base.footprint = fp.at("id");
+				base.net = p.net;
+				base.label = p.ref;
+				base.layers = p.layers;
+				if (pad.at("kind") == "thru_hole") {
+					profiles(base, pad, p.center, p.rotation);
+				} else {
+					for (size_t layer = 0; layer < layers.size(); ++layer) {
+						if (p.layers & (1 << layer)) {
+							base.layers = 1 << layer;
+							profiles(base, pad, p.center, p.rotation);
+						}
+					}
+				}
+				continue;
+			}
 			Shape s;
 			s.id = pad.at("id");
 			s.footprint = fp.at("id");
@@ -225,10 +418,67 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 			}
 			add(std::move(s));
 		}
+		if (fp.contains("graphicsRef")) {
+			auto &elements = data.at("geometryProfiles").at(fp.at("graphicsRef").get<string>()).at("elements");
+			for (size_t i = 0; i < elements.size(); ++i) {
+				auto g = elements[i];
+				string layer = g.at("layer");
+				if (fp.value("geometryMirrored", false)) {
+					layer = flip_layer(layer);
+				}
+				if (!layer.ends_with(".Cu")) {
+					continue;
+				}
+				string ref = fp.at("graphicsRef").get<string>() + "/" + std::to_string(i);
+				if (!cached.contains(ref)) {
+					cached[ref] = regions::profile({ { "elements", Json::array({ g }) } });
+				}
+				Shape base;
+				base.id = fp.at("id");
+				base.footprint = base.id;
+				base.label = fp.at("ref").get<string>() + " copper graphic";
+				base.net = g.value("net", "");
+				base.layers = stackup::mask(layers, layer);
+				for (auto &island : cached.at(ref)) {
+					auto world = island;
+					for (auto &loop : world) {
+						for (auto &p : loop) {
+							auto q = Point{ p.x, fp.value("geometryMirrored", false) ? -p.y : p.y }.rotated(angle(fp.at("angle"))) + routing::read(fp.at("position"));
+							p = { q.x, q.y };
+						}
+					}
+					auto shape = base;
+					shape.error = 500;
+					polygon(shape, world);
+					add(std::move(shape));
+				}
+			}
+		}
 	}
 	for (auto key : { "segments", "vias" }) {
 		for (auto &item : data.at(key)) {
+			require(item.value("supported", true), "Unsupported via geometry: " + item.at("id").get<string>());
 			routing::Stroke stroke(item, layers);
+			if (stroke.via) {
+				double size = routing::dim(item, "size"), diameter = routing::dim(item, "drill");
+				require(size > diameter && diameter > 0, "Invalid through-via annulus: " + item.at("id").get<string>());
+				string ref = "via/" + item.at("size").get<string>() + "/" + item.at("drill").get<string>();
+				Json profile = { { "copper", Json::array({ geometry::element(geometry::rounded({ size, size }, size / 2), true, true, 0) }) }, { "holes", Json::array({ geometry::element(geometry::rounded({ diameter, diameter }, diameter / 2), true, true, 0) }) } };
+				if (!cached.contains(ref)) {
+					cached[ref] = regions::profile(profile);
+				}
+				Shape base;
+				base.id = stroke.id;
+				base.net = stroke.net;
+				base.via = true;
+				base.location = stroke.line.a;
+				base.outerRadius = stroke.radius;
+				base.label = "Via";
+				base.layers = stroke.layers;
+				profiles(base, { { "geometryRef", ref } }, stroke.line.a, 0);
+				drill(base, profile, ref, stroke.line.a, 0);
+				continue;
+			}
 			Shape s;
 			s.id = stroke.id;
 			s.net = stroke.net;
@@ -238,8 +488,51 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 			s.layers = stroke.layers;
 			s.radius = stroke.radius;
 			s.edges = { stroke.line };
+			s.start = stroke.line.a;
+			s.finish = stroke.line.b;
 			add(std::move(s));
 		}
+	}
+	if (data.contains("boardGraphicsRef")) {
+		for (auto &g : data.at("geometryProfiles").at(data.at("boardGraphicsRef").get<string>()).at("elements")) {
+			Shape base;
+			base.id = g.at("id");
+			base.net = g.at("net");
+			base.label = "Board copper graphic";
+			base.layers = stackup::mask(layers, g.at("layer"));
+			for (auto &island : regions::profile({ { "elements", Json::array({ g }) } })) {
+				auto shape = base;
+				shape.error = 500;
+				polygon(shape, island);
+				add(std::move(shape));
+			}
+		}
+	}
+	for (auto &item : data.at("preview3D").at("arcs")) {
+		Shape shape;
+		shape.id = item.at("id");
+		shape.net = item.at("net");
+		shape.layers = stackup::mask(layers, item.at("layer"));
+		shape.radius = routing::dim(item, "width") / 2;
+		shape.label = "Arc track";
+		shape.track = true;
+		shape.error = 250;
+		auto &p = item.at("points");
+		auto pt = [](const Json &v) {auto q=routing::read(v);return geometry::Point{q.x,q.y}; };
+		auto points = geometry::arc(pt(p[0]), pt(p[1]), pt(p[2]));
+		shape.start = { points.front().x, points.front().y };
+		shape.finish = { points.back().x, points.back().y };
+		for (size_t i = 1; i < points.size(); ++i) {
+			shape.edges.push_back({ { points[i - 1].x, points[i - 1].y }, { points[i].x, points[i].y } });
+		}
+		if (shape.radius > shape.error) {
+			shape.inner = std::make_shared<Shape>(shape);
+			shape.inner->error = 0;
+			shape.inner->radius -= shape.error;
+			shape.inner->bounds();
+		}
+		shape.partition(0, shape.edges.size());
+		add(std::move(shape));
 	}
 	if (include_pours) {
 		for (const auto &zone : data.at("zoneItems")) {
@@ -278,6 +571,98 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 	return out;
 }
 
+} // namespace pcb::drc
+namespace pcb::routing {
+inline void check(const Board &board, const Json &state, const Json &changes) {
+	Json delta = state.at("copper"), poses = state.at("placements");
+	std::set<string> changed;
+	for (auto &c : changes) {
+		string id = c.at("id");
+		if (c.contains("afterPose")) {
+			poses[id] = c.at("afterPose");
+		}
+		if (c.contains("afterCopper")) {
+			board.copper.put(delta, id, c.at("afterCopper"));
+			if (!c.at("afterCopper").is_null()) {
+				changed.insert(id);
+			}
+		}
+	}
+	if (changed.empty()) {
+		return;
+	}
+	auto data = board.data;
+	board.copper.inspect(data, delta);
+	data["zoneItems"] = state.at("pours");
+	data["design"] = state.at("design");
+	for (auto &fp : data["footprints"]) {
+		fp = materialize(fp, poses.at(fp.at("id").get<string>()));
+	}
+	auto all = drc::shapes(drc::routing_scene(std::move(data)), true);
+	for (auto &a : all) {
+		if (changed.contains(a.id)) {
+			for (auto &b : all) {
+				if (&a == &b || !(a.layers & b.layers)) {
+					continue;
+				}
+				if (a.via && b.via && a.location == b.location) {
+					throw Error(5, "duplicate copper geometry: " + b.id);
+				}
+				if (a.track == b.track && a.via == b.via && a.edges.size() == 1 && b.edges.size() == 1 && ((a.edges[0].a == b.edges[0].a && a.edges[0].b == b.edges[0].b) || (a.edges[0].a == b.edges[0].b && a.edges[0].b == b.edges[0].a))) {
+					throw Error(5, "duplicate copper geometry: " + b.id);
+				}
+				if (a.net != b.net && drc::safe_distance(a, b, drc::gap(a, b)) <= 0) {
+					throw Error(5, "different-net copper contact with " + b.id);
+				}
+			}
+		}
+	}
+}
+} // namespace pcb::routing
+namespace pcb::drc {
+
+struct Components {
+	size_t count;
+	bool complete = true;
+};
+// Island counts need only physical contacts. Do not compute the nearest gap
+// between every pair as the ratsnest's spanning tree does.
+inline Components components(const std::vector<Shape> &all, std::vector<size_t> ids, size_t &work) {
+	std::stable_sort(ids.begin(), ids.end(), [&](size_t a, size_t b) { return all[a].low.x < all[b].low.x; });
+	std::vector<size_t> parents(ids.size());
+	std::iota(parents.begin(), parents.end(), 0);
+	auto root = [&](size_t i) {while(parents[i]!=i){parents[i]=parents[parents[i]];i=parents[i];}return i; };
+	Components result{ ids.size() };
+	double error = 0;
+	for (auto i : ids) {
+		error = std::max(error, all[i].error);
+	}
+	for (size_t i = 0; i < ids.size(); ++i) {
+		for (size_t j = i + 1; j < ids.size(); ++j) {
+			auto &a = all[ids[i]], &b = all[ids[j]];
+			double margin = a.error + b.error;
+			if (b.low.x > a.high.x + 2 * error) {
+				break;
+			}
+			require(++work <= 2000000, "Connectivity impact exceeds pair budget");
+			if (!(a.layers & b.layers) || b.low.y > a.high.y + margin || a.low.y > b.high.y + margin) {
+				continue;
+			}
+			auto g = gap(a, b);
+			if (contact(a, b, g)) {
+				auto p = root(i), q = root(j);
+				if (p != q) {
+					parents[p] = q;
+					--result.count;
+				}
+			} else if (margin > 0 && g.distance <= margin) {
+				result.complete = false;
+			}
+		}
+	}
+	return result;
+}
+
 template <typename Callback>
 inline void missing_links(const std::vector<Shape> &all, const std::map<string, std::vector<size_t>> &nets, Callback link) {
 	// Prim's tree over each net. Give conducting contacts priority over all
@@ -308,7 +693,7 @@ inline void missing_links(const std::vector<Shape> &all, const std::map<string, 
 				double bound = std::max({ 0., a.low.x - b.high.x, b.low.x - a.high.x, a.low.y - b.high.y, b.low.y - a.high.y });
 				if (bound <= old.distance + 1e-5) {
 					Gap g = gap(a, b);
-					if (g.distance == 0 && (a.layers & b.layers)) {
+					if (contact(a, b, g)) {
 						g.distance = -1;
 					}
 					if (g.distance < old.distance) {
@@ -327,7 +712,7 @@ inline void missing_links(const std::vector<Shape> &all, const std::map<string, 
 
 inline Json check(const Board &board, Nm clearance) {
 	require(clearance > 0 && clearance <= 2147483647, "Clearance must be positive and within range", 2);
-	auto all = shapes(board.data);
+	auto all = shapes(board.data, true);
 	std::stable_sort(all.begin(), all.end(), [](auto &a, auto &b) { return a.low.x < b.low.x; });
 	Json findings = Json::array();
 	auto emit = [&](string kind, string text, Json items, string severity = "error") {
@@ -342,22 +727,23 @@ inline Json check(const Board &board, Nm clearance) {
 			contact[i] |= other.layers;
 		}
 		if (s.track) {
-			if (other.touches(s.edges[0].a, s.radius)) {
+			if (endpoint_contact(s, other, s.start)) {
 				contact[i] |= 1;
 			}
-			if (other.touches(s.edges[0].b, s.radius)) {
+			if (endpoint_contact(s, other, s.finish)) {
 				contact[i] |= 2;
 			}
 		}
 	};
+	size_t uncertain = 0;
 	double horizon = double(clearance);
 	for (auto &item : all) {
-		horizon = std::max(horizon, item.clearance);
+		horizon = std::max(horizon, item.clearance + 2 * item.error);
 	}
 	// Sweep only nearby shapes for physical contact and clearance.
 	for (size_t i = 0; i < all.size(); ++i) {
 		auto &a = all[i];
-		if (!a.net.empty()) {
+		if (!a.net.empty() && a.conductive) {
 			nets[a.net].push_back(i);
 		}
 		for (size_t j = i + 1; j < all.size(); ++j) {
@@ -366,39 +752,64 @@ inline Json check(const Board &board, Nm clearance) {
 				break;
 			}
 			Nm minimum = std::max({ clearance, Nm(a.clearance), Nm(b.clearance) });
-			if (!(a.layers & b.layers) || b.low.y > a.high.y + minimum || a.low.y > b.high.y + minimum) {
+			if (!(a.layers & b.layers) || b.low.y > a.high.y + minimum + a.error + b.error || a.low.y > b.high.y + minimum + a.error + b.error) {
 				continue;
 			}
 			auto g = gap(a, b);
+			bool certain_contact = pcb::drc::contact(a, b, g);
+			bool uncertain_contact = (a.conductive && b.conductive && a.error + b.error > 0 && g.distance <= a.error + b.error && !certain_contact);
+			if (uncertain_contact) {
+				emit("other", "Contact lies within geometry tolerance", { a.item(g.a), b.item(g.b) }, "warning");
+				findings.back()["rule"] = "geometry_tolerance";
+				++uncertain;
+			}
 			if (!a.net.empty() && a.net == b.net) {
-				if (g.distance == 0) {
+				if (certain_contact) {
 					mark(i, b);
 					mark(j, a);
 				}
-			} else if (g.distance + 1e-5 < minimum) {
+			} else if (safe_distance(a, b, g) + 1e-5 < minimum) {
+				bool boundary = g.distance + a.error + b.error >= minimum;
 				auto actual = Nm(std::floor(g.distance + 1e-5));
-				emit("clearance", mm(actual) + " mm < " + mm(minimum) + " mm", { a.item(g.a), b.item(g.b) });
+				emit((!a.conductive || !b.conductive) ? "other" : "clearance", boundary ? "Clearance is within geometry tolerance of " + mm(minimum) + " mm" : mm(actual) + " mm < " + mm(minimum) + " mm", { a.item(g.a), b.item(g.b) }, boundary ? "warning" : "error");
+				if (a.error + b.error > 0) {
+					findings.back()["possibleActual"] = Json::array({ std::to_string(Nm(std::floor(safe_distance(a, b, g)))), std::to_string(Nm(std::ceil(g.distance + a.error + b.error))) });
+				}
+				if (!a.conductive || !b.conductive) {
+					findings.back()["rule"] = "copper_drill";
+				}
+				if (boundary) {
+					findings.back()["rule"] = "geometry_tolerance";
+					++uncertain;
+				}
 				findings.back()["actual"] = std::to_string(actual);
 				findings.back()["required"] = std::to_string(minimum);
 			}
 		}
 	}
 	missing_links(all, nets, [&](const Shape &b, const Shape &a, const Gap &g) {
-		emit("unconnected", "Missing connection", { b.item(g.a), a.item(g.b) });
+		bool boundary = (a.layers & b.layers) && a.error + b.error > 0 && g.distance <= a.error + b.error;
+		emit("unconnected", boundary ? "Unverified contact within geometry tolerance" : "Missing connection", { b.item(g.a), a.item(g.b) }, boundary ? "warning" : "error");
+		if (boundary) {
+			findings.back()["rule"] = "geometry_tolerance";
+		}
 	});
 	for (size_t i = 0; i < all.size(); ++i) {
 		auto &s = all[i];
 		if (s.track) {
 			for (int bit : { 1, 2 }) {
 				if (!(contact[i] & bit)) {
-					emit("dangling", "Open track end", { s.item(bit == 1 ? s.edges[0].a : s.edges[0].b) }, "warning");
+					emit("dangling", "Open track end", { s.item(bit == 1 ? s.start : s.finish) }, "warning");
 				}
 			}
 		}
 		if (s.via && std::popcount(unsigned(contact[i])) < 2) {
-			emit("dangling", "Via connected on fewer than two layers", { s.item(s.edges[0].a) }, "warning");
+			emit("dangling", "Via connected on fewer than two layers", { s.item(s.location) }, "warning");
 		}
 	}
-	return { { "engine", "internal" }, { "clearance", std::to_string(clearance) }, { "findings", findings } };
+	auto checked = coverage(board.data);
+	checked["complete"] = checked.at("complete") == true && uncertain == 0;
+	checked["uncertain"] = uncertain;
+	return { { "engine", "internal" }, { "clearance", std::to_string(clearance) }, { "findings", findings }, { "coverage", checked } };
 }
 } // namespace pcb::drc

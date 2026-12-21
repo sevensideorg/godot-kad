@@ -2,6 +2,7 @@
 #include "circuit.hpp"
 #include "guides.hpp"
 #include "netlist.hpp"
+#include "placement_routing.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -207,6 +208,9 @@ struct Session {
 
 	void write_change(Json &next, const Json &c, bool undo = false) const {
 		string id = c.at("id");
+		if (c.contains("afterSymbolPositions")) {
+			next["design"]["symbols"] = c.at(undo ? "beforeSymbolPositions" : "afterSymbolPositions");
+		}
 		if (c.contains("afterClasses")) {
 			next["design"]["classes"] = c.at(undo ? "beforeClasses" : "afterClasses");
 		}
@@ -342,6 +346,7 @@ struct Session {
 		data["gerberLayers"] = board->legends.gerbers(data.at("gerberLayers"), state.at("silk"), state.at("placements"));
 		data["zones"] = state.at("pours").size();
 		data["zoneFillRequired"] = zones::pending(state.at("pours"));
+		data["internalDrcCoverage"] = drc::coverage(data);
 		return data;
 	}
 	Json inspect(const Json &req) {
@@ -358,6 +363,26 @@ struct Session {
 		data["boardId"] = key;
 		return data;
 	}
+	Json candidate(const Json &changes) const {
+		auto next = state;
+		for (auto &c : changes) {
+			write_change(next, c);
+		}
+		auto view = netlist::build(next, next.at("members"), next.at("netEdits"));
+		auto data = view->data;
+		for (auto &fp : data["footprints"]) {
+			fp = materialize(fp, next.at("placements").at(fp.at("id").get<string>()));
+		}
+		view->copper.inspect(data, next.at("copper"));
+		data["zoneItems"] = next.at("pours");
+		data["zones"] = next.at("pours").size();
+		data["zoneFillRequired"] = zones::pending(next.at("pours"));
+		data["mechanical"] = next.at("mechanical");
+		data["design"] = next.at("design");
+		data["netRules"] = design::by_net(data);
+		return data;
+	}
+
 	Json evaluate(Json plan) {
 		require(plan.is_object() && plan.contains("baseRevision") && plan.contains("operations"), "plan needs baseRevision and operations", 2);
 		require(plan.at("baseRevision") == revision(), "stale plan; inspect and replan", 4);
@@ -383,9 +408,7 @@ struct Session {
 		bool net_batch = std::any_of(ops.begin(), ops.end(), [](const Json &op) { return netlist::accepts(op.at("op")); });
 		// Validate pad assignments against the projected membership. Removed
 		// pads are unavailable, and new ones have their final UUIDs.
-		bool importing = net_batch && std::any_of(ops.begin(), ops.end(), [](const Json &op) {
-			return op.at("op") == "addFootprint" || op.at("op") == "deleteFootprint";
-		});
+		bool importing = net_batch && std::any_of(ops.begin(), ops.end(), [](const Json &op) { return !netlist::accepts(op.at("op")); });
 		Json wiring = Json::array();
 		for (const auto &request : ops) {
 			if (importing) {
@@ -393,7 +416,7 @@ struct Session {
 					wiring.push_back(request);
 					continue;
 				}
-				require(request.at("op") == "addFootprint" || request.at("op") == "deleteFootprint" || request.at("op") == "setSheet", "Only part additions, removals, new sheets and connections can be imported", 2);
+				require(request.at("op") == "addFootprint" || request.at("op") == "deleteFootprint" || request.at("op") == "setSheet" || request.at("op") == "setSchematic" || request.at("op") == "setValue" || request.at("op") == "setReference", "Unsupported schematic transaction", 2);
 			} else if (net_batch) {
 				changes = netlist::edit(*board, state, ops);
 				design::follow_nets(changes, state.at("design").at("classes"));
@@ -424,7 +447,26 @@ struct Session {
 				require(!affected.contains(ref), "duplicate target", 2);
 				affected[ref] = true;
 				string kind = op.at("op");
+				if (kind == "setSchematic") {
+					require(ref == "project" && op.size() == 3, "Expected schematic project", 2);
+					schematic::validate(op.at("project"));
+					Json change = { { "op", kind }, { "id", ref }, { "ref", "Schematic" } };
+					design::record(change, "schematic", design::records(design_data, "schematic").value(ref, Json(nullptr)), op.at("project"));
+					if (change.contains("collection")) {
+						auto positions = design_data.at("symbols");
+						for (auto &[id, item] : op.at("project").at("instances").items()) {
+							positions.erase(id);
+						}
+						if (positions != design_data.at("symbols")) {
+							change["beforeSymbolPositions"] = design_data.at("symbols");
+							change["afterSymbolPositions"] = positions;
+						}
+						changes.push_back(change);
+					}
+					continue;
+				}
 				if (kind == "setSheet" || kind == "deleteSheet" || kind == "defineSymbol" || kind == "setSymbol") {
+					require(schematic::project(design_data).is_null() || kind == "defineSymbol", "Edit retained sheet bindings and hierarchy in the source, then Sync");
 					Json change = { { "op", kind }, { "id", ref }, { "ref", ref } };
 					if (kind == "setSymbol") {
 						require(op.size() == 2u + op.contains("sheet") + op.contains("model"), "Expected sheet or model", 2);
@@ -466,7 +508,15 @@ struct Session {
 				}
 				if (op.at("op") == "moveSymbol") {
 					require(op.size() == 3 && op.contains("position") && valid_uuid(ref), "Expected symbol ID and position", 2);
-					auto &fp = board->original(ref);
+					auto sheet = design::circuit(project());
+					Json target = nullptr;
+					for (auto &symbol : sheet.at("symbols")) {
+						if (symbol.at("id") == ref) {
+							target = symbol;
+						}
+					}
+					require(!target.is_null(), "Unknown schematic instance");
+					auto &fp = target;
 					auto pos = Copper::point(op.at("position")), old = symbols.value(ref, Json(nullptr));
 					if (pos != old) {
 						changes.push_back({ { "op", "moveSymbol" }, { "id", ref }, { "ref", fp.at("ref") }, { "beforeSymbol", old }, { "afterSymbol", pos } });
@@ -527,18 +577,35 @@ struct Session {
 				auto &fp = board->original(ref);
 				const auto &before = state.at("placements").at(ref);
 				Json after;
-				if (op.at("op") == "setValue") {
-					require(op.size() == 3 && op.contains("value"), "Expected a footprint ID and value", 2);
-					string value = op.at("value");
+				if (op.at("op") == "setValue" || op.at("op") == "setReference") {
+					string field = op.at("op") == "setValue" ? "value" : "ref", property = field == "value" ? "Value" : "Reference";
+					require(op.size() == 3u + (field == "ref" && op.contains("value")) && op.contains(field), "Expected part text", 2);
+					string value = op.at(field);
+					if (field == "ref") {
+						parts::check_ref(value);
+						auto snapshot = project();
+						for (auto &part : snapshot.at("footprints")) {
+							require(part.at("id") == ref || parts::upper(part.at("ref")) != parts::upper(value), "Duplicate reference");
+						}
+					}
 					require(!before.at("locked").get<bool>() && fp.at("capabilities").at("move").at("supported") == true, "Cannot edit locked or unsupported part");
 					require(value.size() <= 512 && std::none_of(value.begin(), value.end(), [](unsigned char c) { return c < 32; }), "Invalid part value");
 					const auto &children = board->footprints.at(ref).children;
-					require(std::count_if(children.begin(), children.end(), [](auto &e) { return e.at(0) == "property" && e.at(1) == "Value"; }) == 1, "Expected a single Value property");
+					require(std::count_if(children.begin(), children.end(), [&](auto &e) { return e.at(0) == "property" && e.at(1) == property; }) == 1, "Expected a single Value property");
 					after = before;
-					if (fp.at("value") == value) {
-						after.erase("value");
+					if (fp.at(field) == value) {
+						after.erase(field);
 					} else {
-						after["value"] = value;
+						after[field] = value;
+					}
+					if (field == "ref" && op.contains("value")) {
+						string text = op.at("value");
+						require(text.size() <= 512 && std::none_of(text.begin(), text.end(), [](unsigned char c) { return c < 32; }), "Invalid value");
+						if (fp.at("value") == text) {
+							after.erase("value");
+						} else {
+							after["value"] = text;
+						}
 					}
 				} else if (op.at("op") == "setModel") {
 					require(op.size() == 3 && op.contains("path"), "Expected a footprint ID and STEP path", 2);
@@ -643,6 +710,21 @@ struct Session {
 			checks.push_back("supportedSubset");
 			checks.push_back("coordinateRange");
 		}
+		string placement_mode = plan.value("placementRouting", "fixed");
+		require(placement_mode == "fixed" || placement_mode == "repair", "Choose placementRouting fixed or repair", 2);
+		bool placement_changed = std::any_of(changes.begin(), changes.end(), placement_routing::changed_pose);
+		Json connection_impact = nullptr;
+		if (placement_changed && placement_mode == "repair") {
+			require(std::none_of(changes.begin(), changes.end(), [](const Json &c) { return c.contains("afterCopper"); }), "Separate explicit copper edits from placement repair", 2);
+			auto data = candidate(changes);
+			auto impact = placement_routing::impact(project(), data, changes);
+			double minimum = nm(plan.value("repairClearance", "0.2mm"), true);
+			require(minimum > 0 && minimum <= 2147483647, "Invalid repair clearance", 2);
+			auto extra = placement_routing::repair(result, state, data, impact, minimum);
+			changes.insert(changes.end(), extra.begin(), extra.end());
+			require(changes.size() <= 1000, "Placement repair exceeds 1000 changes");
+			checks.push_back("localReconnect");
+		}
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) { return c.contains("afterCopper"); })) {
 			routing::check(result, state, changes);
 			checks.push_back("copperDimensions");
@@ -651,7 +733,7 @@ struct Session {
 		// A single change can affect other pours, even on the opposite side
 		// through a via. Invalidate them in the same undoable transaction.
 		if (std::any_of(changes.begin(), changes.end(), [](const Json &c) {
-				static const std::set<string> keep_fills = { "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "moveReference", "setModel", "lock", "unlock", "addNet", "renameNet", "deleteNet" };
+				static const std::set<string> keep_fills = { "setSchematic", "moveSymbol", "setReference", "setValue", "setNetClass", "deleteNetClass", "moveReference", "setModel", "lock", "unlock", "addNet", "renameNet", "deleteNet" };
 				return !(c.contains("collection") && !c.contains("afterFootprint")) && !c.contains("afterSilk") && !keep_fills.contains(c.at("op").get_ref<const string &>());
 			})) {
 			for (auto &[id, item] : state.at("pours").items()) {
@@ -659,10 +741,25 @@ struct Session {
 					auto cleared = item;
 					zones::invalidate(cleared);
 					changes.push_back(zones::change(item, cleared, "invalidateZone"));
+					if (std::find(checks.begin(), checks.end(), "zoneFillInvalidated") == checks.end()) {
+						checks.push_back("zoneFillInvalidated");
+					}
 				}
 			}
 		}
-		return { { "plan", plan }, { "changes", changes }, { "warnings", placement_warnings(result, state.at("placements"), changes) }, { "checks", checks }, { "fullDrc", false } };
+		if (placement_changed) {
+			connection_impact = placement_routing::impact(project(), candidate(changes), changes);
+			connection_impact["mode"] = placement_mode;
+			if (placement_mode == "repair") {
+				require(connection_impact.at("complete") == true, "Could not verify repaired connections");
+				if (connection_impact.contains("netAnalysis") && connection_impact.at("netAnalysis").at("complete") == true) {
+					for (auto &net : connection_impact.at("netAnalysis").at("nets")) {
+						require(net.at("afterIslands") <= net.at("beforeIslands"), "Local repair left a net disconnected");
+					}
+				}
+			}
+		}
+		return { { "plan", plan }, { "changes", changes }, { "warnings", placement_warnings(result, state.at("placements"), changes) }, { "connections", connection_impact }, { "checks", checks }, { "fullDrc", false } };
 	}
 	void commit(const string &id, const Json &changes, const Json &plan) {
 		auto next = state;
@@ -772,6 +869,7 @@ struct Session {
 			require(req.at("revision") == revision(), "stale routing preview", 4);
 			if (guide_revision != revision()) {
 				auto data = project();
+				require(!data.at("zoneFillRequired").get<bool>(), "Refill zones before routing previews");
 				guide_rules = data.at("netRules");
 				guide_shapes = drc::shapes(data, true);
 				guide_revision = revision();
@@ -784,7 +882,9 @@ struct Session {
 		if (command == "erc" || command == "schematic") {
 			auto sheet = design::circuit(project());
 			if (command == "erc") {
-				sheet.erase("symbols");
+				for (auto key : { "symbols", "project", "definitions", "artwork" }) {
+					sheet.erase(key);
+				}
 			}
 			return sheet;
 		}
@@ -796,7 +896,7 @@ struct Session {
 			if (type == "zones") {
 				type = "zoneItems";
 			}
-			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "silk" || type == "mechanical", "expected footprints, pads, nets, segments, vias, zones, mechanical or silk", 2);
+			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "silk" || type == "mechanical" || type == "arcs", "expected footprints, pads, nets, segments, arcs, vias, zones, mechanical or silk", 2);
 			auto data = project();
 			Json all;
 			if (type == "pads") {
@@ -814,7 +914,7 @@ struct Session {
 				if (type == "nets") {
 					data["netUsage"] = netlist::usage(*board, data);
 				}
-				all = std::move(data.at(type));
+				all = type == "arcs" ? data.at("preview3D").at("arcs") : std::move(data.at(type));
 				if (type == "nets") {
 					for (auto &n : all) {
 						n["usage"] = data.at("netUsage").at(n.at("id").get<string>());
@@ -901,6 +1001,26 @@ Json dispatch(const Json &req) {
 	try {
 		require(req.at("apiVersion") == "1", "incompatible API", 2);
 		string command = req.at("command");
+		if (command == "encodeSchematic") {
+			return respond(schematic::encode(req.at("project"), req.at("symbols")), 0, "", nullptr);
+		}
+		if (command == "renameSymbol") {
+			string source = req.at("source"), name = req.at("name");
+			auto root = Parser(source).parse("symbol");
+			string stem = name.substr(name.find_last_of(':') + 1);
+			Patches patch;
+			patch.set(root.atoms.at(1), zones::quote(name));
+			for (auto &e : root.children) {
+				if (e.at(0) == "symbol") {
+					auto [u, style] = schematic::unit(e.at(1));
+					patch.set(e.atoms.at(1), zones::quote(stem + "_" + std::to_string(u) + "_" + std::to_string(style)));
+				}
+			}
+			return respond(patch.apply(source), 0, "", nullptr);
+		}
+		if (command == "readSchematic") {
+			return respond(schematic::read(req.at("source")), 0, "", nullptr);
+		}
 		if (command == "symbols") {
 			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
 		}
@@ -930,12 +1050,23 @@ Json dispatch(const Json &req) {
 			return respond(files, 0, "", nullptr);
 		}
 		if (command == "drcInternal") {
-			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
+			auto board = Board(req.at("source").get<string>());
+			try {
+				return respond(drc::check(board, nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
+			} catch (const Error &e) {
+				if (e.code != 5) {
+					throw;
+				}
+				auto untested = drc::coverage(board.data);
+				untested["complete"] = false;
+				untested["reason"] = e.what();
+				return respond({ { "coverage", untested } }, e.code, e.what(), nullptr);
+			}
 		}
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.0.1.0" }, { "geometry", {{"version",1},{"toleranceNm","250"},{"frames","pad/footprint local; absolute pad angles"}} }, { "footprintCapabilities", { "read", "render", "move", "rotate", "flip", "internalDrc", "kicadDrc", "save" } }, { "footprintGroups", "rigid complete membership; move/rotate/flip/lock/unlock by group UUID" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.0.1.0" }, { "geometry", { { "version", 1 }, { "toleranceNm", "250" }, { "frames", "pad/footprint local; absolute pad angles" } } }, { "footprintCapabilities", { "read", "render", "move", "rotate", "flip", "internalDrc", "kicadDrc", "save" } }, { "footprintGroups", "rigid complete membership; move/rotate/flip/lock/unlock by group UUID" }, { "placementRouting", { "fixed", "repair" } }, { "queryTypes", { "footprints", "pads", "nets", "segments", "arcs", "vias", "zones", "mechanical", "silk" } }, { "copperChecks", "shared profiles, arc tracks, drill obstacles and filled zones; see coverage" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
-				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
+				{ "schematicDocument", 1 }, { "operations", { "setSchematic", "setReference", "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

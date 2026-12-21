@@ -9,6 +9,7 @@ var sheets := {}
 var ids := []
 var current := ""
 var target = null
+var create_button: Button
 
 func setup(app) -> void:
 	editor=app
@@ -16,7 +17,7 @@ func setup(app) -> void:
 	picker.fit_to_longest_item=false
 	picker.item_selected.connect(func(i): navigate(ids[i]))
 	editor.add(self,picker,true)
-	editor.button(self,"+ Child","",edit.bind(true),"Create a sheet below this one")
+	create_button=editor.button(self,"+ Child","",edit.bind(true),"Create a sheet below this one")
 	actions.text="Edit sheet"
 	add_child(actions)
 	var menu := actions.get_popup()
@@ -49,7 +50,10 @@ func refresh(data: Dictionary,first: bool) -> void:
 		ids.append(paths[title])
 		picker.add_item(title)
 		move.get_popup().add_item(title)
-	move.disabled=sheets.is_empty()
+	var retained: bool=editor.view.board.circuit.get("project")!=null
+	create_button.disabled=retained
+	create_button.tooltip_text="Edit source hierarchy, then Sync" if retained else "Create a child sheet"
+	move.disabled=sheets.is_empty() or retained
 	if first: current=""
 	elif target=="" or sheets.has(target): current=target
 	elif not sheets.has(current): current=""
@@ -59,7 +63,7 @@ func refresh(data: Dictionary,first: bool) -> void:
 func show_current() -> void:
 	picker.select(ids.find(current))
 	picker.tooltip_text=path_for(current)
-	actions.disabled=current==""
+	actions.disabled=current=="" or editor.view.board.circuit.get("project")!=null
 
 func navigate(id: String) -> void:
 	if id!=current:

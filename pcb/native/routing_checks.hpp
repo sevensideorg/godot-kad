@@ -101,59 +101,7 @@ struct Pad {
 	}
 };
 
-inline void check(const Board &board, const Json &state, const Json &changes) {
-	Json delta = state.at("copper");
-	std::set<string> changed;
-	Json poses = state.at("placements");
-	for (const auto &c : changes) {
-		string id = c.at("id");
-		if (c.contains("afterPose")) {
-			poses[id] = c.at("afterPose");
-		} else if (c.contains("afterCopper")) {
-			board.copper.put(delta, id, c.at("afterCopper"));
-			if (!c.at("afterCopper").is_null()) {
-				changed.insert(id);
-			}
-		}
-	}
-	if (changed.empty()) {
-		return;
-	}
-	auto data = board.data;
-	board.copper.inspect(data, delta);
-	std::vector<Pad> pads;
-	for (auto &src : data.at("footprints")) {
-		auto fp = materialize(src, poses.at(src.at("id").get<string>()));
-		for (auto &p : fp.at("pads")) {
-			pads.emplace_back(fp, p, board.copper.layers);
-		}
-	}
-	std::vector<Stroke> strokes;
-	for (auto field : { "segments", "vias" }) {
-		for (auto &item : data.at(field)) {
-			strokes.emplace_back(item, board.copper.layers);
-		}
-	}
-	for (const auto &s : strokes) {
-		if (!changed.contains(s.id)) {
-			continue;
-		}
-		for (const auto &other : strokes) {
-			if (&s == &other || !(s.layers & other.layers)) {
-				continue;
-			}
-			if (s.via == other.via && ((s.line.a == other.line.a && s.line.b == other.line.b) || (s.line.a == other.line.b && s.line.b == other.line.a))) {
-				throw Error(5, "duplicate copper geometry: " + other.id);
-			}
-			if (s.net != other.net && s.line.distance(other.line) <= s.radius + other.radius) {
-				throw Error(5, "different-net copper contact with " + other.id);
-			}
-		}
-		for (const auto &pad : pads) {
-			if (pad.net != s.net && pad.touches(s)) {
-				throw Error(5, "different-net pad contact with " + pad.ref);
-			}
-		}
-	}
-}
+// Defined beside the shared conductor scene in drc.hpp. All committed route
+// edits use the same contact geometry as DRC and assisted routing.
+inline void check(const Board &board, const Json &state, const Json &changes);
 } // namespace pcb::routing

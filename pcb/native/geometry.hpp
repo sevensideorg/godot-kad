@@ -333,7 +333,8 @@ inline void attach(Json &fp, const Expr &e, const string &source, Profiles &prof
 				pad["geometryRef"] = id;
 				pad["geometryMirrored"] = false;
 				pad["geometryBounds"] = profile.at("bounds");
-				internal &= pad.at("simpleCopper").get<bool>();
+				internal &= profile.at("complete").get<bool>();
+				for(string layer:pad.at("layers"))if(layer.starts_with("In")&&layer.ends_with(".Cu"))flip_ok=false;
 				if (!profile.at("complete").get<bool>()) {
 					for (auto &why : profile.at("issues")) {
 						issues.push_back({ { "id", pad.at("id") }, { "reason", why } });
@@ -351,19 +352,20 @@ inline void attach(Json &fp, const Expr &e, const string &source, Profiles &prof
 				}
 			}
 		} else if (kind.starts_with("fp_") && kind != "fp_text") {
-			if (part.value("layer").ends_with(".Cu")) {
-				internal = false;
-			}
 			try {
 				auto g = graphic(part);
 				g["layer"] = part.value("layer");
 				g["net"] = part.value("net");
 				graphics.push_back(g);
+				if(part.value("layer").starts_with("In")&&part.value("layer").ends_with(".Cu"))flip_ok=false;
 			} catch (const Error &error) {
 				issues.push_back({ { "id", part.value("uuid") }, { "reason", error.what() }, { "layer", part.value("layer") } });
 				rotate_ok = false;
 				flip_ok = false;
+				if(part.value("layer").ends_with(".Cu"))internal=false;
 			}
+		} else if (kind == "net_tie_pad_groups") {
+			internal=false;issues.push_back({{"id",fp.at("id")},{"reason","Net-tie rules require KiCad DRC"}});
 		} else if (kind == "zone" || kind == "image" || kind == "dimension" || kind == "group") {
 			issues.push_back({ { "id", part.value("uuid") }, { "reason", "Unmodeled footprint " + kind } });
 			move_ok = false;

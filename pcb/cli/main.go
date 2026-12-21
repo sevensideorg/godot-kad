@@ -171,7 +171,7 @@ func execute(ctx context.Context, args []string) int {
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")
 		case "query":
-			f.StringVar(&itemType, "type", "footprints", "footprints, pads, nets, segments, vias, zones, mechanical or silk")
+			f.StringVar(&itemType, "type", "footprints", "footprints, pads, nets, segments, arcs, vias, zones, mechanical or silk")
 			f.StringVar(&filter, "filter", "", "reference, value, net name, layer or ID substring")
 			f.IntVar(&offset, "offset", 0, "first match")
 			f.IntVar(&limit, "limit", 100, "page size")

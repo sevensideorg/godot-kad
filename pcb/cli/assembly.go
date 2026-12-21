@@ -47,17 +47,24 @@ func validTable(kind string, raw []byte) bool {
 func writeBOM(path string, sheet obj) error {
 	type part struct{ value, footprint string }
 	groups := map[part][]string{}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 	for _, raw := range sheet["symbols"].([]any) {
 		fp := raw.(obj)
 		if fp["dnp"] == true || fp["inBom"] == false {
 			continue
 		}
 		ref := fp["ref"].(string)
-		if seen[ref] || ref == "" || ref == "?" {
+		physical, _ := fp["footprint"].(string)
+		if physical == "" {
+			physical = fp["id"].(string)
+		}
+		if seen[ref] == physical {
+			continue
+		}
+		if seen[ref] != "" || ref == "" || ref == "?" {
 			return fmt.Errorf("missing or duplicate BOM reference %q", ref)
 		}
-		seen[ref] = true
+		seen[ref] = physical
 		key := part{fp["value"].(string), fp["package"].(string)}
 		groups[key] = append(groups[key], ref)
 	}

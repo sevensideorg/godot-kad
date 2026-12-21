@@ -142,7 +142,7 @@ func gerberName(base, layer string) string {
 	return base + "-" + strings.ReplaceAll(layer, ".", "_") + ".gbr"
 }
 
-func verifyFiles(dir, base string, formats, layers []string, withDRC bool, sheets obj) ([]obj, error) {
+func verifyFiles(dir, base string, formats, layers []string, withDRC bool, sheets obj, projects ...obj) ([]obj, error) {
 	required := map[string]string{}
 	for kind, ext := range map[string]string{"bom": "-bom.csv", "pos": "-pos.csv", "schematic": ".kicad_sch"} {
 		if slices.Contains(formats, kind) {
@@ -150,8 +150,16 @@ func verifyFiles(dir, base string, formats, layers []string, withDRC bool, sheet
 		}
 	}
 	if slices.Contains(formats, "schematic") {
-		for id := range sheets {
-			required[childFile(id)] = "schematic"
+		if len(projects) > 0 && projects[0] != nil {
+			for id := range projects[0]["documents"].(obj) {
+				if id != projects[0]["root"] {
+					required[childFile(id)] = "schematic"
+				}
+			}
+		} else {
+			for id := range sheets {
+				required[childFile(id)] = "schematic"
+			}
 		}
 		required[base+".kicad_pro"] = "project"
 		required["PCBStudio.kicad_sym"] = "symbols"
@@ -412,7 +420,11 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 	if snap["circuit"] != nil {
 		sheets = snap["circuit"].(obj)["sheets"].(obj)
 	}
-	files, err := verifyFiles(dir, base, formats, layers, withDRC, sheets)
+	var retained obj
+	if snap["circuit"] != nil {
+		retained, _ = snap["circuit"].(obj)["project"].(obj)
+	}
+	files, err := verifyFiles(dir, base, formats, layers, withDRC, sheets, retained)
 	if err != nil {
 		return nil, err
 	}

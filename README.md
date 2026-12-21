@@ -10,7 +10,7 @@ Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](p
 
 ## Run on Windows
 
-Download the matching [alpha installer](https://github.com/sevensideorg/godot-kad/releases/tag/v0.0.1.0-alpha), or extract the portable ZIP and run `PCB Studio.exe`. Installers are unsigned; Windows hardware validation is pending. Use **Projects → Recover copy** to restore edits to a separate board.
+The Windows x64 alpha installer and portable ZIP are prepared for publication. Check [Releases](https://github.com/sevensideorg/godot-kad/releases) for availability; the portable ZIP runs `PCB Studio.exe` directly. Installers are unsigned; Windows hardware validation is pending. Use **Projects → Recover copy** to restore edits to a separate board.
 
 Install the Visual Studio 2022 C++ tools. In PowerShell 7.3+, make sure CMake 3.22+, Go 1.24.5+, and Godot 4.8 (as `godot`) are on your PATH.
 

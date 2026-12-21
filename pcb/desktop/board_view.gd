@@ -101,16 +101,20 @@ func _ready() -> void:
 static func mm(pair: Array) -> Vector2:
 	return Vector2(float(pair[0]),float(pair[1])) / 1000000.0
 
-static func body(fp: Dictionary) -> Vector2:
-	var extent := Vector2(1.1,0.8)
-	if fp.get("geometryBounds")!=null:
-		extent=extent.max(mm(fp.geometryBounds[0]).abs()).max(mm(fp.geometryBounds[1]).abs())
+static func body(fp: Dictionary) -> Rect2:
+	# Connector origins often sit at pin 1; retain the local bounds' offset.
+	var box := Rect2(-1.1,-0.8,2.2,1.6)
+	var initialized: bool=fp.get("geometryBounds")!=null
+	if initialized:
+		box=Rect2(mm(fp.geometryBounds[0]),mm(fp.geometryBounds[1])-mm(fp.geometryBounds[0])).abs()
 	for pad in fp.pads:
 		var a := deg_to_rad(float(pad.angle)-float(fp.angle))
 		var half := mm(pad.size)*0.5
 		var half_box := Vector2(half.x,0).rotated(a).abs()+Vector2(0,half.y).rotated(a).abs()
-		extent = extent.max(mm(pad.local).abs()+half_box)
-	return extent
+		var pad_box := Rect2(mm(pad.local)-half_box,half_box*2)
+		box=box.merge(pad_box) if initialized else pad_box
+		initialized=true
+	return box
 
 func reset_geometry() -> void:
 	raster_style.clear()
@@ -154,11 +158,12 @@ func update(data: Dictionary, rev: int, first: bool) -> void:
 	for fp in data.footprints:
 		if fp.get("visual",{}).has("asset"): fp.mesh=data.assetMeshes[fp.visual.asset]
 		by_id[fp.id] = fp
-		var extent := body(fp)
-		bodies[fp.id]=extent
-		max_body_squared=maxf(max_body_squared,extent.length_squared())
+		var local_box := body(fp)
+		bodies[fp.id]=local_box
+		max_body_squared=maxf(max_body_squared,local_box.size.length_squared()/4)
 		var center := mm(fp.position)
-		var box := Rect2(center,Vector2.ZERO).grow(extent.length()+0.4)
+		var box: Rect2=Transform2D(-deg_to_rad(float(fp.angle)),center)*local_box
+		box=box.grow(0.4)
 		if fp.has("reference") and fp.reference.visible:
 			box=box.expand(center+mm(fp.reference.local).rotated(-deg_to_rad(float(fp.angle))))
 		parts.add(fp,box)
@@ -240,10 +245,11 @@ func part_at(point: Vector2) -> Dictionary:
 	var hit := {}
 	for fp in parts.query(Rect2(point,Vector2.ZERO)):
 		if not visible_part(fp): continue
-		var delta := (point-mm(fp.position)).rotated(deg_to_rad(float(fp.angle))).abs()
-		var limit: Vector2=bodies[fp.id]+Vector2.ONE*0.25
-		if delta.x<=limit.x and delta.y<=limit.y and delta.length_squared()<nearest:
-			nearest=delta.length_squared()
+		var local := (point-mm(fp.position)).rotated(deg_to_rad(float(fp.angle)))
+		var box: Rect2=bodies[fp.id]
+		var distance := local.distance_squared_to(box.get_center())
+		if box.grow(0.25).has_point(local) and distance<nearest:
+			nearest=distance
 			hit=fp
 	return hit
 
@@ -459,10 +465,9 @@ func _gui_input(event: InputEvent) -> void:
 		if tool == "move":
 			begin_drag(hit,event.position)
 
-func outline(half_size: Vector2, pos: Vector2, angle: float, color: Color, canvas: Control=self) -> void:
-	var extent := half_size*factor()+Vector2.ONE*4
+func outline(box: Rect2, pos: Vector2, angle: float, color: Color, canvas: Control=self) -> void:
 	canvas.draw_set_transform(pos,-deg_to_rad(angle))
-	canvas.draw_rect(Rect2(-extent,extent*2),color,false,2)
+	canvas.draw_rect(Rect2(box.position*factor(),box.size*factor()).grow(4),color,false,2)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 func draw_ruler() -> void:
@@ -746,11 +751,9 @@ func draw_bodies(canvas: CanvasItem) -> void:
 	var minimum := 0.0 if silk.visible else DETAIL_PX_SQUARED/(factor()*factor())
 	var visible_bodies := parts.query(area) if max_body_squared>=minimum else []
 	for fp in visible_bodies:
-		var extent: Vector2=bodies[fp.id]
-		if extent.length_squared()<minimum or fp.id in selection: continue
+		var box: Rect2=bodies[fp.id]
+		if box.size.length_squared()/4<minimum or fp.id in selection: continue
 		var center := mm(fp.position)
-		if not area.grow(extent.length()).has_point(center):
-			if not silk.items.has(fp.id) or not area.has_point(mm(silk.items[fp.id].position)): continue
 		draw_part(fp,center,false,canvas)
 
 func draw_selection(delta: Vector2) -> void:
@@ -766,7 +769,9 @@ func draw_selection(delta: Vector2) -> void:
 		if dest.distance_to(from)>3:
 			draw_dashed_line(from,dest,Color("83f1ff"),1.5,5)
 			draw_circle(dest,3,Color("7cecff"))
-		outline(bodies[id],dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
+		var box: Rect2=bodies[id]
+		if after.layer!=by_id[id].layer: box.position.y=-box.end.y
+		outline(box,dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
 	if not marquee and not zoom_box and tool == "move" and movable and proposed.is_empty():
 		var pos := screen(mm(by_id[selected].position)+delta)
 		for direction in [Vector2.RIGHT,Vector2.UP]:
@@ -862,13 +867,13 @@ func focus_selection() -> void:
 	if selection.is_empty():
 		fit()
 		return
-	var box := Rect2(mm(by_id[selected].position),Vector2.ZERO)
+	var box := Rect2()
+	var first := true
 	for id in selection:
 		var fp: Dictionary=by_id[id]
-		var half: Vector2=bodies[id]
-		var angle := -deg_to_rad(float(fp.angle))
-		var r := Vector2(half.x,0).rotated(angle).abs()+Vector2(0,half.y).rotated(angle).abs()
-		box=box.merge(Rect2(mm(fp.position)-r,r*2))
+		var world_box: Rect2=Transform2D(-deg_to_rad(float(fp.angle)),mm(fp.position))*bodies[id]
+		box=world_box if first else box.merge(world_box)
+		first=false
 	frame_rect(box)
 
 func frame_rect(box: Rect2, margin := 48, minimum := Vector2(2,2)) -> void:
@@ -948,12 +953,12 @@ func draw_part(fp: Dictionary, point: Vector2, draft := true, canvas: CanvasItem
 	if not fp.get("geometryIssues",[]).is_empty():
 		canvas.draw_circle(pt+Vector2(7,-7),4,Color("ffb84f"))
 	var angle := -deg_to_rad(float(fp.angle))
-	var extent: Vector2 = (bodies[fp.id] if bodies.has(fp.id) else body(fp))*k
-	var tiny: bool = draft and extent.length_squared()<DETAIL_PX_SQUARED and fp.id not in selection and not silk.visible
+	var box: Rect2 = bodies[fp.id] if bodies.has(fp.id) else body(fp)
+	var tiny: bool = draft and box.size.length_squared()*k*k/4<DETAIL_PX_SQUARED and fp.id not in selection and not silk.visible
 	# A light placement envelope leaves routes under the package visible.
 	if visible_side and not tiny and not fp.pads.is_empty():
 		canvas.draw_set_transform(pt,angle)
-		canvas.draw_rect(Rect2(-extent,extent*2).grow(2),Color("75c5c891" if fp.layer=="F.Cu" else "ac98db91"),false,1,true)
+		canvas.draw_rect(Rect2(box.position*k,box.size*k).grow(2),Color("75c5c891" if fp.layer=="F.Cu" else "ac98db91"),false,1,true)
 		canvas.draw_set_transform(Vector2.ZERO)
 	var clip := Rect2(Vector2.ZERO,size) if canvas==self else draw_bounds
 	for pad in fp.pads:
@@ -992,7 +997,8 @@ func draw_part(fp: Dictionary, point: Vector2, draft := true, canvas: CanvasItem
 			silk.paint_text(canvas,label,at,Color("edf1e7") if label.layer=="F.SilkS" else Color("95c9ff"))
 	elif layers.References:
 		var caption: String = fp.ref + (" [B]" if fp.layer=="B.Cu" else "") + (" [L]" if fp.locked else "")
-		var label_pos := pt+Vector2(-40,-absf(sin(angle))*extent.x-absf(cos(angle))*extent.y-7)
+		var label_box: Rect2=Transform2D(angle,Vector2.ZERO)*box
+		var label_pos := pt+Vector2(label_box.get_center().x*k-40,label_box.position.y*k-7)
 		if fp.id==selected and movable and tool=="move":
 			label_pos.x+=20
 		canvas.draw_string_outline(get_theme_default_font(),label_pos,caption,HORIZONTAL_ALIGNMENT_CENTER,80,11,3,BACKGROUND)

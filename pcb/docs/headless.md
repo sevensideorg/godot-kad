@@ -12,7 +12,7 @@ export PATH="/path/to/pcb-bin:$PATH"
 export PCB_STATE_DIR="/absolute/persistent/workspace/.pcb-state"
 pcb doctor --json
 pcb new --directory /absolute/persistent/workspace --name Example --json
-pcb inspect --board /absolute/persistent/workspace/Example/Example.kicad_pcb --json
+pcb status /absolute/persistent/workspace/Example/Example.kicad_pcb
 ```
 
 The state directory contains the local broker socket and transaction checkpoints;
@@ -30,6 +30,8 @@ internal DRC/ERC covers supported rules. Full KiCad checks and manufacturing
 export require separately installed KiCad 9; zone refill needs `pcbnew`.
 Missing tools never imply a passed external review. `export --format bom` works
 without KiCad unless full checking is requested with `--drc`.
+Use [concise CLI workflows](cli.md) for exact targets, paged reads and short
+plan/apply reviews with complete reports.
 
 For routine visual review, use `pcb shot BOARD` and open the returned `data.path`.
 It generates a unique temporary PNG and compact JSON containing the revision,

@@ -180,6 +180,12 @@ func TestHeadlessDesign(t *testing.T) {
 	stop()
 	start()
 	verify()
+	if run(nil, "status")["data"].(obj)["dirty"] != false {
+		t.Fatal("unexpected lightweight saved state")
+	}
+	if run(nil, "get", "R1")["data"].(obj)["item"].(obj)["ref"] != "R1" {
+		t.Fatal("headless exact get failed")
+	}
 	for _, view := range []string{"pcb", "schematic"} {
 		for _, ext := range []string{"png", "svg"} {
 			out := filepath.Join(root, view+"."+ext)

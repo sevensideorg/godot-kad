@@ -296,7 +296,10 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 
 ## CLI とスキル
 
-展開先で PowerShell 7 を使用します。例の移動は提案の作成までです。新規の出力先を使用してください。
+CLI本体はPowerShellを必要としません。以下のスクリプト例にはPowerShell 7を使用します。
+通常の編集は `get BOARD REF` → `plan --revision N --brief --output plan.json` → `apply --input plan.json --brief` で行えます。
+状態だけなら `status BOARD`、詳細の分離には `--report NEW.json` を使います。[出力とレビューの仕様](docs/cli.md)。
+例の移動は提案の作成までです。新規の出力先を使用してください。
 
 ```powershell
 .\pcb.exe doctor --json

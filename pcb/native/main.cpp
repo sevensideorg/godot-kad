@@ -1,5 +1,6 @@
 #include "assist.hpp"
 #include "circuit.hpp"
+#include "command_views.hpp"
 #include "guides.hpp"
 #include "netlist.hpp"
 #include "part_checks.hpp"
@@ -313,6 +314,46 @@ struct Session {
 			{ "undo", cursor > 0 ? entries.at(cursor - 1).at("transaction") : Json(nullptr) },
 			{ "redo", cursor < entries.size() ? entries.at(cursor).at("transaction") : Json(nullptr) } };
 	}
+	Json status() const {
+		const auto &base = board->data;
+		auto cursor = state.at("cursor").get<size_t>();
+		const auto &entries = state.at("history");
+		Json counts = { { "footprints", base.at("footprints").size() }, { "pads", 0 }, { "nets", base.at("nets").size() },
+			{ "segments", base.at("segments").size() }, { "vias", base.at("vias").size() }, { "arcs", base.at("preview3D").at("arcs").size() },
+			{ "zones", state.at("pours").size() }, { "mechanical", state.at("mechanical").size() }, { "silk", state.at("silk").size() } };
+		for (const auto &fp : base.at("footprints")) counts["pads"] = counts.at("pads").get<size_t>() + fp.at("pads").size();
+		for (const auto &[id, value] : state.at("copper").items()) {
+			auto original = board->copper.originals.find(id);
+			if (value.is_null() && original != board->copper.originals.end()) {
+				const char *key = original->at("kind") == "via" ? "vias" : "segments";
+				counts[key] = counts.at(key).get<size_t>() - 1;
+			} else if (!value.is_null() && original == board->copper.originals.end()) {
+				const char *key = value.at("kind") == "via" ? "vias" : "segments";
+				counts[key] = counts.at(key).get<size_t>() + 1;
+			}
+		}
+		return { { "boardId", key }, { "dirty", dirty() }, { "counts", counts }, { "stackup", base.at("stackup") },
+			{ "partsEnabled", base.at("partsEnabled") }, { "routingEnabled", base.at("routingEnabled") }, { "units", "nm" },
+			{ "zoneFillRequired", zones::pending(state.at("pours")) },
+			{ "undo", cursor ? entries.at(cursor - 1).at("transaction") : Json(nullptr) },
+			{ "redo", cursor < entries.size() ? entries.at(cursor).at("transaction") : Json(nullptr) } };
+	}
+	Json get(const Json &req) const {
+		string target = req.at("target");
+		Json items = Json::array(); int total = 0;
+		for (const auto &fp : board->data.at("footprints")) {
+			if (fp.at("id") != target && fp.at("ref") != target) continue;
+			++total;
+			if (items.size() < 100) items.push_back(views::footprint(materialize(fp, state.at("placements").at(fp.at("id").get<string>())), req.value("pads", false)));
+		}
+		Json groups = Json::object();
+		if (total == 1) for (const auto &id : items.at(0).at("groups")) {
+			const auto &g=board->data.at("groups").at(id.get<string>());
+			auto out=views::fields(g,{"name","locked","supported","reason"});out["memberCount"]=g.at("members").size();out["membersTruncated"]=g.at("members").size()>20;
+			out["members"]=Json::array();for (const auto &member:g.at("members")) {if(out["members"].size()==20)break;out["members"].push_back(member);}groups[id.get<string>()]=out;
+		}
+		return { { "boardId", key }, { "dirty", dirty() }, { "items", items }, { "total", total }, { "groups", groups } };
+	}
 	Json projected, projected_edges, projected_outline;
 	Json project() {
 		auto data = board->data;
@@ -354,6 +395,7 @@ struct Session {
 		if (req.value("since", -1) == revision() && req.value("dirty", !dirty()) == dirty()) {
 			return { { "unchanged", true } };
 		}
+		if (req.value("brief", false)) return status();
 		auto data = project();
 		data["circuit"] = design::circuit(data);
 		if (req.value("drawing", false)) data["drawing2D"] = geometry::drawing_paths(data);
@@ -866,6 +908,10 @@ struct Session {
 	}
 	Json run(const Json &req) {
 		const string command = req.at("command");
+		if (command == "status" || command == "get") {
+			require(!req.contains("revision") || req.at("revision") == revision(), "stale revision", 4);
+			return command == "status" ? status() : get(req);
+		}
 		if (command == "commitRefill") {
 			return refill(req);
 		}
@@ -896,6 +942,18 @@ struct Session {
 		}
 		if (command == "erc" || command == "schematic") {
 			auto sheet = design::circuit(project());
+			if (command == "schematic" && (req.value("brief", false) || req.contains("filter") || req.contains("sheet") || req.contains("limit"))) {
+				string filter = req.value("filter", ""); int offset = req.value("offset", 0), limit = req.value("limit", 100);
+				require(offset >= 0 && limit > 0 && limit <= 1000, "invalid page", 2);
+				Json items = Json::array(); int total = 0;
+				for (const auto &item : sheet.at("symbols")) {
+					if (req.contains("sheet") && item.at("sheet") != req.at("sheet")) continue;
+					if ((item.at("ref").get<string>() + " " + item.at("id").get<string>() + " " + item.at("value").get<string>()).find(filter) == string::npos) continue;
+					if (total++ >= offset && int(items.size()) < limit) items.push_back(req.value("brief", false) ? views::row(item, "symbols") : item);
+				}
+				auto out = views::page(items,total,offset,limit); out["boardId"] = key; out["dirty"] = dirty(); out["findings"] = sheet.at("findings"); out["sheets"] = sheet.at("sheets");
+				return out;
+			}
 			if (command == "erc") {
 				for (auto key : { "symbols", "project", "definitions", "artwork" }) {
 					sheet.erase(key);
@@ -912,6 +970,24 @@ struct Session {
 				type = "zoneItems";
 			}
 			require(type == "footprints" || type == "nets" || type == "pads" || type == "segments" || type == "vias" || type == "zoneItems" || type == "silk" || type == "mechanical" || type == "arcs", "expected footprints, pads, nets, segments, arcs, vias, zones, mechanical or silk", 2);
+			if (req.value("brief",false) && (type=="footprints" || type=="pads")) {
+				int offset=req.value("offset",0),limit=req.value("limit",100),total=0;string filter=req.value("filter","");Json items=Json::array();
+				require(offset>=0 && limit>0 && limit<=1000,"invalid page",2);
+				for (const auto &source:board->data.at("footprints")) {
+					const auto &pose=state.at("placements").at(source.at("id").get<string>());
+					if (type=="footprints") {
+						auto candidate=views::fields(source,{"id","ref","name","value","package","layer"});candidate["layer"]=pose.at("layer");
+						if (views::matches(candidate,type,filter) && total++>=offset && int(items.size())<limit) items.push_back(views::footprint(materialize(source,pose)));
+					} else {
+						auto fp=materialize(source,pose);
+						for (auto &pad:fp["pads"]) {
+							pad["ref"]=fp.at("ref");pad["footprint"]=fp.at("id");string net=pad.at("net");pad["name"]=board->pours.nets.contains(net) ? board->pours.nets.at(net) : "";
+							if(views::matches(pad,type,filter) && total++>=offset && int(items.size())<limit)items.push_back(views::row(pad,type));
+						}
+					}
+				}
+				auto out=views::page(items,total,offset,limit);out["boardId"]=key;out["dirty"]=dirty();return out;
+			}
 			auto data = project();
 			Json all;
 			if (type == "pads") {
@@ -942,14 +1018,20 @@ struct Session {
 			int total = 0;
 			Json items = Json::array();
 			for (auto &fp : all) {
-				if (((type == "silk" ? fp.value("text", "") + " " + fp.value("kind", "") + " " : "") + fp.value("ref", "") + (type == "pads" ? "." + fp.value("number", "") : "") + " " + fp.value("name", "") + " " + fp.value("value", "") + " " + fp.value("package", "") + " " + fp.value("net", "") + " " + fp.value("layer", "") + " " + fp.at("id").get<string>()).find(filter) == string::npos) {
+				if (!views::matches(fp,type,filter)) {
 					continue;
 				}
 				if (total++ >= offset && int(items.size()) < limit) {
 					items.push_back(fp);
 				}
 			}
-			return { { "total", total }, { "items", items } };
+			if (req.value("brief", false)) {
+				for (auto &item : items) item = views::row(item, type);
+				auto out = views::page(items,total,offset,limit); out["boardId"] = key; out["dirty"] = dirty(); return out;
+			}
+			Json out = { { "total", total }, { "items", items } };
+			if (req.value("viewMeta",false)) {out["boardId"]=key;out["dirty"]=dirty();}
+			return out;
 		}
 		if (command == "plan" || command == "diff") {
 			return evaluate(req.at("plan"));
@@ -1037,7 +1119,18 @@ Json dispatch(const Json &req) {
 			return respond(schematic::read(req.at("source")), 0, "", nullptr);
 		}
 		if (command == "symbols") {
-			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
+			auto data = design::read_library(req.value("source", ""));
+			if (req.value("brief",false) || req.contains("limit")) {
+				int offset=req.value("offset",0), limit=req.value("limit",100), total=0;
+				require(offset>=0 && limit>0 && limit<=1000,"invalid page",2);
+				Json items=Json::array(); string filter=req.value("filter","");
+				for (const auto &[key,model] : data.at("models").items()) {
+					if (key.find(filter)==string::npos) continue;
+					if (total++>=offset && int(items.size())<limit) items.push_back(req.value("brief",false) ? Json{{"key",key},{"prefix",model.at("prefix")},{"pinCount",model.at("pins").size()}} : Json{{"key",key},{"definition",model}});
+				}
+				auto page=views::page(items,total,offset,limit);page["skipped"]=data.value("skipped",Json(0));data=std::move(page);
+			}
+			return respond(data, 0, "", nullptr);
 		}
 		if (command == "previewFootprint" && req.value("checkCopper", false)) {
 			return respond(parts::checked_preview(req), 0, "", nullptr);
@@ -1083,9 +1176,10 @@ Json dispatch(const Json &req) {
 		}
 		if (command == "schema" || command == "doctor") {
 			Json caps = { { "core", "0.0.1.0" }, { "geometry", { { "version", 1 }, { "toleranceNm", "250" }, { "frames", "pad/footprint local; absolute pad angles" } } }, { "footprintCapabilities", { "read", "render", "move", "rotate", "flip", "internalDrc", "kicadDrc", "save" } }, { "footprintGroups", "rigid complete membership; move/rotate/flip/lock/unlock by group UUID" }, { "placementRouting", { "fixed", "repair" } }, { "queryTypes", { "footprints", "pads", "nets", "segments", "arcs", "vias", "zones", "mechanical", "silk" } }, { "copperChecks", "shared profiles, arc tracks, drill obstacles and filled zones; see coverage" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
-				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
+				{ "commands", { "new", "library", "symbols", "inspect", "status", "get", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
 				{ "schematicDocument", 1 }, { "operations", { "setSchematic", "setReference", "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
 			caps["drawing2D"] = { { "version", 1 }, { "toleranceNm", "250" }, { "paths", "tessellated board edges and copper arcs" } };
+			caps["commandViews"] = 1;
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

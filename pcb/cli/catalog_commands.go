@@ -34,6 +34,9 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 		names := map[string][]string{"catalog": {"import", "search", "show", "refresh"}, "sourcing": {"plan", "apply", "check", "suggest", "optimize"}, "part": {"import", "create", "preview", "revise", "show", "install"}}[group]
 		for _, name := range names {
 			cmd := &cobra.Command{Use: name, Args: cobra.NoArgs}
+			if group == "sourcing" && name != "suggest" && name != "optimize" {
+				cmd.Args = cobra.MaximumNArgs(1)
+			}
 			var input, filter, provider, sku, output, service, from string
 			var limit, offset, revision, boards, spares int
 			f := cmd.Flags()
@@ -67,7 +70,6 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 				cmd.MarkFlagRequired("output")
 			}
 			if group == "sourcing" && name != "suggest" && name != "optimize" {
-				cmd.MarkFlagRequired("board")
 				if name == "plan" || name == "apply" {
 					cmd.MarkFlagRequired("revision")
 				}
@@ -77,6 +79,14 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 				cmd.MarkFlagRequired("from")
 			}
 			cmd.RunE = func(cmd *cobra.Command, args []string) error {
+				if group == "sourcing" && name != "suggest" && name != "optimize" {
+					if err := boardArguments(args, board, nil); err != nil {
+						return err
+					}
+					if *board == "" {
+						return errors.New("--board is required")
+					}
+				}
 				if *timeout <= 0 || cmd.Flags().Changed("revision") && revision < 0 {
 					return errors.New("positive timeout and nonnegative revision required")
 				}
@@ -96,11 +106,16 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 							if name == "show" && (provider == "" || sku == "") {
 								return failure(2, "show needs --provider and --sku"), nil
 							}
-							parts, err := catalogItems(ctx, db, filter, provider, sku, limit, offset)
+							brief, _ := cmd.Flags().GetBool("brief")
+							parts, total, err := catalogPage(ctx, db, filter, provider, sku, limit, offset, brief)
 							if name == "show" && len(parts) == 0 && err == nil {
 								return failure(5, "part not found"), nil
 							}
-							return success(obj{"items": parts, "offset": offset, "limit": limit}), err
+							data := obj{"items": parts, "offset": offset, "limit": limit}
+							if brief {
+								data["total"] = total
+							}
+							return success(data), err
 						}
 					}
 					if group == "part" {

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -58,24 +56,43 @@ func execute(ctx context.Context, args []string) int {
 	var board string
 	var timeout time.Duration
 	var result obj
+	outputMode := &commandOutput{}
+	defer outputMode.close()
 	root := &cobra.Command{Use: "pcb", Short: "PCB Studio native design client", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentPreRunE = outputMode.prepare
 	root.SetArgs(args)
 	flags := root.PersistentFlags()
 	flags.BoolVar(&machine, "json", false, "emit JSON")
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "verify", "render", "asset", "resolve", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save", "recover"} {
+	flags.BoolVar(&outputMode.Brief, "brief", false, "emit a concise JSON result")
+	flags.StringVar(&outputMode.Report, "report", "", "write complete JSON to a new report file")
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "status", "get", "erc", "verify", "render", "asset", "resolve", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save", "recover"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
+		if boardCommand(name) {
+			command.Args = cobra.MaximumNArgs(1)
+		}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
 		var view, focus, angle, sheet, asset, profile, supplyDB, service, backend string
 		var imageWidth, imageHeight int
+		var target string
+		var pads bool
 		var boards, spares int
 		var includeDRC, keepExtra, previous bool
 		var revision, limit, offset, layers int
 		f := command.Flags()
 		switch name {
+		case "status", "get":
+			command.Short = "Read lightweight current session state"
+			f.IntVar(&revision, "revision", -1, "require this revision")
+			if name == "get" {
+				command.Use = "get [BOARD] [REFERENCE_OR_UUID]"
+				command.Args = cobra.MaximumNArgs(2)
+				f.StringVar(&target, "target", "", "exact footprint reference or UUID")
+				f.BoolVar(&pads, "pads", false, "include pad details")
+			}
 		case "recover":
 			command.Short = "Recover a checkpoint to a new KiCad board without changing the original"
 			f.StringVar(&output, "output", "", "new .kicad_pcb path")
@@ -100,12 +117,6 @@ func execute(ctx context.Context, args []string) int {
 			} else {
 				command.Short = "Render a read-only snapshot to PNG or SVG"
 				command.Aliases = []string{"shot"}
-				command.Args = func(cmd *cobra.Command, args []string) error {
-					if cmd.CalledAs() == "shot" {
-						return cobra.MaximumNArgs(1)(cmd, args)
-					}
-					return cobra.NoArgs(cmd, args)
-				}
 				command.Example = "  pcb shot design.kicad_pcb\n  pcb shot design.kicad_pcb --view schematic --focus U1"
 				f.StringVar(&backend, "backend", "auto", "auto, software (2D, no Godot) or godot")
 				f.IntVar(&imageWidth, "width", 1440, "image width in pixels (128..4096)")
@@ -130,6 +141,10 @@ func execute(ctx context.Context, args []string) int {
 			command.Short = "Check schematic connections and pin conflicts"
 		case "schematic":
 			command.Short = "Inspect schematic symbols, pins and logical nets"
+			f.StringVar(&filter, "filter", "", "reference, value or UUID substring")
+			f.StringVar(&sheet, "sheet", "", "exact schematic sheet UUID")
+			f.IntVar(&offset, "offset", 0, "first symbol")
+			f.IntVar(&limit, "limit", 100, "page size (brief default 20)")
 		case "new":
 			command.Short = "Create a KiCad 9 project with a blank board"
 			f.StringVar(&projectName, "name", "", "project name and new folder name")
@@ -150,6 +165,7 @@ func execute(ctx context.Context, args []string) int {
 			}
 			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 			if name == "plan" {
+				f.IntVar(&revision, "revision", -1, "expected base revision, optionally supplied in the input JSON")
 				f.StringVar(&output, "output", "", "write an applicable plan to a new file")
 			}
 		case "undo", "redo", "save", "refill":
@@ -177,6 +193,9 @@ func execute(ctx context.Context, args []string) int {
 		case "symbols":
 			command.Short = "List built-in symbols or read resolved multi-unit KiCad symbols"
 			f.StringVar(&input, "input", "", "KiCad .kicad_sym file")
+			f.StringVar(&filter, "filter", "", "symbol name substring")
+			f.IntVar(&offset, "offset", 0, "first symbol")
+			f.IntVar(&limit, "limit", 100, "page size (brief default 20)")
 		case "library":
 			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
 			f.StringVar(&packageName, "package", "", "preview a Library:Footprint")
@@ -191,14 +210,23 @@ func execute(ctx context.Context, args []string) int {
 		}
 		command.RunE = func(cmd *cobra.Command, args []string) error {
 			shot := name == "render" && cmd.CalledAs() == "shot"
+			if boardCommand(name) {
+				var pointer *string
+				if name == "get" {
+					pointer = &target
+				}
+				if err := boardArguments(args, &board, pointer); err != nil {
+					return err
+				}
+			}
+			if outputMode.Brief || name == "status" || name == "get" {
+				machine = true
+			}
+			if outputMode.Brief && !cmd.Flags().Changed("limit") {
+				limit = 20
+			}
 			if shot {
 				machine = true
-				if len(args) == 1 {
-					if board != "" {
-						return errors.New("use a board argument or --board, not both")
-					}
-					board = args[0]
-				}
 			} else if name == "render" && output == "" {
 				return errors.New("--output is required for render")
 			}
@@ -233,6 +261,21 @@ func execute(ctx context.Context, args []string) int {
 				board = resolved
 			}
 			req := obj{"command": name}
+			if name == "query" && outputMode.Brief {
+				req["viewMeta"] = true
+			}
+			if outputMode.Brief && outputMode.report == nil {
+				req["brief"] = true
+			}
+			if name == "get" {
+				req["target"], req["pads"] = target, pads
+			}
+			if (name == "schematic" || name == "symbols") && (outputMode.Brief || cmd.Flags().Changed("filter") || cmd.Flags().Changed("sheet") || cmd.Flags().Changed("limit") || cmd.Flags().Changed("offset")) {
+				req["filter"], req["limit"], req["offset"] = filter, limit, offset
+				if cmd.Flags().Changed("sheet") {
+					req["sheet"] = sheet
+				}
+			}
 			if name == "sync" || name == "symbols" {
 				req["input"], req["directory"] = input, directory
 				if keepExtra {
@@ -244,43 +287,12 @@ func execute(ctx context.Context, args []string) int {
 					return err
 				}
 				if name == "plan" {
-					var id [16]byte
-					if _, err = rand.Read(id[:]); err != nil {
-						return err
+					var expected any
+					if revision >= 0 {
+						expected = revision
 					}
-					val["transaction"] = hex.EncodeToString(id[:])
-					// Persist the generated IDs in the plan, so diff, retries and undo use the same objects.
-					ops, _ := val["operations"].([]any)
-					var catalogIndex catalog
-					for _, entry := range ops {
-						op, _ := entry.(obj)
-						switch op["op"] {
-						case "setSheet", "addTrack", "addVia", "addZone", "setOutline", "addHole", "addSilk", "addCutout", "addFootprint", "duplicateFootprint", "replaceFootprint":
-						default:
-							continue
-						}
-						if (op["op"] == "addFootprint" || op["op"] == "replaceFootprint") && op["module"] == nil {
-							if catalogIndex == nil {
-								catalogIndex, err = scanLibrary(directory)
-								if err != nil {
-									return err
-								}
-							}
-							key, _ := op["package"].(string)
-							op["module"], err = catalogIndex.module(key)
-							if err != nil {
-								return err
-							}
-						}
-						if _, exists := op["id"]; !exists && op["op"] != "replaceFootprint" {
-							if _, err := rand.Read(id[:]); err != nil {
-								return err
-							}
-							id[6] = (id[6] & 15) | 64
-							id[8] = (id[8] & 63) | 128
-							h := hex.EncodeToString(id[:])
-							op["id"] = h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-						}
+					if err = preparePlan(val, expected, directory); err != nil {
+						return err
 					}
 				}
 				req["plan"] = val
@@ -366,6 +378,28 @@ func execute(ctx context.Context, args []string) int {
 			} else {
 				result, err = call(ctx, board, req)
 			}
+			if name == "get" && err == nil && result["ok"] == true {
+				data := result["data"].(obj)
+				if data["total"] != float64(1) {
+					bad := failure(2, "get requires exactly one reference or UUID")
+					candidates := []obj{}
+					for _, item := range renderList(data["items"]) {
+						candidates = append(candidates, pick(item, "id", "ref", "position", "layer", "locked"))
+					}
+					bad["revision"], bad["data"] = result["revision"], obj{"boardId": data["boardId"], "total": data["total"], "candidates": candidates}
+					result = bad
+				} else {
+					data["item"] = data["items"].([]any)[0]
+					delete(data, "items")
+					delete(data, "total")
+				}
+			}
+			if name == "apply" && outputMode.Brief && err == nil && result["ok"] == true {
+				if plan, ok := req["plan"].(obj); ok {
+					data := result["data"].(obj)
+					data["transaction"], data["boardId"] = plan["transaction"], plan["boardId"]
+				}
+			}
 			if err != nil {
 				switch ctx.Err() {
 				case context.Canceled:
@@ -399,16 +433,7 @@ func execute(ctx context.Context, args []string) int {
 					data["zonePython"] = zonePython()
 				}
 				if (name == "plan" || name == "sync") && output != "" && result["data"].(obj)["plan"] != nil {
-					f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-					if err != nil {
-						return err
-					}
-					err = json.NewEncoder(f).Encode(result["data"].(obj)["plan"])
-					closeErr := f.Close()
-					if err != nil {
-						return err
-					}
-					return closeErr
+					return writeNewJSON(output, result["data"].(obj)["plan"])
 				}
 			}
 			return nil
@@ -419,10 +444,18 @@ func execute(ctx context.Context, args []string) int {
 	root.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return serve() }})
 	root.AddCommand(&cobra.Command{Use: "bridge", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return bridge(board) }})
 	if err := root.ExecuteContext(ctx); err != nil {
-		result = failure(2, err.Error())
+		code := 2
+		if outputMode.failureCode != 0 {
+			code = outputMode.failureCode
+		}
+		result = failure(code, err.Error())
 	}
 	if result == nil {
 		return 0
+	}
+	result = outputMode.finish(result)
+	if outputMode.Brief {
+		machine = true
 	}
 	code := codeOf(result)
 	for _, a := range args {

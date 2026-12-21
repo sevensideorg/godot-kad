@@ -151,7 +151,13 @@ func symbolLibrary(ctx context.Context, req obj) (obj, error) {
 			return failure(2, err.Error()), nil
 		}
 	}
-	return call(ctx, "", obj{"command": "symbols", "source": source})
+	query := obj{"command": "symbols", "source": source}
+	for _, key := range []string{"brief", "filter", "limit", "offset"} {
+		if value, ok := req[key]; ok {
+			query[key] = value
+		}
+	}
+	return call(ctx, "", query)
 }
 
 func library(ctx context.Context, req obj) (obj, error) {

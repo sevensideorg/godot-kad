@@ -297,30 +297,47 @@ func importCatalog(ctx context.Context, path, input string) (obj, error) {
 	return success(obj{"imported": len(parts), "database": path}), nil
 }
 func catalogItems(ctx context.Context, path, filter, provider, sku string, limit, offset int) ([]catalogPart, error) {
+	items, _, err := catalogPage(ctx, path, filter, provider, sku, limit, offset, false)
+	return items, err
+}
+func catalogPage(ctx context.Context, path, filter, provider, sku string, limit, offset int, count bool) ([]catalogPart, int, error) {
 	if limit < 1 || limit > 500 || offset < 0 {
-		return nil, errors.New("limit 1–500 and nonnegative offset required")
+		return nil, 0, errors.New("limit 1–500 and nonnegative offset required")
 	}
 	db, err := openCatalog(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, `SELECT payload FROM parts WHERE (?='' OR provider=?) AND (?='' OR sku=?) AND (?='' OR instr(lower(manufacturer||' '||mpn||' '||sku||' '||package),lower(?))>0) ORDER BY provider,sku LIMIT ? OFFSET ?`, provider, provider, sku, sku, filter, filter, limit, offset)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	predicate := ` WHERE (?='' OR provider=?) AND (?='' OR sku=?) AND (?='' OR instr(lower(manufacturer||' '||mpn||' '||sku||' '||package),lower(?))>0)`
+	args := []any{provider, provider, sku, sku, filter, filter}
+	total := 0
+	if count {
+		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM parts"+predicate, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT payload FROM parts"+predicate+" ORDER BY provider,sku LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []catalogPart{}
 	for rows.Next() {
 		var b string
 		if err = rows.Scan(&b); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var p catalogPart
 		if err = json.Unmarshal([]byte(b), &p); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		items = append(items, p)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }

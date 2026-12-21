@@ -1,6 +1,6 @@
 # Manual routing
 
-Inspect the board before each plan. Require routingEnabled and confirm both the active layer and the intended net by name. Read nets, padCenters, segments and vias from inspect. Coordinates in those results are board-space decimal strings in nm. Use the current nonzero net ID string. Numbers can change when another editor saves the board.
+Reuse an observed revision; use status for routingEnabled and the layer stack. Query the needed nets, pads and copper, and request inspect for net rules or geometry not already available. Confirm the active layer and intended net by name. Coordinates are decimal strings in nm; pad local coordinates need the footprint pose. Use current nonzero net IDs. Refresh affected state after a revision conflict.
 
 | Operation | Fields |
 | --- | --- |

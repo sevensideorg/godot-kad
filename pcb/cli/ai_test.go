@@ -44,8 +44,8 @@ func TestSnapshotRenderer(t *testing.T) {
 	dir := filepath.Dir(board)
 	for _, view := range []string{"pcb", "schematic", "3d", "part"} {
 		out := filepath.Join(dir, view+".png")
-		r := run(0, nil, "render", "--view", view, "--focus", "U1", "--revision", "0", "--output", out)["data"].(obj)
-		if r["renderer"] != "godot-snapshot/1" || r["width"].(float64) < 100 || r["height"].(float64) < 100 {
+		r := run(0, nil, "render", "--backend", "godot", "--view", view, "--focus", "U1", "--revision", "0", "--output", out)["data"].(obj)
+		if r["renderer"] != "godot-snapshot/1" || r["width"] != float64(1440) || r["height"] != float64(900) {
 			t.Fatal("wrong snapshot host", r)
 		}
 		if view == "schematic" && r["schematic"].(obj)["minPinFontPx"].(float64) < 8 {

@@ -12,6 +12,8 @@ Third-party materials retain their own terms.
 | Godot editor icons in `desktop/icons`, including renamed/adapted icons | Godot contributors, MIT; `LICENSE.txt` |
 | PCB Studio code, Skills, documentation, synthetic fixtures and procedural models | MIT; `LICENSE.txt`; exceptions below |
 | Go 1.24.5 runtime | BSD-3-Clause; `go.txt` |
+| Software renderer and text/vector support | golang.org/x/image v0.25.0 and x/text v0.23.0, BSD-3-Clause; `modules.json` |
+| Embedded 2D text outlines | Inter: Copyright 2016 The Inter Project Authors, SIL OFL-1.1 (`font-Inter.txt`); Droid Sans Japanese: digitized data copyright Google Corporation 2009, Apache-2.0 (`font-DroidSans.txt`) |
 | CLI dependencies, including transitive modules | Exact module/version-to-notice mapping in `modules.json` |
 | nlohmann/json 3.11.3 | Niels Lohmann (2013–2023 header attribution; upstream license says 2013–2022), MIT; `nlohmann-json.txt` |
 | Clipper2 source from this checkout | Copyright Angus Johnson 2010–2025, BSL-1.0; `Clipper2-LICENSE.txt` |
@@ -22,6 +24,7 @@ Third-party materials retain their own terms.
 
 The 2026-12 audit matched the published Windows x64 CLI's 14 linked Go modules
 against these notices. `github.com/google/uuid` is also recorded for other targets.
+The software-renderer Linux x64 build's 13 linked Go modules also pass the notice guard.
 Go-isatty and go-strftime use MIT; Cobra and mousetrap use Apache-2.0; other
 modules retain their accompanying BSD/MIT notices. Modernc libc and memory retain
 embedded Go/mmap/netdb notices; modernc SQLite includes both its BSD notice and

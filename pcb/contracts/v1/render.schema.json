@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio render result data (revision is in the result envelope)",
+  "type": "object",
+  "required": ["path","width","height","view","focus","dirty","backend","renderer","format","warnings"],
+  "properties": {
+    "path": {"type":"string"},
+    "width": {"type":"integer","minimum":128,"maximum":4096},
+    "height": {"type":"integer","minimum":128,"maximum":4096},
+    "view": {"enum":["pcb","schematic","3d","part"]},
+    "focus": {"type":"string"},
+    "dirty": {"type":"boolean"},
+    "backend": {"enum":["software","godot"]},
+    "renderer": {"enum":["software/1","godot-snapshot/1"]},
+    "format": {"enum":["png","svg"]},
+    "warnings": {"type":"array","items":{"type":"string"}},
+    "missingGlyphs": {"type":"array","items":{"type":"string"}},
+    "smallLabelsOmitted": {"type":"integer","minimum":0},
+    "originPx": {"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},
+    "pixelsPerMm": {"type":"number","exclusiveMinimum":0},
+    "geometry": {"type":"object","required":["version","toleranceNm","incomplete"]},
+    "targets": {"type":"array"},
+    "textOverlaps": {"type":"array"}
+  },
+  "allOf": [
+    {"if":{"properties":{"backend":{"const":"software"}}},"then":{"required":["geometry","targets","originPx","pixelsPerMm","missingGlyphs","smallLabelsOmitted"],"properties":{"view":{"enum":["pcb","schematic"]},"renderer":{"const":"software/1"}}}},
+    {"if":{"properties":{"backend":{"const":"godot"}}},"then":{"properties":{"format":{"const":"png"},"renderer":{"const":"godot-snapshot/1"}}}}
+  ]
+}

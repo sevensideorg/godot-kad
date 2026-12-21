@@ -180,6 +180,18 @@ func TestHeadlessDesign(t *testing.T) {
 	stop()
 	start()
 	verify()
+	for _, view := range []string{"pcb", "schematic"} {
+		for _, ext := range []string{"png", "svg"} {
+			out := filepath.Join(root, view+"."+ext)
+			meta := run(nil, "render", "--view", view, "--output", out, "--revision", strconv.Itoa(rev))["data"].(obj)
+			if meta["backend"] != "software" {
+				t.Fatal("cloud render used external backend", meta)
+			}
+			if ext == "png" {
+				readRenderPNG(t, out)
+			}
+		}
+	}
 	if run(nil, "inspect")["data"].(obj)["dirty"] != false {
 		t.Fatal("saved state lost")
 	}

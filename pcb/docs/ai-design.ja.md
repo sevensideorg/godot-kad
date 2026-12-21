@@ -35,7 +35,7 @@
 
 ## D3　CLI から設計画像を取得する
 
-`pcb inspect` で得た版を指定し、出力先には新しい PNG のパスを使う。
+`pcb inspect` で得た版を指定し、出力先には新しい PNG（2DはSVGも可）のパスを使う。
 
 ```sh
 pcb render --board demo.kicad_pcb --revision 12 --view schematic --output sheet.png --json
@@ -43,11 +43,11 @@ pcb render --board demo.kicad_pcb --revision 12 --view pcb --focus U1 --output u
 pcb render --board demo.kicad_pcb --revision 12 --view 3d --focus J1 --angle iso --output j1.png --json
 ```
 
-- Go が未保存分を含む指定版を読み取り専用で固定し、描画時だけ Godot の専用ワーカーに渡す。既存の回路図、2D、3D 描画を共用する。デスクトップ全体の撮影、クリック、設定・選択状態の変更は行わない。通常の CLI 操作は Godot 不要のままにする。
-- 応答は既存の JSON 形式。PNG のパス、revision、視点、画像サイズ、表示対象 UUID、近似モデルと警告を返す。2D は画素から設計座標への変換、3D はカメラ情報を添える。参照名が曖昧なら候補を返す。
-- AI は画像で気付いた箇所を ID と座標で再照会する。画像上のずれを直接パッド移動量にしない。版不一致は再取得する。描画ドライバーがない環境は画像未取得を明示し、数値検査を継続する。
+- Go が未保存分を含む指定版を読み取り専用で固定する。2DはGoでCPU描画し、3D/部品や明示した`--backend godot`だけ専用ワーカーへ渡す。Editorのクリックや選択状態の変更は不要。[Cloud構成と描画要件](headless.md)。
+- 応答は既存の JSON 形式。画像のパス、revision、視点、画像サイズ、表示対象 UUID、近似モデルと警告を返す。2D は画素から設計座標への変換、3D はカメラ情報を添える。参照名が曖昧なら候補を返す。
+- AI は画像で気付いた箇所を ID と座標で再照会する。画像上のずれを直接パッド移動量にしない。版不一致は再取得する。画像を取得できない場合は視覚確認未実施を明示し、数値検査を継続する。
 
-`targets` は画面内に中心がある部品を100件まで返す。3D では隠れた部品も含む。回路図の `textOverlaps` は表示中の参照名・部品値の矩形が交差した候補を100組まで返す。2D 座標は左上原点で、`(px - originPx) / pixelsPerMm` が mm 座標。3D は読み込んだモデルと簡易形状を併用する。STEP 干渉検査は `pcb models` で行う。版の競合は終了コード4。描画環境がない場合は3。Linux CI では Xvfb を使える。
+`targets` は画面内に中心がある部品を100件まで返す。3D では隠れた部品も含む。回路図の `textOverlaps` は表示文字の矩形が交差した候補を100組まで返す。2D 座標は左上原点で、`(px - originPx) / pixelsPerMm` が mm 座標。3D は読み込んだモデルと簡易形状を併用する。STEP 干渉検査は `pcb models` で行う。版の競合は終了コード4。Godot描画環境がない場合は3。GodotのLinux検証にはXvfbを使える。
 
 ## D4　部品を探し、既存資産を使う
 

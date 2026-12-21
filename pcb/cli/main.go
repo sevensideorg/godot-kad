@@ -68,7 +68,8 @@ func execute(ctx context.Context, args []string) int {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
-		var view, focus, angle, sheet, asset, profile, supplyDB, service string
+		var view, focus, angle, sheet, asset, profile, supplyDB, service, backend string
+		var imageWidth, imageHeight int
 		var boards, spares int
 		var includeDRC, keepExtra, previous bool
 		var revision, limit, offset, layers int
@@ -96,13 +97,16 @@ func execute(ctx context.Context, args []string) int {
 				f.StringVar(&supplyDB, "db", catalogPath(), "catalogue for revision-bound rating verification")
 				command.MarkFlagRequired("input")
 			} else {
-				command.Short = "Render a read-only session snapshot to PNG"
+				command.Short = "Render a read-only snapshot to PNG or SVG"
+				f.StringVar(&backend, "backend", "auto", "auto, software (2D, no Godot) or godot")
+				f.IntVar(&imageWidth, "width", 1440, "image width in pixels (128..4096)")
+				f.IntVar(&imageHeight, "height", 900, "image height in pixels (128..4096)")
 				f.StringVar(&view, "view", "pcb", "pcb, schematic, 3d or part")
 				f.StringVar(&asset, "asset", "", "part.json to preview in part view")
 				f.StringVar(&focus, "focus", "", "exact component reference or UUID")
 				f.StringVar(&sheet, "sheet", "", "schematic sheet UUID (default root or focused symbol's sheet)")
 				f.StringVar(&angle, "angle", "", "3d view: iso, top, bottom, front, back, left, right")
-				f.StringVar(&output, "output", "", "new .png path")
+				f.StringVar(&output, "output", "", "new .png or .svg path")
 				command.MarkFlagRequired("output")
 			}
 		case "models", "plots":
@@ -294,7 +298,7 @@ func execute(ctx context.Context, args []string) int {
 				}
 				result, err = verifyBoard(ctx, board, req["revision"], intent, supplyDB)
 			} else if name == "render" {
-				result, err = render(ctx, board, req["revision"], view, focus, angle, sheet, output, asset)
+				result, err = render(ctx, board, req["revision"], view, focus, angle, sheet, output, asset, backend, imageWidth, imageHeight)
 			} else if name == "symbols" {
 				result, err = symbolLibrary(ctx, req)
 			} else if name == "library" {
@@ -349,7 +353,7 @@ func execute(ctx context.Context, args []string) int {
 					data := result["data"].(obj)
 					_, _, issue := renderer()
 					data["rendererFound"] = issue == nil
-					data["rendering"] = obj{"host": "snapshot", "requiresDisplay": true, "requiresGodot": true, "software2D": false}
+					data["rendering"] = obj{"default2D": "software", "software2D": data["drawing2D"] != nil, "formats": []string{"png", "svg"}, "requiresDisplay": false, "requiresGodot": false, "godot": obj{"requiresDisplay": true, "views": renderViews, "formats": []string{"png"}}}
 					data["stateDirectory"], _ = stateDir()
 					info := probeKiCad(ctx)
 					info["exports"] = probeExports(ctx, info)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"os/exec"
@@ -42,9 +43,22 @@ func renderer() (string, []string, error) {
 	return path, []string{"--path", project}, err
 }
 
-func render(ctx context.Context, board string, revision any, view, focus, angle, sheet, output, asset string) (obj, error) {
-	if !strings.EqualFold(filepath.Ext(output), ".png") || !slices.Contains(renderViews, view) {
-		return failure(2, "expected pcb, schematic, part or 3d and a new .png output"), nil
+func render(ctx context.Context, board string, revision any, view, focus, angle, sheet, output, asset, backend string, width, height int) (obj, error) {
+	ext := strings.ToLower(filepath.Ext(output))
+	if !slices.Contains([]string{"auto", "software", "godot"}, backend) || !slices.Contains(renderViews, view) || !slices.Contains([]string{".png", ".svg"}, ext) {
+		return failure(2, "expected supported view, backend auto/software/godot and a new .png/.svg output"), nil
+	}
+	if width < 128 || height < 128 || width > 4096 || height > 4096 {
+		return failure(2, "image dimensions must be 128..4096 pixels"), nil
+	}
+	if backend == "auto" {
+		backend = "godot"
+		if view == "pcb" || view == "schematic" {
+			backend = "software"
+		}
+	}
+	if backend == "software" && view != "pcb" && view != "schematic" || backend == "godot" && ext != ".png" {
+		return failure(2, "software supports PCB/schematic PNG/SVG; Godot supports PNG"), nil
 	}
 	spatial := view == "3d" || view == "part"
 	if asset != "" && view != "part" || view == "part" && ((board != "") != (focus != "")) || board == "" && revision != nil {
@@ -65,7 +79,7 @@ func render(ctx context.Context, board string, revision any, view, focus, angle,
 	}
 	result := obj{"apiVersion": "1", "revision": nil, "ok": true, "errors": []obj{}, "data": obj{"dirty": false, "footprints": []any{}}}
 	if board != "" {
-		result, err = readRevision(ctx, board, obj{"command": "inspect"}, revision)
+		result, err = readRevision(ctx, board, obj{"command": "inspect", "drawing": backend == "software"}, revision)
 		if err != nil || result["ok"] != true {
 			return result, err
 		}
@@ -104,7 +118,7 @@ func render(ctx context.Context, board string, revision any, view, focus, angle,
 	}
 	defer os.RemoveAll(tmp)
 	delete(data, "history")
-	job := obj{"board": data, "revision": result["revision"], "view": view, "focus": focus, "angle": angle, "sheet": sheet}
+	job := obj{"board": data, "revision": result["revision"], "view": view, "focus": focus, "angle": angle, "sheet": sheet, "width": width, "height": height}
 	if spatial {
 		if view == "part" {
 			if selected == nil {
@@ -145,33 +159,63 @@ func render(ctx context.Context, board string, revision any, view, focus, angle,
 			job["counts"], job["warnings"] = report["counts"], report["warnings"]
 		}
 	}
-	meta, err := renderWorker(ctx, tmp, job)
+	var meta obj
+	file := filepath.Join(tmp, "image"+ext)
+	if backend == "software" {
+		var scene *softwareScene
+		scene, meta, err = softwareRenderScene(ctx, job, width, height)
+		if err == nil {
+			var out *os.File
+			out, err = os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err == nil {
+				if ext == ".png" {
+					err = scene.canvas.PNG(ctx, out)
+				} else {
+					err = scene.canvas.SVG(ctx, out)
+				}
+				closeErr := out.Close()
+				if err == nil {
+					err = closeErr
+				}
+			}
+		}
+	} else {
+		meta, err = renderWorker(ctx, tmp, job)
+		file = filepath.Join(tmp, "image.png")
+	}
 	if err != nil {
 		return nil, err
 	}
 	if msg, ok := meta["error"].(string); ok {
 		return failure(5, msg), nil
 	}
-	file := filepath.Join(tmp, "image.png")
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := png.DecodeConfig(f)
-	f.Close()
-	if err != nil {
-		return nil, err
+	cfg := image.Config{Width: width, Height: height}
+	if ext == ".png" {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		cfg, err = png.DecodeConfig(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if board != "" {
 		if latest, err := checkRevision(ctx, board, result); err != nil || latest != nil {
 			return latest, err
 		}
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err = publishDir(file, path); err != nil {
 		return nil, err
 	}
 	meta["path"], meta["width"], meta["height"] = path, cfg.Width, cfg.Height
 	meta["view"], meta["focus"], meta["dirty"] = view, focus, data["dirty"]
+	meta["backend"] = backend
+	meta["format"] = ext[1:]
 	result["data"] = meta
 	return result, nil
 }
@@ -190,7 +234,7 @@ func renderWorker(ctx context.Context, tmp string, job obj) (obj, error) {
 		return nil, err
 	}
 	logPath := filepath.Join(tmp, "worker.log")
-	args = append(args, "--audio-driver", "Dummy", "--position", "-32000,-32000", "--log-file", logPath, "--", "--pcb-render", tmp)
+	args = append(args, "--audio-driver", "Dummy", "--resolution", fmt.Sprintf("%vx%v", job["width"], job["height"]), "--position", "-32000,-32000", "--log-file", logPath, "--", "--pcb-render", tmp)
 	cmd := workerCommand(ctx, exe, args...)
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {

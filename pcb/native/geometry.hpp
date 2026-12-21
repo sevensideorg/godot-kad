@@ -163,6 +163,26 @@ inline Json bounds(const Json &elements) {
 	return std::isfinite(lo.x) ? Json::array({ pair(lo), pair(hi) }) : Json(nullptr);
 }
 
+// Canonical display paths for non-Godot consumers; reuse the core tessellator.
+inline Json drawing_paths(const Json &data) {
+	Json result = { { "version", 1 }, { "toleranceNm", "250" }, { "edges", Json::array() }, { "arcs", Json::array() } };
+	auto pts = [](const Json &pairs) { std::vector<Point> out; for (auto &p : pairs) out.push_back({ std::stod(p[0].get<string>()), std::stod(p[1].get<string>()) }); return out; };
+	for (auto &edge : data.at("preview3D").at("edges")) {
+		auto p = pts(edge.at("points")); auto kind = edge.at("kind").get<string>();
+		bool closed = kind == "gr_rect" || kind == "gr_circle" || kind == "gr_poly";
+		if (kind == "gr_rect" && p.size() == 2) p = { p[0], { p[1].x, p[0].y }, p[1], { p[0].x, p[1].y } };
+		else if (kind == "gr_circle" && p.size() == 2) { double r = (p[1]-p[0]).length(); p = rounded({r*2,r*2},r,p[0]); }
+		else if (kind == "gr_arc" && p.size() == 3) p = arc(p[0],p[1],p[2]);
+		result["edges"].push_back({ { "points", path(p) }, { "closed", closed } });
+	}
+	for (auto item : data.at("preview3D").at("arcs")) {
+		auto p = pts(item.at("points"));
+		if (p.size() == 3) item["points"] = path(arc(p[0],p[1],p[2]));
+		result["arcs"].push_back(item);
+	}
+	return result;
+}
+
 inline void footprint_edges(Json &data) {
 	for (auto &fp : data.at("footprints")) {
 		for (auto &issue : fp.at("geometryIssues")) {

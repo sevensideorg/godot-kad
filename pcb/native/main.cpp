@@ -356,6 +356,7 @@ struct Session {
 		}
 		auto data = project();
 		data["circuit"] = design::circuit(data);
+		if (req.value("drawing", false)) data["drawing2D"] = geometry::drawing_paths(data);
 		data["symbolLibrary"] = design::catalog(state.at("design"));
 		data["netUsage"] = netlist::usage(*board, data);
 		data["padCenters"] = routing::anchors(data.at("footprints"));
@@ -1084,6 +1085,7 @@ Json dispatch(const Json &req) {
 			Json caps = { { "core", "0.0.1.0" }, { "geometry", { { "version", 1 }, { "toleranceNm", "250" }, { "frames", "pad/footprint local; absolute pad angles" } } }, { "footprintCapabilities", { "read", "render", "move", "rotate", "flip", "internalDrc", "kicadDrc", "save" } }, { "footprintGroups", "rigid complete membership; move/rotate/flip/lock/unlock by group UUID" }, { "placementRouting", { "fixed", "repair" } }, { "queryTypes", { "footprints", "pads", "nets", "segments", "arcs", "vias", "zones", "mechanical", "silk" } }, { "copperChecks", "shared profiles, arc tracks, drill obstacles and filled zones; see coverage" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
 				{ "schematicDocument", 1 }, { "operations", { "setSchematic", "setReference", "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
+			caps["drawing2D"] = { { "version", 1 }, { "toleranceNm", "250" }, { "paths", "tessellated board edges and copper arcs" } };
 			return respond(caps, 0, "", nullptr);
 		}
 		string key = req.at("session");

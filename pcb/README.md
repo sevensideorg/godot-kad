@@ -338,7 +338,7 @@ $rev = (.\pcb.exe inspect --board $board --json | ConvertFrom-Json).revision
 
 `verify` は指定ネットの全端子・部品値・未使用端子と、割り当て済みカタログの定格を照合します（[intent](contracts/v1/intent.schema.json)）。定格の不明・期限切れは `unverified` に残ります。不一致でも検査が完了すると終了コードは 0 です。`data.matches`、`findings`、`ercFindings` を確認してください。配線の検査には `drc` を使います。
 
-`render` は未保存の適用済み変更も含め、既存のファイルを上書きしません。配布版では同梱プレイヤー、ソース版では Godot 4.8（`PCB_GODOT` または PATH）と描画環境が必要です。[出力と制約](docs/ai-design.ja.md)・[JSON 仕様](contracts/v1/)
+`render` は未保存の適用済み変更も含め、既存のファイルを上書きしません。2DのPNG/SVGはGodot・GPUなしで出力できます。3D/部品と`--backend godot`は同梱プレイヤー、またはGodot 4.8と描画環境が必要です。[構成と要件](docs/headless.md)・[出力と制約](docs/ai-design.ja.md)・[JSON 仕様](contracts/v1/)
 
 ### 部品を照合・作成する
 

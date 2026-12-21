@@ -1,4 +1,6 @@
 {
+  "golang.org/x/image@v0.25.0": ["golang.org_x_image@v0.25.0-LICENSE.txt"],
+  "golang.org/x/text@v0.23.0": ["golang.org_x_text@v0.23.0-LICENSE.txt"],
   "github.com/Microsoft/go-winio@v0.6.2": ["go-winio@v0.6.2.txt"],
   "github.com/dustin/go-humanize@v1.0.1": ["github.com_dustin_go-humanize@v1.0.1-LICENSE.txt"],
   "github.com/google/uuid@v1.6.0": ["github.com_google_uuid@v1.6.0-LICENSE.txt"],

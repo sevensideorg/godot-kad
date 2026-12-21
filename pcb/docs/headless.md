@@ -3,7 +3,8 @@
 On Linux x64, place matching `pcb` and `pcb-core` executables in one directory.
 No Godot, display server, Python, KiCad, AI client or PCB account is required for
 project creation, supported part authoring, placement/routing, internal checks,
-save/recovery or BOM-only export. The C++ binary still needs its OS runtime libraries.
+save/recovery, BOM-only export or 2D PNG/SVG output. Fonts are embedded in the CLI;
+system font installation is unnecessary. The C++ binary still needs its OS runtime libraries.
 Use `scripts/build.ps1 -Target linux -Architecture x64 -NativeOnly` to build them.
 
 ```sh
@@ -30,15 +31,27 @@ export require separately installed KiCad 9; zone refill needs `pcbnew`.
 Missing tools never imply a passed external review. `export --format bom` works
 without KiCad unless full checking is requested with `--drc`.
 
-`pcb render` is optional. The source build uses Godot 4.8 with the desktop project;
-the packaged player uses the same snapshot entry point. Only immutable JSON enters
-the renderer, not the editable board path or broker connection. It constructs only
-the requested view and shared painters, with no Editor docks/dialogs/settings.
-The CLI checks the revision again before publishing the image.
+`pcb render --view pcb --output board.png --board BOARD --revision N` uses the
+software backend by default. Both `pcb` and `schematic` support PNG and SVG;
+`--focus UUID` and `--sheet UUID` select detail, and `--width`/`--height` set
+128..4096 pixel dimensions. The same immutable scene drives both formats, including
+embedded text outlines. Read geometry/text warnings; small board labels may be
+omitted at overview scale. Unsupported characters are explicitly reported.
+The result data contract is [render.schema.json](../contracts/v1/render.schema.json).
+Software schematics use named terminal labels for generated circuits and preserved
+wire artwork for imports; text placement can differ from the desktop editor.
 
-PNG generation currently needs a graphics/display driver, including Xvfb and Mesa
-on Linux. `doctor.rendering.requiresDisplay` is true; `rendererFound` indicates a
-player was found, not that a graphics driver was tested. GPU-free software 2D
-output is a later stage. Hosted environments that prohibit process execution,
-local sockets or required runtime libraries are not yet qualified. Automated
+```sh
+pcb render --board BOARD --view pcb --output board.png --json
+pcb render --board BOARD --view schematic --focus U1 --output u1.svg --json
+```
+
+`--backend godot` uses the snapshot player for PNG. 3D/part views select it
+automatically and still need Godot plus a display driver (Xvfb/Mesa on Linux).
+Only immutable JSON enters that player; no editable board path or connection is
+passed. The CLI checks revisions again before publishing any backend's image.
+`doctor.rendering` distinguishes software and Godot requirements; `rendererFound`
+describes the optional Godot player, not the software backend or a driver test.
+Hosted environments that prohibit process execution, local sockets or required
+runtime libraries are not yet qualified. Automated
 Linux tests establish CLI-only operation, not a Codex/Claude service certification.

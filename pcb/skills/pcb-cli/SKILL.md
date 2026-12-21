@@ -5,7 +5,7 @@ description: Coordinate a PCB Studio task spanning several design stages. For a 
 
 Use the local `pcb` CLI with JSON. Match `pcb version` to the bundle. Check `pcb schema` for capabilities and `pcb doctor` for dependencies. Open only the stages needed.
 
-Cloud sessions need only matching `pcb` and `pcb-core` binaries for design and internal checks. Set `PCB_STATE_DIR` to an absolute directory in the persistent workspace for session checkpoints; keep it across commands. GUI and AI-service login are not required. See [headless setup](../../docs/headless.md) for optional rendering and full checks.
+Cloud sessions need only matching `pcb` and `pcb-core` binaries for design, internal checks and 2D PNG/SVG output. Set `PCB_STATE_DIR` to an absolute directory in the persistent workspace for session checkpoints; keep it across commands. GUI and AI-service login are not required. See [headless setup](../../docs/headless.md) for optional 3D rendering and full checks.
 
 - [Circuit](../pcb-circuit/SKILL.md) defines intent. [Schematic](../pcb-schematic/SKILL.md) implements it.
 - [Search](../pcb-part-search/SKILL.md) supplier offers and [import](../pcb-part-import/SKILL.md) authorized CAD files.

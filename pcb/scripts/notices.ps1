@@ -8,7 +8,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $modules = Get-Content -Raw -LiteralPath "$Notices/modules.json" | ConvertFrom-Json -AsHashtable
 $required = @('LICENSE.txt','COPYRIGHT.txt','AUTHORS.md','README.md','go.txt',
     'nlohmann-json.txt','Clipper2-LICENSE.txt','llvm-mingw.txt','mingw-w64.txt','gcc-runtime.txt',
-    'nsis.txt','kicad-library.txt','CC0-1.0.txt') + @($modules.Values | ForEach-Object { $_ })
+    'nsis.txt','kicad-library.txt','CC0-1.0.txt','font-Inter.txt','font-DroidSans.txt') + @($modules.Values | ForEach-Object { $_ })
 foreach ($name in $required | Select-Object -Unique) {
     $path = Join-Path $Notices $name
     if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {

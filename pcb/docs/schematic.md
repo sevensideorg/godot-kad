@@ -33,9 +33,9 @@ Edit wiring or hierarchy in the source schematic, then Sync. Imported wiring is 
 
 Every schematic export is re-read by KiCad and checked against numbered terminals, values and packages before publication. Multiple units contribute one BOM item. `--drc` also includes KiCad ERC; internal ERC remains a basic electrical check, not a substitute for KiCad ERC or design review.
 
-Use `pcb render --view schematic --sheet SHEET_UUID --board BOARD --output NEW.png --json`. For a multi-unit reference, choose an instance UUID from `symbols` instead of an ambiguous reference. Image metadata identifies both the unit and its physical footprint. Native rendering needs a graphics-capable Godot runtime, without a desktop automation session.
+Use `pcb render --view schematic --sheet SHEET_UUID --board BOARD --output NEW.png --json`. For a multi-unit reference, choose an instance UUID from `symbols` instead of an ambiguous reference. Image metadata identifies both the unit and its physical footprint. PNG/SVG use software rendering by default, without Godot, GPU or a display; see [headless setup](headless.md).
 
-Generated circuits keep readable direct wires where routes are unambiguous; routes crossing another net, symbol or label use named terminal labels instead. Imported source wiring is drawn unchanged. Stacked identical pins share one label with their terminal numbers. Symbol bounds and pin directions determine text placement without moving electrical endpoints.
+The desktop viewer connects generated circuits directly where routes are unambiguous. Software output uses named terminal labels throughout. Imported source wiring uses retained paths. Stacked identical pins share one label with their terminal numbers. Symbol bounds and pin directions determine text placement without moving electrical endpoints.
 
 `textOverlaps` includes visible reference, value, pin and net labels. `schematic.minPinFontPx` warns when an overview makes pin text small; use `--focus UUID` for a readable, centered capture. It is a display check, not connectivity verification.
 

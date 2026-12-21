@@ -23,7 +23,7 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 		var overlay: bool=job.angle=="top" and not fp.pads.is_empty()
 		var camera=app.portraits
 		camera.geometry.reset(job.board)
-		camera.size=Vector2i(1024,768)
+		camera.size=Vector2i(job.get("width",1024),job.get("height",768))
 		var texture=await camera.portrait(fp,angles(job.angle),overlay,false)
 		if texture==null or texture.get_image().save_png(dir.path_join("image.png"))!=OK:
 			return {"error":"Cannot render part"}

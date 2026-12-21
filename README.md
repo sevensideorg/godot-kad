@@ -28,6 +28,9 @@ This alpha is intended for evaluation, not manufacturing signoff. Full DRC/ERC a
 
 ## Build from source
 
+For cloud agents, the CLI and core support design and internal checks without the
+desktop editor. See [CLI-only setup and optional rendering](pcb/docs/headless.md).
+
 PCB Studio additions are MIT licensed. Godot and third-party notices are retained;
 see the [license and bundled-material inventory](pcb/licenses/README.md).
 

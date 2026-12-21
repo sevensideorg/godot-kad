@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="PCB Studio"
-run/main_scene="res://main.tscn"
+run/main_scene="res://entry.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/version="0.0.1.0"
 

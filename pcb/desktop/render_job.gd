@@ -1,12 +1,12 @@
 extends RefCounted
 
 # This one-shot player receives only an inspect result. It never opens a bridge.
-static func run(app, dir: String) -> void:
-	var job=JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("input.json")))
-	if not job is Dictionary or DisplayServer.get_name()=="headless":
+static func run(app, dir: String, job: Dictionary) -> void:
+	if not app.read_only_tree():
 		app.get_tree().quit(1)
 		return
 	var result: Dictionary=await capture(app,job,dir)
+	result.renderer="godot-snapshot/1"
 	var out := FileAccess.open(dir.path_join("result.json"),FileAccess.WRITE)
 	if out:
 		out.store_string(JSON.stringify(result))
@@ -32,10 +32,6 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 		return {"model":fp.visual,"angle":job.angle,"padOverlay":overlay,"pixelsPerMm":camera.size.y/camera.camera.size,
 				"warnings":warnings}
 	app.revision=int(job.revision)
-	v.update(job.board,app.revision,true)
-	app.stack.refresh()
-	app.edges.refresh(true)
-	app.silk.refresh(true)
 	var meta := {"warnings":[],"targets":[]}
 	meta.geometry={"version":job.board.get("geometryVersion",0),"toleranceNm":"250","strokeToleranceNm":"250","meshBoundaryToleranceNm":"500","incomplete":[]}
 	for fp in job.board.footprints:

@@ -1,11 +1,9 @@
-extends VBoxContainer
+extends "res://rendering/board_outline.gd"
 
 const Route = preload("res://routing.gd")
 const Batch = preload("res://mesh_batch.gd")
 const Outline = preload("res://board_outline.gd")
-const UNIT := 1000000
 var editor
-var view
 var picker := OptionButton.new()
 var corner_pick := OptionButton.new()
 var inputs := {}
@@ -24,7 +22,6 @@ var pending := ""
 var handle := -1
 var cursor := Vector2i.ZERO
 var preview := []
-var loops := []
 
 func field(key: String, caption: String, value: String) -> void:
 	var row := HBoxContainer.new()
@@ -350,9 +347,6 @@ func key(code: Key) -> bool:
 		_: return false
 	return true
 
-func screen(p: Vector2i) -> Vector2:
-	return view.screen(Vector2(p)/UNIT)
-
 func pointer(event: InputEvent) -> void:
 	if not view.board.mechanicalEnabled or pending!="": return
 	var world: Vector2=view.snapped_point(view.world(event.position))
@@ -426,28 +420,6 @@ func pointer(event: InputEvent) -> void:
 				return
 		select_item("outline")
 
-func draw_board(canvas: CanvasItem) -> void:
-	# Closed loops are shared with the 3D preview, including arcs and cutouts.
-	for pass_index in 2:
-		for loop in loops:
-			var inner := false
-			for other in loops:
-				if other!=loop and Geometry2D.is_point_in_polygon(loop[0],other): inner=not inner
-			if inner!=(pass_index==1): continue
-			var path := PackedVector2Array()
-			for p in loop: path.append(view.screen(p))
-			if Geometry2D.triangulate_polygon(path).size()>0:
-				canvas.draw_colored_polygon(path,view.BACKGROUND if inner else Color("141c28"))
-			if view.layers["Edge.Cuts"]:
-				path.append(path[0])
-				canvas.draw_polyline(path,Color("e8cb74"),1.6,true)
-	if loops.is_empty() and view.layers["Edge.Cuts"]:
-		for edge in view.board.outline:
-			var a: Vector2=screen(Route.point(edge.start))
-			var b: Vector2=screen(Route.point(edge.end))
-			if edge.kind=="gr_rect": canvas.draw_rect(Rect2(a,b-a).abs(),Color("e8cb74"),false,1.5)
-			else: canvas.draw_line(a,b,Color("e8cb74"),1.5,true)
-
 func draw_path(pts: Array, rs: Array, ink: Color, draft: bool, open: bool) -> void:
 	if pts.is_empty(): return
 	var path := PackedVector2Array()
@@ -467,19 +439,6 @@ func draw_path(pts: Array, rs: Array, ink: Color, draft: bool, open: bool) -> vo
 	if open: path.append(screen(cursor))
 	else: path.append(path[0])
 	view.draw_polyline(path,ink,2,true)
-
-func draw_opening(type: String, p: Vector2i, extent: Vector2i, ink: Color, draft: bool) -> void:
-	var center := screen(p)
-	if type=="hole":
-		var radius: float=extent.x*0.5/UNIT*view.factor()
-		if radius<=0: return
-		if not draft: view.draw_circle(center,radius,Color("171a1d"))
-		view.draw_circle(center,radius,ink,false,2 if draft else 1.2,true)
-		if visible:
-			view.draw_line(center-Vector2(5,0),center+Vector2(5,0),ink)
-			view.draw_line(center-Vector2(0,5),center+Vector2(0,5),ink)
-	else: view.draw_rect(Rect2(center,Vector2(extent)/UNIT*view.factor()),ink,false,2)
-	if draft: view.draw_rect(Rect2(center-Vector2(3,3),Vector2(6,6)),ink)
 
 func overlay() -> void:
 	for obj in view.board.mechanical.values():

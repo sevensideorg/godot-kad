@@ -770,7 +770,7 @@ func draw_selection(delta: Vector2) -> void:
 			draw_dashed_line(from,dest,Color("83f1ff"),1.5,5)
 			draw_circle(dest,3,Color("7cecff"))
 		var box: Rect2=bodies[id]
-		if after.layer!=by_id[id].layer: box.position.y=-box.end.y
+		if after.get("layer",by_id[id].layer)!=by_id[id].layer: box.position.y=-box.end.y
 		outline(box,dest,float(after.angle),Color("ff875d") if id in overlap else Color("60e9ff"))
 	if not marquee and not zoom_box and tool == "move" and movable and proposed.is_empty():
 		var pos := screen(mm(by_id[selected].position)+delta)

@@ -349,6 +349,8 @@ func execute(ctx context.Context, args []string) int {
 					data := result["data"].(obj)
 					_, _, issue := renderer()
 					data["rendererFound"] = issue == nil
+					data["rendering"] = obj{"host": "snapshot", "requiresDisplay": true, "requiresGodot": true, "software2D": false}
+					data["stateDirectory"], _ = stateDir()
 					info := probeKiCad(ctx)
 					info["exports"] = probeExports(ctx, info)
 					data["kicadCli"] = info

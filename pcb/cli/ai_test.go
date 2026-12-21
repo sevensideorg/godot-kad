@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -29,6 +30,33 @@ func TestIntent(t *testing.T) {
 	diff := check(obj{"nets": obj{"A": []any{"J1.1"}, "B": []any{"R1.2"}}, "values": obj{"R1": "1M"}})["data"].(obj)
 	if diff["matches"] != false || len(diff["findings"].([]obj)) != 3 {
 		t.Fatal(diff)
+	}
+}
+
+func TestSnapshotRenderer(t *testing.T) {
+	if os.Getenv("DISPLAY") == "" || os.Getenv("PCB_CLI") == "" {
+		t.Skip("display and built CLI required")
+	}
+	if _, err := exec.LookPath("godot"); err != nil {
+		t.Skip("Godot required")
+	}
+	board, before, run := boardFixture(t)
+	dir := filepath.Dir(board)
+	for _, view := range []string{"pcb", "schematic", "3d", "part"} {
+		out := filepath.Join(dir, view+".png")
+		r := run(0, nil, "render", "--view", view, "--focus", "U1", "--revision", "0", "--output", out)["data"].(obj)
+		if r["renderer"] != "godot-snapshot/1" || r["width"].(float64) < 100 || r["height"].(float64) < 100 {
+			t.Fatal("wrong snapshot host", r)
+		}
+		if view == "schematic" && r["schematic"].(obj)["minPinFontPx"].(float64) < 8 {
+			t.Fatal("unreadable focused pins")
+		}
+	}
+	if after, err := os.ReadFile(board); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("renderer edited board")
+	}
+	if r := run(0, nil, "inspect"); r["revision"] != float64(0) || r["data"].(obj)["dirty"] != false {
+		t.Fatal("renderer changed state", r)
 	}
 }
 

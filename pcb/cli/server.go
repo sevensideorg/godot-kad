@@ -21,6 +21,9 @@ import (
 const maxFrame = 64 << 20
 
 func stateDir() (string, error) {
+	if dir := os.Getenv("PCB_STATE_DIR"); dir != "" {
+		return filepath.Abs(dir)
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

@@ -11,7 +11,7 @@
     "sourceSha256": {"$ref": "#/$defs/hash"},
     "dirty": {"type": "boolean"},
     "stale": {"type": "boolean"},
-    "kicadVersion": {"type": "string", "pattern": "^9[.]"},
+    "kicadVersion": {"type": ["string","null"], "pattern": "^9[.]"},
     "formats": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["gerber","drill","step","bom","pos","schematic"]}},
     "gerberLayers": {"$ref": "#/$defs/strings"},
     "stepBoardOnly": {"type": "boolean"},
@@ -36,6 +36,12 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"kicadVersion": {"type": "null"}}},
+      "then": {"properties": {"formats": {"const": ["bom"]}, "drc": {"type": "null"}}}
+    }
+  ],
   "$defs": {
     "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "strings": {"type": "array", "items": {"type":"string"}}

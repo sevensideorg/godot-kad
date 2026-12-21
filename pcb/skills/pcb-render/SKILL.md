@@ -13,3 +13,5 @@ Use `pcb inspect --board BOARD --json` for revision N, then `pcb render --board 
 For PCB/3D captures, read `geometry.incomplete` and its target IDs; a PNG alone does not establish complete geometry or DRC coverage. Curves use 250 nm tessellation plus coordinate rounding.
 
 Requery suspected objects by ID before edits. Report image path, revision, observations and warnings. Refresh stale revisions. If rendering is unavailable, mark visual review incomplete and continue numerical checks.
+
+Rendering uses a read-only snapshot host, without opening the Editor. It still requires Godot and a display driver (Linux: Xvfb/Mesa); `--headless` cannot produce these PNGs. Check `pcb doctor` → `rendering`; GUI-free design does not require rendering.

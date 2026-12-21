@@ -3,6 +3,11 @@ param([string]$Godot = 'godot', [switch]$NativeOnly, [string]$Evidence)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
+function Invoke-GodotTest {
+    $log = @(& $Godot @args 2>&1)
+    $log | Write-Output
+    if ($log -match 'SCRIPT ERROR:') { throw 'Godot reported a runtime script error' }
+}
 $oldCli = $env:PCB_CLI
 $features = 'PCB_TEST_REFILL','PCB_TEST_LARGE','PCB_TEST_REVIEW'
 $original = @{}
@@ -92,36 +97,36 @@ try {
         if ($empty.data.dirty -or $empty.data.footprints.Count) { throw 'Incomplete schematic undo' }
         Write-Host 'LED schematic to assembly files: PASS'
         if (!$NativeOnly) {
-            & $Godot --headless --path desktop --script (Join-Path $root 'tests/sync.gd') -- (Join-Path $root "out/$id-sync-test.kicad_pcb") $demo $sheet
+            Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/sync.gd') '--' (Join-Path $root "out/$id-sync-test.kicad_pcb") $demo $sheet
             if ($env:PCB_TEST_RENDER -eq '1') {
                 $image = Join-Path $root "out/$id-handoff.png"
                 & $env:PCB_CLI render --board $demo --revision $manifest.revision --view pcb --output $image --json | Set-Content -LiteralPath "$image.json"
-                & $Godot --headless --path desktop --script (Join-Path $root 'tests/ai_handoff.gd') -- (Join-Path $root "out/$id-handoff-test.kicad_pcb") $demo "$image.json"
+                Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/ai_handoff.gd') '--' (Join-Path $root "out/$id-handoff-test.kicad_pcb") $demo "$image.json"
             }
         }
     }
     if (!$NativeOnly) {
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/display.gd')
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/workspace.gd') -- (Join-Path $root "out/$id-workspace-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/geometry.gd') -- (Join-Path $root "out/$id-geometry-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/connectivity.gd') -- (Join-Path $root "out/$id-connectivity-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/hierarchy.gd') -- (Join-Path $root "out/$id-hierarchy-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/authoring.gd') -- (Join-Path $root "out/$id-authoring-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/stackup.gd') -- (Join-Path $root "out/$id-stackup-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/zones.gd') -- (Join-Path $root "out/$id-zones-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/edges.gd') -- (Join-Path $root "out/$id-edges-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/silk.gd') -- (Join-Path $root "out/$id-silk-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/circuit.gd') -- (Join-Path $root "out/$id-circuit-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/parts.gd') -- (Join-Path $root "out/$id-parts-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/nets.gd') -- (Join-Path $root "out/$id-nets-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/projects.gd') -- --projects-test (Join-Path $root "out/$id-projects-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/guides.gd') -- (Join-Path $root "out/$id-guides-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/drc.gd') -- (Join-Path $root "out/$id-drc-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/preview.gd') -- (Join-Path $root "out/$id-preview-test.kicad_pcb")
-        & $Godot --headless --path desktop --script (Join-Path $root 'tests/export.gd') -- (Join-Path $root "out/$id-export-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/display.gd')
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/shared.gd') '--' (Join-Path $root "out/$id-shared-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/workspace.gd') '--' (Join-Path $root "out/$id-workspace-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/geometry.gd') '--' (Join-Path $root "out/$id-geometry-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/connectivity.gd') '--' (Join-Path $root "out/$id-connectivity-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/hierarchy.gd') '--' (Join-Path $root "out/$id-hierarchy-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/authoring.gd') '--' (Join-Path $root "out/$id-authoring-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/batch.gd') '--' (Join-Path $root "out/$id-batch-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/stackup.gd') '--' (Join-Path $root "out/$id-stackup-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/routing.gd') '--' (Join-Path $root "out/$id-routing-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/zones.gd') '--' (Join-Path $root "out/$id-zones-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/edges.gd') '--' (Join-Path $root "out/$id-edges-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/silk.gd') '--' (Join-Path $root "out/$id-silk-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/circuit.gd') '--' (Join-Path $root "out/$id-circuit-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/parts.gd') '--' (Join-Path $root "out/$id-parts-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/nets.gd') '--' (Join-Path $root "out/$id-nets-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/projects.gd') '--' --projects-test (Join-Path $root "out/$id-projects-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/guides.gd') '--' (Join-Path $root "out/$id-guides-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/drc.gd') '--' (Join-Path $root "out/$id-drc-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/preview.gd') '--' (Join-Path $root "out/$id-preview-test.kicad_pcb")
+        Invoke-GodotTest --headless --path desktop --script (Join-Path $root 'tests/export.gd') '--' (Join-Path $root "out/$id-export-test.kicad_pcb")
     }
     if ($Evidence) {
         $core = if ($IsWindows) {'out/pcb-core.exe'} else {'out/pcb-core'}

@@ -48,7 +48,7 @@ func probeExports(ctx context.Context, info obj) obj {
 	path, _ := info["path"].(string)
 	version, _ := info["version"].(string)
 	for kind := range exportCommands {
-		result[kind] = strings.HasPrefix(version, "9.") && supportsExport(ctx, path, kind)
+		result[kind] = kind == "bom" || strings.HasPrefix(version, "9.") && supportsExport(ctx, path, kind)
 	}
 	return result
 }
@@ -337,11 +337,15 @@ func runExport(ctx context.Context, board string, req obj) (obj, error) {
 			warnings = append(warnings, "Uses existing zone fills. Refill and check zones in KiCad before fabrication.")
 		}
 	}
-	info := findKiCad(ctx)
-	if info["reason"] != nil {
-		return nil, errors.New(info["reason"].(string))
+	info := obj{}
+	cli := ""
+	if withDRC || len(formats) != 1 || formats[0] != "bom" {
+		info = findKiCad(ctx)
+		if info["reason"] != nil {
+			return nil, errors.New(info["reason"].(string))
+		}
+		cli = info["path"].(string)
 	}
-	cli := info["path"].(string)
 	for _, kind := range formats {
 		if !supportsExport(ctx, cli, kind) {
 			return nil, fmt.Errorf("KiCad 9 lacks required %s options", kind)

@@ -164,12 +164,7 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 		m.get_popup().add_item(action)
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
-var rendering := OS.get_cmdline_user_args().has("--pcb-render")
-
 func _ready() -> void:
-	if rendering:
-		docks.preferences.clear()
-		process_mode=Node.PROCESS_MODE_DISABLED
 	view.library=library
 	view.edges=edges
 	view.silk=silk
@@ -232,7 +227,7 @@ func _ready() -> void:
 		if paths.size() == 1 and paths[0].get_extension().to_lower() in ["kicad_pcb","kicad_pro"]:
 			projects.request_open(paths[0]))
 	build_settings()
-	if not rendering: docks.restore()
+	docks.restore()
 	add_child(library)
 	library.setup(self)
 	add_child(part_editor)
@@ -242,10 +237,6 @@ func _ready() -> void:
 	add_child(projects)
 	projects.setup(self)
 	var args := OS.get_cmdline_user_args()
-	if rendering:
-		root.hide()
-		preload("res://render_job.gd").run.call_deferred(self,args[-1])
-		return
 	if args.size()>0 and not args[0].begins_with("--"):
 		projects.request_open(args[0])
 	elif args.has("--smoke"):
@@ -1431,7 +1422,7 @@ func apply_review() -> void:
 			accept.disabled=true
 
 func _exit_tree() -> void:
-	if not rendering: save_settings()
+	save_settings()
 
 func smoke() -> void:
 	for i in 500:

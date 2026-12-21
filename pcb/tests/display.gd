@@ -104,6 +104,11 @@ func bounds_test() -> void:
 	v.free()
 
 func _initialize() -> void:
+	var host := preload("res://rendering/host.gd").new()
+	check(host.read_only_tree(),"empty snapshot host is read-only")
+	host.add_child(Window.new())
+	check(not host.read_only_tree(),"snapshot host rejects editor dialogs")
+	host.free()
 	bounds_test()
 	package_test()
 	routing_test()

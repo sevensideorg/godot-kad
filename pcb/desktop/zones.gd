@@ -1,13 +1,10 @@
-extends VBoxContainer
+extends "res://rendering/zones.gd"
 
 const Client = preload("res://client.gd")
 const Route = preload("res://routing.gd")
-const View = preload("res://board_view.gd")
 const Outline = preload("res://board_outline.gd")
-const Batch = preload("res://mesh_batch.gd")
 const CONNECTIONS = ["solid","thermal","none"]
 var editor
-var view
 var worker := Client.new()
 var picker := OptionButton.new()
 var net := OptionButton.new()
@@ -19,9 +16,7 @@ var priority := SpinBox.new()
 var summary := Label.new()
 var help := Label.new()
 var actions := {}
-var meshes := {}
 var preview := []
-var selected := ""
 var pending := ""
 var base := -1
 var points := []
@@ -34,16 +29,12 @@ var scheduled := {}
 var filling_edit := false
 var job_revision := -1
 var idle_until := 0
-var changed := false
 
 # Display settings stay local to this window and never affect connectivity.
 var net_controls := VBoxContainer.new()
 var show_fill := CheckBox.new()
 var opacity := HSlider.new()
 var percent := Label.new()
-var hidden_nets := {}
-var levels := {}
-var default_alpha := 56.0
 
 func build_net_controls(box: Control) -> void:
 	box.add_child(net_controls)
@@ -93,9 +84,6 @@ func redraw_styles() -> void:
 	if editor.spatial.assembly!=null:
 		editor.spatial.assembly.update_zone_styles()
 		editor.spatial.render()
-
-func alpha(id: String) -> float:
-	return 0.0 if hidden_nets.has(id) else float(levels.get(id,default_alpha))/100.0
 
 func reveal(id: String) -> void:
 	hidden_nets.erase(id)
@@ -446,51 +434,6 @@ func key(code: Key) -> bool:
 				edited()
 		_: return false
 	return true
-
-func shown(z: Dictionary) -> bool:
-	return alpha(z.net)>0 and matches_filters(z)
-
-func matches_filters(z: Dictionary) -> bool:
-	return view.layers.Zones and view.layers.get(z.layer,false) and (not view.filter_net or view.active_net=="" or z.net==view.active_net)
-
-static func loop_mm(pairs: Array) -> PackedVector2Array:
-	var loop := PackedVector2Array()
-	for p in pairs: loop.append(View.mm(p))
-	return loop
-
-# KiCad represents holes with a retraced bridge in the polygon. Even-odd
-# tessellation preserves these voids. Cache the result for panning and zoom.
-func mesh(z: Dictionary) -> ArrayMesh:
-	if meshes.has(z.id): return meshes[z.id]
-	var batch := Batch.new()
-	for f in z.fills: batch.sheet([loop_mm(f.points)],0,Color.WHITE)
-	var xy := PackedVector2Array()
-	for v in batch.vertices: xy.append(Vector2(v.x,v.z))
-	var result := ArrayMesh.new()
-	if not xy.is_empty():
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX]=xy
-		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	meshes[z.id]=result
-	return result
-
-func draw_fills(canvas: CanvasItem) -> void:
-	for z in view.board.zoneItems.values():
-		if not shown(z) or not z.editable: continue
-		var tint: Color=view.colors.get(z.layer,Color.GRAY)
-		if z.net==view.highlight: tint=Color("d7af58")
-		tint.a=alpha(z.net)
-		if not z.fills.is_empty() and not (visible and selected==z.id and changed):
-			var m := mesh(z)
-			if m.get_surface_count()>0:
-				canvas.draw_mesh(m,null,Transform2D(0,Vector2.ONE*view.factor(),0,view.screen(Vector2.ZERO)),tint)
-		if visible and selected==z.id and editable(): continue
-		var line := PackedVector2Array()
-		for pt in loop_mm(z.points): line.append(view.screen(pt))
-		if line.size()<3: continue
-		line.append(line[0])
-		canvas.draw_polyline(line,Color("72ddca") if z.filled else Color("ffc16c"),1.2,true)
 
 func draw_outline() -> void:
 	for change in preview:

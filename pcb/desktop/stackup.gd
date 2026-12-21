@@ -1,7 +1,7 @@
 extends ConfirmationDialog
 
 const COUNTS := [2,4,6,8]
-const COLORS := ["f25c55","eda949","ad85fa","49d1bf","f984aa","99c650","65ccf7","518bff"]
+const COLORS = preload("res://rendering/layer_style.gd").COLORS
 
 var editor
 var rows := VBoxContainer.new()

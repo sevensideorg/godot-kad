@@ -64,10 +64,12 @@ func execute(ctx context.Context, args []string) int {
 	flags.BoolVar(&nonInteractive, "non-interactive", false, "never prompt")
 	flags.DurationVar(&timeout, "timeout", 10*time.Second, "request deadline")
 	flags.StringVar(&board, "board", "", "KiCad .kicad_pcb or matching .kicad_pro path")
-	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save", "recover"} {
+	for _, name := range []string{"version", "schema", "doctor", "new", "library", "symbols", "inspect", "erc", "verify", "render", "asset", "resolve", "schematic", "sync", "query", "models", "plots", "refill", "drc", "export", "plan", "diff", "apply", "history", "undo", "redo", "save", "recover"} {
 		command := &cobra.Command{Use: name, Args: cobra.NoArgs}
 		var input, output, tx, filter, itemType, engine, clearance, format, directory, packageName string
 		var projectName, width, height, thickness string
+		var view, focus, angle, sheet, asset, profile, supplyDB, service string
+		var boards, spares int
 		var includeDRC, keepExtra, previous bool
 		var revision, limit, offset, layers int
 		f := command.Flags()
@@ -77,6 +79,31 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&output, "output", "", "new .kicad_pcb path")
 			command.MarkFlagRequired("output")
 			f.BoolVar(&previous, "previous", false, "recover the preceding checkpoint")
+		case "asset":
+			command.Short = "Build a versioned project part from dimensions, photo measurements or STEP"
+			f.StringVar(&input, "input", "", "part specification JSON")
+			f.StringVar(&directory, "directory", "", "project directory containing assets/parts")
+			command.MarkFlagRequired("input")
+			command.MarkFlagRequired("directory")
+		case "resolve":
+			command.Short = "Match project parts to footprint geometry and BOM identity"
+			f.IntVar(&revision, "revision", -1, "require this revision")
+		case "verify", "render":
+			f.IntVar(&revision, "revision", -1, "require this revision")
+			if name == "verify" {
+				command.Short = "Compare schematic terminals and values with independent design intent"
+				f.StringVar(&input, "input", "", "intent JSON file or - for stdin")
+				command.MarkFlagRequired("input")
+			} else {
+				command.Short = "Render a read-only session snapshot to PNG"
+				f.StringVar(&view, "view", "pcb", "pcb, schematic, 3d or part")
+				f.StringVar(&asset, "asset", "", "part.json to preview in part view")
+				f.StringVar(&focus, "focus", "", "exact component reference or UUID")
+				f.StringVar(&sheet, "sheet", "", "schematic sheet UUID (default root or focused symbol's sheet)")
+				f.StringVar(&angle, "angle", "", "3d view: iso, top, bottom, front, back, left, right")
+				f.StringVar(&output, "output", "", "new .png path")
+				command.MarkFlagRequired("output")
+			}
 		case "models", "plots":
 			f.IntVar(&revision, "revision", -1, "require this revision")
 			if name == "models" {
@@ -120,6 +147,11 @@ func execute(ctx context.Context, args []string) int {
 				command.MarkFlagRequired("transaction")
 			}
 		case "export":
+			f.StringVar(&profile, "profile", "", "jlcpcb assembly export")
+			f.StringVar(&supplyDB, "db", catalogPath(), "local supplier catalog")
+			f.StringVar(&service, "service", "standard", "assembly service")
+			f.IntVar(&boards, "boards", 1, "board quantity")
+			f.IntVar(&spares, "spares", 0, "extra pieces per SKU")
 			f.StringVar(&output, "output", "", "new directory for generated files")
 			command.MarkFlagRequired("output")
 			f.StringVar(&format, "format", "gerber,drill,step", "choose gerber,drill,step (board only),bom,pos,schematic")
@@ -148,6 +180,9 @@ func execute(ctx context.Context, args []string) int {
 			if timeout <= 0 {
 				return errors.New("timeout must be positive")
 			}
+			if cmd.Flags().Changed("revision") && revision < 0 {
+				return errors.New("revision must be nonnegative")
+			}
 			if name == "version" {
 				result = obj{"apiVersion": "1", "ok": true, "revision": nil, "data": obj{"cli": "0.0.1.0"}, "errors": []obj{}}
 				return nil
@@ -161,7 +196,7 @@ func execute(ctx context.Context, args []string) int {
 				result = newProject(ctx, obj{"layers": layers, "name": projectName, "directory": directory, "width": width, "height": height, "thickness": thickness})
 				return nil
 			}
-			if name != "doctor" && name != "schema" && name != "library" && name != "symbols" && board == "" {
+			if name != "doctor" && name != "schema" && name != "library" && name != "symbols" && name != "asset" && board == "" && !(name == "render" && asset != "") {
 				return errors.New("--board is required")
 			}
 			if board != "" {
@@ -178,7 +213,7 @@ func execute(ctx context.Context, args []string) int {
 				if keepExtra {
 					req["keepExtra"] = true
 				}
-			} else if input != "" {
+			} else if input != "" && name != "verify" && name != "asset" {
 				val, err := inputFile(input)
 				if err != nil {
 					return err
@@ -235,16 +270,34 @@ func execute(ctx context.Context, args []string) int {
 				req["revision"] = revision
 				req["transaction"] = tx
 			}
-			if (name == "drc" || name == "refill") && !cmd.Flags().Changed("timeout") {
+			if (name == "drc" || name == "refill" || name == "render") && !cmd.Flags().Changed("timeout") {
 				timeout = 90 * time.Second
 			}
-			if (name == "export" || name == "plots" || name == "models") && !cmd.Flags().Changed("timeout") {
+			if (name == "export" || name == "plots" || name == "models" || name == "asset") && !cmd.Flags().Changed("timeout") {
 				timeout = 180 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			var err error
-			if name == "symbols" {
+			if name == "asset" {
+				if board != "" {
+					return errors.New("use --directory for project assets")
+				}
+				result, err = newAsset(ctx, directory, input)
+			} else if name == "resolve" {
+				result, err = resolveBoard(ctx, board, req["revision"])
+			} else if name == "verify" {
+				intent, issue := inputFile(input)
+				if issue != nil {
+					return issue
+				}
+				result, err = readRevision(ctx, board, obj{"command": "schematic"}, req["revision"])
+				if err == nil && result["ok"] == true {
+					result = checkIntent(result, intent)
+				}
+			} else if name == "render" {
+				result, err = render(ctx, board, req["revision"], view, focus, angle, sheet, output, asset)
+			} else if name == "symbols" {
 				result, err = symbolLibrary(ctx, req)
 			} else if name == "library" {
 				result, err = library(ctx, obj{"directory": directory, "package": packageName, "filter": filter, "limit": limit, "offset": offset})
@@ -262,7 +315,16 @@ func execute(ctx context.Context, args []string) int {
 				result, err = runReview(ctx, board, req)
 			} else if name == "export" {
 				req["format"], req["output"], req["drc"] = format, output, includeDRC
-				result, err = runExport(ctx, board, req)
+				if profile == "jlcpcb" {
+					if revision < 0 {
+						return errors.New("jlcpcb profile requires --revision")
+					}
+					result, err = runJLCExport(ctx, board, req, supplyDB, boards, spares, service)
+				} else if profile != "" {
+					return errors.New("unknown export profile")
+				} else {
+					result, err = runExport(ctx, board, req)
+				}
 			} else {
 				result, err = call(ctx, board, req)
 			}
@@ -278,8 +340,16 @@ func execute(ctx context.Context, args []string) int {
 				return nil
 			}
 			if result["ok"] == true {
+				if name == "schema" || name == "doctor" {
+					data := result["data"].(obj)
+					data["commands"] = append(data["commands"].([]any), "verify", "render", "resolve", "asset", "catalog", "sourcing", "part")
+					data["renderViews"] = renderViews
+					data["supplierCatalog"] = obj{"storage": "sqlite", "version": 1, "providers": []string{"file", "lcsc", "jlcpcb"}, "live": false, "cadFormats": []string{"kicad", "easyeda-std-subset", "easyeda-pro-snapshot-subset", "easyeda-pro-legacy-subset", "easyeda-pro-zip-parts"}, "profiles": []string{"jlcpcb"}}
+				}
 				if name == "doctor" {
 					data := result["data"].(obj)
+					_, _, issue := renderer()
+					data["rendererFound"] = issue == nil
 					info := probeKiCad(ctx)
 					info["exports"] = probeExports(ctx, info)
 					data["kicadCli"] = info
@@ -304,6 +374,7 @@ func execute(ctx context.Context, args []string) int {
 		}
 		root.AddCommand(command)
 	}
+	addSupplyCommands(root, &board, &timeout, &result)
 	root.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return serve() }})
 	root.AddCommand(&cobra.Command{Use: "bridge", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return bridge(board) }})
 	if err := root.ExecuteContext(ctx); err != nil {

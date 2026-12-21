@@ -330,6 +330,7 @@ struct Session {
 		for (auto &fp : data["footprints"]) {
 			fp = materialize(fp, state.at("placements").at(fp.at("id").get<string>()));
 		}
+		geometry::footprint_edges(data);
 		board->copper.inspect(data, state.at("copper"));
 		data["zoneItems"] = state.at("pours");
 		data["silk"] = state.at("silk");
@@ -529,7 +530,7 @@ struct Session {
 				if (op.at("op") == "setValue") {
 					require(op.size() == 3 && op.contains("value"), "Expected a footprint ID and value", 2);
 					string value = op.at("value");
-					require(!before.at("locked").get<bool>() && fp.at("editable") == true, "Cannot edit locked or unsupported part");
+					require(!before.at("locked").get<bool>() && fp.at("capabilities").at("move").at("supported") == true, "Cannot edit locked or unsupported part");
 					require(value.size() <= 512 && std::none_of(value.begin(), value.end(), [](unsigned char c) { return c < 32; }), "Invalid part value");
 					const auto &children = board->footprints.at(ref).children;
 					require(std::count_if(children.begin(), children.end(), [](auto &e) { return e.at(0) == "property" && e.at(1) == "Value"; }) == 1, "Expected a single Value property");
@@ -541,7 +542,7 @@ struct Session {
 					}
 				} else if (op.at("op") == "setModel") {
 					require(op.size() == 3 && op.contains("path"), "Expected a footprint ID and STEP path", 2);
-					require(fp.at("editable") == true && before.at("locked") == false, "Locked or unsupported part");
+					require(fp.at("capabilities").at("move").at("supported") == true && before.at("locked") == false, "Locked or unsupported part");
 					auto models = fp.value("models", Json::array());
 					require(models.empty() || (models.size() == 1 && models[0].at("hidden") == false), "Edit multi-model or hidden assignments in KiCad");
 					string path = op.at("path"), ext = path.substr(path.find_last_of('.') + 1);
@@ -583,6 +584,7 @@ struct Session {
 			}
 		}
 		require(!changes.empty(), "empty transaction", 2);
+		board->group_store.check(changes,affected,state.at("placements"));
 		std::unique_ptr<Board> projected_parts;
 		if (part_batch) {
 			projected_parts = netlist::build(state, members, state.at("netEdits"));
@@ -743,6 +745,8 @@ struct Session {
 		auto bytes = current_bytes();
 		auto check = Board(bytes).data;
 		auto current = project();
+		geometry::footprint_edges(check);
+		geometry::verify_and_strip(current, check);
 		for (auto field : { "footprints", "segments", "vias", "nets", "layers", "outline", "preview3D", "zoneItems", "mechanical", "silk", "design" }) {
 			require(check.at(field) == current.at(field), string("round trip failed: ") + field);
 		}
@@ -929,7 +933,7 @@ Json dispatch(const Json &req) {
 			return respond(drc::check(Board(req.at("source").get<string>()), nm(req.at("clearance").get<string>(), true)), 0, "", nullptr);
 		}
 		if (command == "schema" || command == "doctor") {
-			Json caps = { { "core", "0.0.1.0" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
+			Json caps = { { "core", "0.0.1.0" }, { "geometry", {{"version",1},{"toleranceNm","250"},{"frames","pad/footprint local; absolute pad angles"}} }, { "footprintCapabilities", { "read", "render", "move", "rotate", "flip", "internalDrc", "kicadDrc", "save" } }, { "footprintGroups", "rigid complete membership; move/rotate/flip/lock/unlock by group UUID" }, { "routingGuides", true }, { "preview3D", "board geometry and simplified packages" }, { "drcEngines", { "internal", "kicad" } }, { "format", "20241229" }, { "units", "nm" }, { "coordinateEncoding", "decimal string" },
 				{ "commands", { "new", "library", "symbols", "inspect", "erc", "schematic", "sync", "query", "history", "refill", "drc", "export", "plan", "diff", "apply", "undo", "redo", "save", "recover", "models", "plots" } },
 				{ "operations", { "setStackup", "setSheet", "deleteSheet", "setSymbol", "defineSymbol", "moveSymbol", "setValue", "setNetClass", "deleteNetClass", "addNet", "renameNet", "deleteNet", "assignPadNet", "addFootprint", "replaceFootprint", "duplicateFootprint", "deleteFootprint", "move", "rotate", "flip", "lock", "unlock", "align", "distribute", "translate", "addTrack", "updateTrack", "deleteTrack", "addVia", "updateVia", "deleteVia", "addZone", "updateZone", "deleteZone", "setOutline", "addHole", "updateHole", "deleteHole", "addCutout", "updateCutout", "deleteCutout", "addSilk", "updateSilk", "deleteSilk", "moveReference", "setModel" } }, { "rotation", "degrees CCW, 0.000001 precision" }, { "flipAxis", "vertical" }, { "routing", "2/4/6/8 copper layers, straight segments, through vias, avoid and shove" }, { "maxBatch", 1000 }, { "warnings", { "padBoundsOverlap" } }, { "fullDrc", false }, { "exports", true }, { "exportFormats", { "gerber", "drill", "step", "bom", "pos", "schematic" } }, { "stepBoardOnly", true }, { "stepModels", true }, { "alignedDimensions", true }, { "plotReview", true } };
 			return respond(caps, 0, "", nullptr);

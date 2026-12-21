@@ -25,6 +25,8 @@ var scale_mm := 4.0
 var center := Vector2(100,60)
 var base := -1
 var fitted := false
+var capture_labels := false
+var label_boxes := []
 
 func setup(app,tabs: TabContainer,lower: TabContainer) -> void:
 	editor=app
@@ -150,7 +152,7 @@ func jump(index: int) -> void:
 func fit(selection_only := false) -> void:
 	if size.x<100 or size.y<100 or editor.revision<0: return
 	var bounds := Rect2()
-	var ids: Array=editor.view.selection.keys().filter(symbols.has) if selection_only else []
+	var ids: Array=editor.view.selection.keys().filter(func(id): return symbols.has(id)) if selection_only else []
 	for id in (ids if not ids.is_empty() else symbols.keys()):
 		var s: Dictionary=symbols[id]
 		var half := Vector2(23,float(s.halfHeight)/1e6+14)
@@ -295,10 +297,14 @@ func _gui_input(event: InputEvent) -> void:
 		editor.set_selection([])
 	queue_redraw()
 
-func text_at(p: Vector2,value: String,ink: Color,px:=13,canvas: Control=self) -> void:
+func text_at(p: Vector2,value: String,ink: Color,px:=13,canvas: Control=self,owner_id: String="") -> void:
 	var font := canvas.get_theme_default_font()
 	var span := font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px)
-	canvas.draw_string(font,p+Vector2(-span.x/2,px*0.32),value,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+	var at := p+Vector2(-span.x/2,px*0.32)
+	canvas.draw_string(font,at,value,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+	if capture_labels and owner_id!="" and value!="":
+		var box := Rect2(at-Vector2(0,font.get_ascent(px)),span)
+		if box.intersects(Rect2(Vector2.ZERO,size)): label_boxes.append([box,owner_id,value])
 
 func draw_symbol(canvas: Control,s: Dictionary,c: Vector2,k: float,ink: Color) -> void:
 	var h := float(s.halfHeight)*k/1e6
@@ -324,8 +330,8 @@ func draw_symbol(canvas: Control,s: Dictionary,c: Vector2,k: float,ink: Color) -
 				text_at(q-Vector2(sign_x*w*0.5,0),pin.label.left(6),ink,10,canvas)
 	if not s.has("ref"): return
 	var dy := h+12 if s.strokes.is_empty() else w*0.4+13
-	text_at(c-Vector2(0,dy),s.ref,ink)
-	if k>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12)
+	text_at(c-Vector2(0,dy),s.ref,ink,13,self,s.id)
+	if k>1.7: text_at(c+Vector2(0,dy),s.value,Color("a6bfd5"),12,self,s.id)
 
 func draw_net(pins: Array,lane: int) -> int:
 	var a: Vector2=pins[0].at
@@ -347,6 +353,7 @@ func draw_net(pins: Array,lane: int) -> int:
 	return lane
 
 func _draw() -> void:
+	label_boxes.clear()
 	draw_rect(Rect2(Vector2.ZERO,size),Color("20252c"))
 	var step := PITCH*scale_mm
 	while step<12: step*=2

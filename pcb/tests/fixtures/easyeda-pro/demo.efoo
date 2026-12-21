@@ -1,0 +1,11 @@
+{"type":"DOCHEAD","ticket":0}||{"docType":"FOOTPRINT","uuid":"pro-footprint","editVersion":"4.1"}|
+{"type":"META","ticket":1,"id":"META"}||{"title":"Synthetic Pro geometry","source":""}|
+{"type":"PAD","ticket":2,"id":"pad1"}||{"centerX":-100,"centerY":50,"layerId":1,"num":"1","padAngle":90,"hole":{"holeType":"ROUND","width":0,"height":0},"defaultPad":{"padType":"RECT","width":80,"height":40,"radius":5},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":2,"topPasteExpansion":-1}|
+{"type":"PAD","ticket":3,"id":"pad2"}||{"centerX":100,"centerY":50,"layerId":2,"num":"2","padAngle":30,"hole":{"holeType":"ROUND","width":0,"height":0},"defaultPad":{"padType":"ELLIPSE","width":60,"height":40},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","bottomSolderExpansion":3,"bottomPasteExpansion":-2}|
+{"type":"PAD","ticket":4,"id":"pad3"}||{"centerX":0,"centerY":-100,"layerId":12,"num":"3","padAngle":30,"hole":{"holeType":"SLOT","width":80,"height":30},"defaultPad":{"padType":"OVAL","width":100,"height":60},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL"}|
+{"type":"LINE","ticket":5,"id":"outline"}||{"layerId":3,"startX":-160,"startY":-160,"endX":160,"endY":-160,"width":5}|
+{"type":"POLY","ticket":6,"id":"roundoutline"}||{"layerId":9,"width":4,"path":["R",-170,-150,340,270,15,10],"polyType":"NORMAL"}|
+{"type":"ARC","ticket":7,"id":"arc"}||{"layerId":3,"startX":-80,"startY":0,"endX":80,"endY":0,"angle":180,"arcType":"DOT","width":5}|
+{"type":"POLY","ticket":8,"id":"bezier"}||{"layerId":13,"width":4,"path":[0,0,"C",10,20,30,40,50,0]}|
+{"type":"FILL","ticket":9,"id":"fills"}||{"layerId":49,"width":1,"fillStyle":"SOLID","path":[["R",-10,-10,20,20,0,0],["CIRCLE",130,-100,10]],"isBridgingCopper":false}|
+{"type":"STRING","ticket":10,"id":"label"}||{"layerId":4,"x":0,"y":160,"text":"PRO||DEMO","fontFamily":"default","fontSize":40,"strokeWidth":4,"origin":"CENTER_MIDDLE","angle":0,"mirror":true,"reverse":false}|

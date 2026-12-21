@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local supplier catalog import",
+  "type": "object",
+  "required": [
+    "parts"
+  ],
+  "properties": {
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "sku",
+          "manufacturer",
+          "mpn",
+          "package",
+          "source",
+          "rights",
+          "fetchedAt",
+          "validUntil"
+        ],
+        "properties": {
+          "provider": {
+            "enum": [
+              "file",
+              "lcsc",
+              "jlcpcb"
+            ]
+          },
+          "rights": {
+            "type": "object",
+            "required": [
+              "commercialUse",
+              "cache",
+              "projectShare",
+              "redistribute",
+              "evidence"
+            ],
+            "properties": {
+              "commercialUse": {
+                "enum": [
+                  "allowed",
+                  "denied",
+                  "unknown"
+                ]
+              },
+              "cache": {
+                "enum": [
+                  "allowed",
+                  "denied",
+                  "unknown"
+                ]
+              },
+              "projectShare": {
+                "enum": [
+                  "allowed",
+                  "denied",
+                  "unknown"
+                ]
+              },
+              "redistribute": {
+                "enum": [
+                  "allowed",
+                  "denied",
+                  "unknown"
+                ]
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "value",
+                "unit"
+              ],
+              "properties": {
+                "value": {
+                  "type": "number"
+                },
+                "unit": {
+                  "enum": [
+                    "V",
+                    "mV",
+                    "A",
+                    "mA",
+                    "uA",
+                    "ohm",
+                    "kohm",
+                    "Mohm",
+                    "F",
+                    "uF",
+                    "nF",
+                    "pF",
+                    "W",
+                    "mW",
+                    "Hz",
+                    "kHz",
+                    "MHz",
+                    "mm",
+                    "%",
+                    "C"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

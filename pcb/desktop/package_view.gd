@@ -7,6 +7,12 @@ var part := {}
 var selected := false
 var caption := true
 
+static func description(fp: Dictionary) -> String:
+	var v: Dictionary=fp.get("visual",{})
+	var supplier: Dictionary=v.get("supplier",{})
+	var source: String=supplier.get("provider","")+"  "+supplier.get("sku","")
+	return (fp.get("package","")+"\n"+v.get("status","")+"  "+v.get("asset",v.get("reason",""))+"\n"+source).strip_edges()
+
 func _ready() -> void:
 	texture_filter=TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	mouse_default_cursor_shape=CURSOR_POINTING_HAND if caption else CURSOR_ARROW

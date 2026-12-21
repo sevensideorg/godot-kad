@@ -315,7 +315,46 @@ Windows では ZIP を書き込み可能な場所に展開し、同じフォル�
 .\pcb.exe query --board .\orbit.kicad_pcb --type segments --json
 ```
 
-スキルは [skills/pcb-cli/SKILL.md](skills/pcb-cli/SKILL.md) です。個人環境への自動登録は行いません。操作の JSON 仕様は [placement.schema.json](contracts/v1/placement.schema.json) と [routing.schema.json](contracts/v1/routing.schema.json) にあります。
+### Claude・Codex から設計を検査する
+
+[9つのスキル](skills/pcb-cli/SKILL.md)を目的別に選べます。個人環境への自動登録は行いません。[LED 作例](skills/pcb-cli/templates/led-board.ps1)の作成後に、同じ版の接続と画像を確認する例です。
+
+```powershell
+$board = '.\Beacon\Beacon.kicad_pcb'
+$rev = (.\pcb.exe inspect --board $board --json | ConvertFrom-Json).revision
+.\pcb.exe verify --board $board --revision $rev --input .\skills\pcb-cli\templates\led.intent.json --json
+.\pcb.exe render --board $board --revision $rev --view schematic --output sheet.png --json
+.\pcb.exe render --board $board --revision $rev --view pcb --focus D1 --output led.png --json
+.\pcb.exe render --board $board --revision $rev --view '3d' --angle iso --output board.png --json
+```
+
+`verify` は指定ネットの全端子と指定した部品値を照合します。不一致でも検査が完了すると終了コードは 0 です。`data.matches`、`findings`、`ercFindings` を確認してください。配線の検査には `drc` を使います。
+
+`render` は未保存の適用済み変更も含め、既存のファイルを上書きしません。配布版では同梱プレイヤー、ソース版では Godot 4.8（`PCB_GODOT` または PATH）と描画環境が必要です。[出力と制約](docs/ai-design.ja.md)・[JSON 仕様](contracts/v1/)
+
+### 部品を照合・作成する
+
+`pcb resolve` は同じフォルダーの [部品指定ファイル](skills/pcb-part-resolve/references/matching.md) と基板を照合します。部品作成には STEP 検査と同じ Python 環境が必要です。作例の保存先を基板のあるフォルダーにします。
+
+```powershell
+.\pcb.exe asset --input .\skills\pcb-part-model\references\keyed.json --directory .\Beacon --json
+$asset = '.\Beacon\assets\parts\keyed-2\2\part.json'
+.\pcb.exe render --view part --asset $asset --board $board --focus J1 --angle top --output pads.png --json
+.\pcb.exe resolve --board $board --json
+```
+
+`--asset` は試着用です。作例を表示するには `Beacon.parts.json` に `{"J1":{"asset":"keyed-2/2"}}` を指定し、3D の **Reload parts** で再読込します。STEP の割り当ては `setModel` で別途行います。[形状定義](skills/pcb-part-model/references/geometry.md)で版を変えると旧版を残して再生成できます。写真の寸法指定には既知の長さと画素位置を使います。
+
+### 供給元部品とJLCPCB出力
+
+SQLiteに許諾済みのCSV/JSONを読み込み、仕様・価格・在庫から候補を検索できます。選定はUUIDとrevisionに紐付けた差分で確認・適用します。
+
+    pcb catalog import --db parts.db --input offers.json --json
+    pcb catalog search --db parts.db --filter 0805 --json
+    pcb sourcing check --board board.kicad_pcb --db parts.db --boards 5 --json
+    pcb export --profile jlcpcb --board board.kicad_pcb --revision 12 --db parts.db --boards 5 --output fabrication --json
+
+[入力・選定・CAD取り込みの手順](docs/supplier-workflow.ja.md)を参照してください。公式ライブAPI接続は未実装です。EasyEDA StdとProの対応形状を取り込み、複雑な銅形状は読み取り専用で保持します。BOM全体の選定にはsourcing optimizeを使えます。
 
 ## 導入と更新
 
@@ -337,7 +376,7 @@ Linux の起動スクリプトは `~/.local/opt/pcb-studio/PCB Studio.ps1` で�
 
 **Projects → Recent projects → Recover copy…** で、選んだ基板の最新または直前のチェックポイントを新規ファイルに復旧できます。CLI は `pcb recover --board original.kicad_pcb --output recovered.kicad_pcb` です。直前の世代には `--previous` を指定します。最新版の破損や外部編集との競合時も元ファイルを変更しません。復旧対象は確定済みの基板だけです。モデル本体、ルールファイル、Undo 履歴はコピーされません。
 
-- 対象は KiCad 9 の `20241229` 形式です。表裏の単純な SMD・スルーホール部品に対応します。部品 UUID が必要です。未対応のゾーン・グループを含む基板、カスタムパッド、特殊形状などは配置編集を制限します。ドリルのオフセットや個別の熱接続設定などは反転できません。query で movable、flippable、lockable を確認してください。2D 表示は基板外形、取付穴、直線配線、ビア、パッド、部品の概略です。未対応の曲線やゾーン、実際の機構形状を表示できません。部品プレビューは模式図です。
+- 対象は KiCad 9 の `20241229` 形式です。カスタムパッドやオフセット穴を共通形状で2D／3D表示し、形状編集と剛体配置を分離しています。`capabilities` の move／rotate／flip と理由を確認してください。既知の部品グループは一括変換できます。レイヤー別パッド形状・面取りなど未対応要素は `geometryIssues` に列挙します。複雑な銅箔の完全DRCは KiCad 9 が必要です。[形状・能力の契約](docs/geometry.md)
 - 3D 表示では未対応のゾーンを省略します。内層は **Core** をオフにして確認できます。制約、衝突や電気的な正しさを保証しません。KiCad は同梱していません。
 - 過去の開発版からの更新時は旧版を終了してください。旧版のコアに接続中と表示された場合、通信停止から約15分で旧版コアが終了します。v0.1 形式の履歴は読み込み時に変換し、次の変更確定時に新形式で記録します。配線を含む履歴は旧版で開かないでください。
 - 変更は明示的に保存するまで基板ファイルに書き込みません。ユーザーごとのローカルセッションは終了後も保持されます。Windows は `%APPDATA%\pcb-studio\sessions`、Linux は `$XDG_CONFIG_HOME/pcb-studio/sessions`（既定では ~/.config 配下）に原文と編集履歴を含む平文の復旧ファイルを保存します。プライベートなデータとして管理してください。不要な編集は閉じる前に Undo で取り消してください。

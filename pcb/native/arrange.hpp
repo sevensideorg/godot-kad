@@ -10,8 +10,8 @@ inline Nm component(const Json &pair, int axis) {
 	return nm(pair.at(axis).get<string>() + "nm");
 }
 
-// Use the projected extremes of the pads' size rectangles, not a package
-// outline inferred from artwork. Pad angles are absolute. Pad centers are local.
+// Conservative bounds of shared pad profiles (size rectangles for old data).
+// Pad angles are absolute; pad centers are footprint-local.
 struct PadBox {
 	Nm left, top, right, bottom;
 	bool overlaps(const PadBox &other) const {
@@ -50,6 +50,21 @@ inline PadBox pad_box(const Json &fp) {
 		double u = component(local, 0), v = component(local, 1);
 		double x = u * c + v * s, y = v * c - u * s;
 		auto [a, b] = rotation(pad);
+		if (pad.contains("geometryBounds") && !pad.at("geometryBounds").is_null()) {
+			auto &bounds = pad.at("geometryBounds");
+			for (int i = 0; i < 4; ++i) {
+				double u = component(bounds[i & 1], 0), v = component(bounds[(i >> 1) & 1], 1);
+				if (pad.value("geometryMirrored", false)) {
+					v = -v;
+				}
+				double xx = x + u * a + v * b, yy = y + v * a - u * b;
+				box.left = std::min<Nm>(box.left, std::llround(xx));
+				box.right = std::max<Nm>(box.right, std::llround(xx));
+				box.top = std::min<Nm>(box.top, std::llround(yy));
+				box.bottom = std::max<Nm>(box.bottom, std::llround(yy));
+			}
+			continue;
+		}
 		double w = component(size, 0) * 0.5, h = component(size, 1) * 0.5;
 		double rx = std::abs(a) * w + std::abs(b) * h, ry = std::abs(b) * w + std::abs(a) * h;
 		box.left = std::min<Nm>(box.left, std::llround(x - rx));
@@ -82,7 +97,7 @@ inline Json placement_warnings(const Board &board, const Json &poses, const Json
 	};
 	std::vector<Item> items;
 	for (const auto &source : board.data.at("footprints")) {
-		if (!source.at("editable").get<bool>() || source.at("pads").empty()) {
+		if (!source.at("capabilities").at("render").at("supported").get<bool>() || source.at("pads").empty()) {
 			continue;
 		}
 		string id = source.at("id");
@@ -112,6 +127,30 @@ inline Json placement_warnings(const Board &board, const Json &poses, const Json
 // endpoints) through the same range, support and lock checks as individual moves.
 inline Json expand_arrangement(const Json &op, const Board &board, const Json &poses) {
 	const string kind = op.at("op");
+	if (op.contains("id") && board.group_store.data.contains(op.at("id").get<string>())) {
+		string id = op.at("id");
+		auto &group = board.group_store.data.at(id);
+		require(group.at("supported") == true, "Group " + id + ": " + group.at("reason").get<string>());
+		require(kind == "move" || kind == "rotate" || kind == "flip" || kind == "lock" || kind == "unlock", "Unsupported group operation", 2);
+		require(group.at("members").size() <= 1000, "Group exceeds transaction limit", 2);
+		string anchor = group.at("members").front();
+		Json result = Json::array();
+		for (string member : group.at("members")) {
+			auto item = op;
+			item["id"] = member;
+			if ((kind == "rotate" || kind == "flip") && !item.contains("pivotId")) {
+				item["pivotId"] = anchor;
+			}
+			if (kind == "move" && op.contains("x")) {
+				item.erase("x");
+				item.erase("y");
+				item["dx"] = std::to_string(nm(op.at("x"), true) - component(poses.at(anchor).at("position"), 0)) + "nm";
+				item["dy"] = std::to_string(nm(op.at("y"), true) - component(poses.at(anchor).at("position"), 1)) + "nm";
+			}
+			result.push_back(item);
+		}
+		return result;
+	}
 	if (kind != "align" && kind != "distribute" && kind != "translate") {
 		return Json::array({ op });
 	}

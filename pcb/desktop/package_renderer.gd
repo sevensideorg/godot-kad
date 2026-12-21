@@ -6,6 +6,7 @@ const Studio = preload("res://studio.gd")
 const View = preload("res://board_view.gd")
 const LIMIT := 64
 
+var geometry := preload("res://footprint_geometry.gd").new()
 var camera := Camera3D.new()
 var stage := Node3D.new()
 var images := {}
@@ -24,7 +25,7 @@ func _ready() -> void:
 	Studio.illuminate(stage,camera,false)
 
 static func key(fp: Dictionary) -> int:
-	var shape := [fp.package,fp.ref.rstrip("0123456789"),fp.value]
+	var shape := [fp.package,fp.ref.rstrip("0123456789"),fp.value,fp.get("visual",{}).get("asset",""),fp.get("models",[]),fp.has("mesh"),fp.layer]
 	for pad in fp.pads:
 		shape.append([pad.local,pad.size,pad.kind,float(pad.angle)-float(fp.angle)])
 	return hash(shape)
@@ -54,29 +55,59 @@ func render_next() -> void:
 		if is_instance_valid(card): card.queue_redraw()
 	busy=false
 
-func portrait(fp: Dictionary) -> Texture2D:
+func portrait(fp: Dictionary,angles:=Vector2(-41,31.5),overlay:=false,trim:=true) -> Texture2D:
 	var parts := Parts.new()
 	var model := parts.add(fp,View.mm(fp.position),1.6)
 	parts.legends.free()
 	if parts.solid.vertices.is_empty() and parts.metal.vertices.is_empty():
 		parts.group.free()
 		return null
+	if overlay: model.box=pad_overlay(fp,parts,model.box)
 	parts.finish()
 	stage.add_child(parts.group)
 	parts.group.transform=model.pose.affine_inverse()
-	frame(model.box)
+	frame(model.box,angles)
 	render_target_update_mode=UPDATE_ONCE
 	await RenderingServer.frame_post_draw
 	var image := get_texture().get_image()
 	parts.group.free()
 	var rect := image.get_used_rect()
 	if not rect.has_area(): return null
-	image=image.get_region(rect)
+	if trim: image=image.get_region(rect)
 	image.generate_mipmaps()
 	return ImageTexture.create_from_image(image)
 
-func frame(box: AABB) -> void:
-	var axes := Basis(Vector3.UP,-0.72)*Basis(Vector3.RIGHT,-0.55)
+func frame(box: AABB,angles: Vector2) -> void:
+	var axes := Basis(Vector3.UP,deg_to_rad(angles.x))*Basis(Vector3.RIGHT,-deg_to_rad(angles.y))
 	var bounds := Transform3D(axes.transposed(),Vector3.ZERO)*box
 	camera.size=maxf(0.1,maxf(bounds.size.y,bounds.size.x*size.y/size.x)*1.12)
 	camera.transform=Transform3D(axes,box.get_center()+axes.z*(bounds.size.z+10))
+
+
+# Draw projected pad outlines above the part for the top inspection view.
+func pad_overlay(fp: Dictionary,parts: Parts,box: AABB) -> AABB:
+	var top := box.end.y+0.05
+	for pad in fp.pads:
+		var center := View.mm(pad.local)
+		var angle := deg_to_rad(float(fp.angle)-float(pad.angle))
+		if fp.layer=="B.Cu": center.y*=-1; angle*=-1
+		var span := View.mm(pad.size)
+		var loops := []
+		if pad.has("geometryRef") and not geometry.profile(pad).is_empty():
+			var groups: Array=geometry.polygons(pad.geometryRef)
+			if pad.kind=="np_thru_hole":
+				groups=[]
+				for element in geometry.profile(pad).holes: groups.append([geometry.path(element)])
+			for group in groups:
+				for contour in group:
+					var loop := geometry.mirrored(contour,pad.get("geometryMirrored",false)).duplicate()
+					for i in loop.size():
+						loop[i]=View.mm(pad.local)+loop[i].rotated(deg_to_rad(float(fp.angle)-float(pad.angle)))
+						if fp.layer=="B.Cu": loop[i].y*=-1
+					loops.append(loop)
+		else: loops.append(Parts.Batch.rounded(center,span,Parts.Batch.pad_radius(pad,span),angle))
+		for loop in loops:
+			for i in loop.size():
+				parts.solid.stroke(loop[i-1],loop[i],0.045,top,Color("24ffe5"))
+				box=box.expand(Parts.Batch.v(loop[i],top))
+	return box

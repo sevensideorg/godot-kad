@@ -192,6 +192,7 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 		out.push_back(std::move(s));
 	};
 	for (auto &fp : data.at("footprints")) {
+		if (fp.contains("capabilities")) require(fp.at("capabilities").at("internalDrc").at("supported") == true, "Unsupported copper on footprint " + fp.at("id").get<string>() + ". Use KiCad DRC.");
 		for (auto &pad : fp.at("pads")) {
 			if (pad.at("kind") == "np_thru_hole") {
 				continue;

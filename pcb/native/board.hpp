@@ -2,6 +2,8 @@
 #include "design.hpp"
 #include "preview.hpp"
 #include "silk.hpp"
+#include "geometry.hpp"
+#include "groups.hpp"
 
 #include <set>
 namespace pcb {
@@ -19,10 +21,13 @@ struct Board {
 	design::Metadata metadata;
 	std::map<string, Expr> footprints;
 	std::map<string, size_t> indices;
+	geometry::Profiles geometry_profiles;
+	groups::Store group_store;
 
 	explicit Board(string bytes, const Json &stack = nullptr) :
 			source(std::move(bytes)) {
 		auto root = Parser(source).parse();
+		group_store.read(root);
 		require(root.value("version") == "20241229", "only KiCad 9 format 20241229 is supported");
 		data = { { "units", "nm" }, { "format", "20241229" }, { "footprints", Json::array() },
 			{ "segments", Json::array() }, { "vias", Json::array() }, { "outline", Json::array() },
@@ -104,10 +109,13 @@ struct Board {
 				fp["boardOnly"] = flag("board_only");
 				fp["inBom"] = !flag("exclude_from_bom") && !fp.at("boardOnly").get<bool>();
 				bool simple = (e.value("layer") == "F.Cu" || e.value("layer") == "B.Cu") && !grouped && !zones;
-				bool can_flip = true;
 				static const std::set<string> graphics = { "fp_line", "fp_arc", "fp_rect", "fp_circle", "fp_poly", "fp_curve", "fp_text" };
 				require(e.atoms.size() == 2, "unsupported footprint flags");
-				fp["lockable"] = !grouped && !e.find("group");
+				fp["lockable"] = !group_store.blocked(id);
+				fp["groups"] = Json::array();
+				if (group_store.owners.contains(id)) {
+					for (auto &group : group_store.owners.at(id)) fp["groups"].push_back(group);
+				}
 				for (const auto &item : e.children) {
 					const auto &type = item.at(0);
 					if (type == "model") {
@@ -120,6 +128,9 @@ struct Board {
 						}
 						fp["models"].push_back(model);
 					}
+					if (graphics.contains(type) && (item.value("layer").ends_with(".Cu") || item.value("layer") == "Edge.Cuts")) {
+						simple = false;
+					}
 					if ((type.starts_with("fp_") && !graphics.contains(type)) || type == "image" || type == "dimension") {
 						simple = false;
 					}
@@ -130,9 +141,6 @@ struct Board {
 						if (!item.find("at")) {
 							simple = false;
 						}
-						if (!item.find("effects") || !item.find("layer")) {
-							can_flip = false;
-						}
 					}
 					if (type == "property") {
 						if (item.at(1) == "Reference") {
@@ -141,6 +149,9 @@ struct Board {
 								fp["reference"] = silk::reference(item);
 								legends.reference_sides[id] = e.value("layer") == "F.Cu" ? item.value("layer") : flip_layer(item.value("layer"));
 							}
+						}
+						if (item.at(1) == "Manufacturer" || item.at(1) == "MPN") {
+							fp[item.at(1) == "MPN" ? "mpn" : "manufacturer"] = item.at(2);
 						}
 						if (item.at(1) == "Value") {
 							fp["value"] = item.at(2);
@@ -158,12 +169,6 @@ struct Board {
 						simple = false;
 					}
 					auto &loc = item.get("at");
-					if (item.find("drill") && item.get("drill").find("offset")) {
-						can_flip = false;
-					}
-					if (item.find("teardrops") || item.find("zone_layer_connections") || item.find("tenting") || item.find("thermal_bridge_angle")) {
-						can_flip = false;
-					}
 					Json layers = Json::array();
 					for (const auto &l : item.get("layers").atoms) {
 						if (l.text != "layers") {
@@ -183,8 +188,8 @@ struct Board {
 							{ "size", xy(item.get("size")) }, { "net", item.value("net") } });
 				}
 				fp["editable"] = simple;
-				fp["flippable"] = simple && can_flip;
-				fp["movable"] = simple && !fp["locked"].get<bool>();
+				geometry::attach(fp, e, source, geometry_profiles, group_store.blocked(id), zones);
+				fp = materialize(fp, pose(fp));
 				footprints.emplace(id, std::move(e));
 				data["footprints"].push_back(std::move(fp));
 			}
@@ -195,6 +200,9 @@ struct Board {
 						{ "end", xy(e.get("end")) }, { "layer", e.value("layer") }, { "net", e.value("net") } });
 			}
 		}
+		data["geometryProfiles"] = std::move(geometry_profiles.values);
+		data["geometryVersion"] = 1;
+		data["groups"] = group_store.data;
 	}
 
 	const Json &original(const string &id) const {

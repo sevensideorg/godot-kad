@@ -35,20 +35,26 @@ static func print_on(parent: Node3D, pose: Transform3D, value: String, scale: fl
 	parent.add_child(label)
 
 func step_mesh(model: Dictionary, center: Vector2) -> Dictionary:
+	solid.pose=Transform3D.IDENTITY
+	return {"pose":solid.pose,"box":triangles(model,center),"side":side}
+
+func triangles(model: Dictionary, center: Vector2) -> AABB:
+	var material: String=model.get("material","step")
+	var batch := metal if material in ["steel","gold"] else solid
 	var points := PackedVector3Array()
-	var tint := Color("ff5346") if model.conflict else Color("97b9cd")
+	var tint: Color={"steel":STEEL,"body":BLACK,"gold":GOLD,"ceramic":WHITE,"lens":Color("f6aa35")}.get(material,Color("97b9cd"))
+	if model.get("conflict",false): tint=Color("ff5346")
 	var box := AABB()
 	for v in model.vertices:
 		var p := Vector3(v[0]-center.x,v[2],-v[1]-center.y)
 		box=AABB(p,Vector3.ZERO) if points.is_empty() else box.expand(p)
 		points.append(p)
-	solid.pose=Transform3D.IDENTITY
 	for face in model.faces:
 		var a := points[int(face[0])]
 		var b := points[int(face[1])]
 		var c := points[int(face[2])]
-		solid.triangle(a,b,c,tint,(b-a).cross(c-a))
-	return {"pose":Transform3D.IDENTITY,"box":box,"side":side}
+		batch.triangle(a,b,c,tint,(b-a).cross(c-a))
+	return box
 
 func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	var at := View.mm(fp.position)-origin
@@ -58,6 +64,13 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	solid.pose=frame
 	metal.pose=frame
 	ink.pose=frame
+	if fp.has("mesh"):
+		var box := AABB()
+		for group_mesh in fp.mesh:
+			var bounds := triangles(group_mesh,Vector2.ZERO)
+			box=box.merge(bounds) if box.has_volume() else bounds
+		return {"pose":frame,"box":box,"side":side}
+	var dims: Array=fp.get("visual",{}).get("dimensionsMm",[])
 	var pads := []
 	var bounds := Rect2()
 	var through := false
@@ -78,7 +91,7 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	var ref: String=fp.ref.to_upper()
 	var label_pos := center-Vector2(0,size.y/2+0.86)
 	if through and (ref.begins_with("J") or "HEADER" in package or "CONN" in package):
-		height=header(pads,thickness)
+		height=header(pads,thickness,dims)
 		bounds=bounds.grow(0.33)
 		# Keep long header legends on the interior side of the footprint.
 		label_pos=center+Vector2(0,(-1 if at.y>0 else 1)*(size.y/2+1.15))
@@ -97,9 +110,9 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 		mark(fp.value,center,1.15,size.x*0.65,BLACK)
 		height=1.17
 	elif pads.size()==2 and not through:
-		height=passive(fp,center,size,pads)
+		height=passive(fp,center,size,pads,dims)
 	elif not through and (ref.begins_with("U") or package.contains("SOIC") or package.contains("QFP") or package.contains("SOT")):
-		height=chip(fp,center,size,pads)
+		height=chip(fp,center,size,pads,dims)
 	elif ref.begins_with("H") or package.contains("MOUNTINGHOLE") or ref.begins_with("TP"):
 		height=0.08
 	else:
@@ -117,17 +130,18 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	var minimum := Batch.v(bounds.position,0)
 	return {"pose":frame,"box":AABB(minimum,Batch.v(bounds.size,height)),"side":side}
 
-func header(pads: Array, thickness: float) -> float:
+func header(pads: Array, thickness: float,dims: Array) -> float:
 	var height := 0.0
 	for p in pads:
 		if p.type!="thru_hole": continue
-		var width := clampf(minf(p.size.x,p.size.y)*1.46,1.0,2.48)
-		var pin := width*0.235
-		height=maxf(height,width*2.92)
+		var width: float=dims[0] if dims else clampf(minf(p.size.x,p.size.y)*1.46,1.0,2.48)
+		var pin: float=dims[1] if dims else width*0.235
+		var tip: float=dims[2] if dims else width*2.92
+		height=maxf(height,tip)
 		solid.block(p.at,Vector2.ONE*width,0.06,width*0.89,BLACK,width*0.14,0.14)
 		solid.block(p.at,Vector2.ONE*pin*1.65,width*0.88,width*0.92,Color("12161b"),0.09)
 		metal.block(p.at,Vector2.ONE*pin*1.26,width*0.92,width*0.97,Color("c99a55"),0.04,0.05)
-		metal.block(p.at,Vector2.ONE*pin,-thickness-1.15,width*2.92,GOLD,0.0,pin*0.33)
+		metal.block(p.at,Vector2.ONE*pin,-thickness-1.15,tip,GOLD,0.0,pin*0.33)
 	return height
 
 func usb(center: Vector2,size: Vector2,pads: Array) -> Rect2:
@@ -170,13 +184,16 @@ func switch_body(c: Vector2,size: Vector2,pads: Array) -> float:
 	solid.block(c,Vector2.ONE*r*2,2.13,3.45,Color("292e39"),r,0.2)
 	return 3.45
 
-func passive(fp: Dictionary,c: Vector2,size: Vector2,pads: Array) -> float:
+func passive(fp: Dictionary,c: Vector2,size: Vector2,pads: Array,dims: Array) -> float:
 	var along_x := absf(pads[0].at.x-pads[1].at.x)>=absf(pads[0].at.y-pads[1].at.y)
 	var h := minf(size.x,size.y)*0.53
 	var resistor: bool=fp.ref.begins_with("R")
 	var led: bool=fp.ref.begins_with("D") or "LED" in fp.package.to_upper()
 	if resistor or led: h*=0.56
 	var span := size*(Vector2(0.72,0.85) if along_x else Vector2(0.85,0.72))
+	if dims:
+		span=Vector2(dims[0],dims[1]) if along_x else Vector2(dims[1],dims[0])
+		h=dims[2]-0.14
 	solid.block(c,span,0.09,0.09+h,WHITE if resistor or led else Color("ad7853"),0.07,0.06)
 	for p in pads:
 		var end: Vector2=p.size*(Vector2(0.52,0.84) if along_x else Vector2(0.84,0.52))
@@ -209,13 +226,16 @@ func lead(at: Vector2,axis: Vector2,reach: float,width: float,foot: float,h: flo
 	for sign_y in [-1,1]: metal.sheet([profile],sign_y*width/2,STEEL,sign_y)
 	metal.pose=pose
 
-func chip(fp: Dictionary,c: Vector2,size: Vector2,pads: Array) -> float:
+func chip(fp: Dictionary,c: Vector2,size: Vector2,pads: Array,dims: Array) -> float:
 	var span := size
 	for p in pads:
 		if p.size.x>p.size.y*1.3: span.x=minf(span.x,size.x-p.size.x*2.25)
 		if p.size.y>p.size.x*1.3: span.y=minf(span.y,size.y-p.size.y*2.25)
 	span=span.max(size*0.47).min(size*0.96)
 	var h := clampf(minf(size.x,size.y)*0.28,0.97,1.72)
+	if dims:
+		span=Vector2(dims[0],dims[1])
+		h=dims[2]
 	for p in pads:
 		var d: Vector2=p.at-c
 		var along_x: bool=absf(d.x/span.x)>absf(d.y/span.y)

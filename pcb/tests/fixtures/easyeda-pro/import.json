@@ -1,0 +1,19 @@
+{
+  "id": "ProDemo",
+  "version": "1",
+  "format": "easyeda-pro",
+  "prefix": "U",
+  "source": "Repository-owned synthetic fixture based on the official EasyEDA Pro format specification",
+  "rights": {
+    "commercialUse": "allowed",
+    "cache": "allowed",
+    "projectShare": "allowed",
+    "redistribute": "allowed",
+    "evidence": "Repository MIT license; synthetic fixture, no vendor library content"
+  },
+  "files": {
+    "symbol": "demo.esym",
+    "footprint": "demo.efoo",
+    "device": "demo.edevice"
+  }
+}

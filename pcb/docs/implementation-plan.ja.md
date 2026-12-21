@@ -2,6 +2,8 @@
 
 [統合CADの実装順と合格条件（B）](integrated-cad.ja.md)
 
+[レビューに基づく今後の改良順と受け入れ条件（F・G）](improvement-plan.ja.md)
+
 > [v0.0.1.0 の実装と起動方法](../README.md) ・ [検証記録と残作業](verification-preview.ja.md) ・ [配線支援の画面](routing-guides.png)
 
 - [x] v0.6 で内蔵の間隔・接続検査、KiCad 9 DRC、版別の結果一覧、選択位置への移動を実装。

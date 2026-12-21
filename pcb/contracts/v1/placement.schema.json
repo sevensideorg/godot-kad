@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PCB Studio 0.5 placement batch",
+  "title": "PCB Studio placement batch",
   "type": "object",
   "required": ["baseRevision", "operations"],
   "properties": {
@@ -84,7 +84,7 @@
       ],
       "unevaluatedProperties": false
     },
-    "id": {"type": "string", "minLength": 1},
+    "id": {"type": "string", "minLength": 1, "description": "Footprint UUID; move/rotate/flip/lock/unlock also accept supported footprint-only group UUIDs. Group rotations use relative multiples of 90 degrees."},
     "length": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]+)?(nm|mm)$"},
     "angle": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,6}0*)?$", "maxLength": 31}
   }

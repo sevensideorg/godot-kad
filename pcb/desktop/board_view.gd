@@ -3,6 +3,9 @@ extends Control
 const Grid = preload("res://board_index.gd")
 const Copper = preload("res://copper_batch.gd")
 const Batch = preload("res://mesh_batch.gd")
+const Geometry = preload("res://footprint_geometry.gd")
+var geometry := Geometry.new()
+var geometry_batches := {}
 const BACKGROUND := Color("0e131c")
 const BORE := Color("060b11")
 const ACTIVE := Color("fff06e")
@@ -44,7 +47,7 @@ var ruler := PackedVector2Array()
 var grid_mm := 0.25
 var copper_layers := []
 var colors := {}
-var layers := {"Tracks":true, "Vias":true, "Footprints":true, "References":true, "Net labels":true, "F.SilkS":true, "B.SilkS":true, "Dwgs.User":true, "Zones":true, "Edge.Cuts":true}
+var layers := {"Tracks":true, "Vias":true, "Footprints":true, "References":true, "Net labels":true, "F.SilkS":true, "B.SilkS":true, "F.Fab":false, "B.Fab":false, "F.CrtYd":false, "B.CrtYd":false, "Dwgs.User":true, "Zones":true, "Edge.Cuts":true}
 var tool := "move"
 var bounds := Rect2(0,0,72,40)
 var zoom := 1.0
@@ -100,6 +103,8 @@ static func mm(pair: Array) -> Vector2:
 
 static func body(fp: Dictionary) -> Vector2:
 	var extent := Vector2(1.1,0.8)
+	if fp.get("geometryBounds")!=null:
+		extent=extent.max(mm(fp.geometryBounds[0]).abs()).max(mm(fp.geometryBounds[1]).abs())
 	for pad in fp.pads:
 		var a := deg_to_rad(float(pad.angle)-float(fp.angle))
 		var half := mm(pad.size)*0.5
@@ -114,6 +119,7 @@ func reset_geometry() -> void:
 		base_image.queue_free()
 		base_image=null
 	batches.clear()
+	geometry_batches.clear()
 	copper_style.clear()
 	bodies.clear()
 	by_id.clear()
@@ -126,6 +132,7 @@ func reset_geometry() -> void:
 
 func update(data: Dictionary, rev: int, first: bool) -> void:
 	board = data
+	geometry.reset(data)
 	net_names.clear()
 	for net in data.nets: net_names[net.id]=net.name
 	reset_geometry()
@@ -145,6 +152,7 @@ func update(data: Dictionary, rev: int, first: bool) -> void:
 	for edge in data.preview3D.edges:
 		for p in edge.points: pts.append(mm(p))
 	for fp in data.footprints:
+		if fp.get("visual",{}).has("asset"): fp.mesh=data.assetMeshes[fp.visual.asset]
 		by_id[fp.id] = fp
 		var extent := body(fp)
 		bodies[fp.id]=extent
@@ -244,6 +252,19 @@ func clear_hover() -> void:
 	hover_pad={}
 	queue_redraw()
 
+func group_selection(ids: Array) -> Array:
+	var result := ids.duplicate()
+	var index := 0
+	while index<result.size():
+		var fp: Dictionary=by_id.get(result[index],{})
+		for group_id in fp.get("groups",[]):
+			var group: Dictionary=board.get("groups",{}).get(group_id,{})
+			if not group.get("supported",false): continue
+			for member in group.members:
+				if not member in result: result.append(member)
+		index+=1
+	return result
+
 func hover_at(pos: Vector2) -> void:
 	var point := world(pos)
 	var hit := part_at(point) if tool!="copper" else {}
@@ -254,7 +275,11 @@ func hover_at(pos: Vector2) -> void:
 		var origin := mm(hit.position)
 		for item in hit.pads:
 			var diff := point-origin-mm(item.local).rotated(-deg_to_rad(float(hit.angle)))
-			var local := diff.rotated(deg_to_rad(float(item.angle))).abs()
+			var local := diff.rotated(deg_to_rad(float(item.angle)))
+			if item.has("geometryRef"):
+				if geometry.contains(item,local): pad=item; break
+				continue
+			local=local.abs()
 			var half := mm(item.size)*0.5
 			var radius := Batch.pad_radius(item,half*2)
 			if (local-half+Vector2.ONE*radius).max(Vector2.ZERO).length_squared()<=radius*radius:
@@ -513,7 +538,10 @@ func build_copper() -> void:
 
 func build_pads() -> void:
 	var lands := Copper.new()
+	var bores := Copper.new()
 	batches.Pads=lands
+	batches.Bores=bores
+	geometry_batches.clear()
 	if not layers.Footprints: return
 	for fp in board.footprints:
 		if not moving.is_empty() and fp.id in selection: continue
@@ -524,12 +552,55 @@ func build_pads() -> void:
 			var loc := center+mm(pad.local).rotated(angle)
 			var rotation := -deg_to_rad(float(pad.angle))
 			var span := mm(pad.size)
+			var profile: Dictionary=geometry.profile(pad)
 			if pad.kind!="np_thru_hole":
-				lands.shape(loc,span,rotation,pad_color(fp,pad),Batch.pad_radius(pad,span))
-			if pad.drillSize!=null:
+				if not profile.is_empty() and not profile.fast:
+					geometry_instance("Pads",pad.geometryRef,loc,rotation,pad_color(fp,pad),pad.get("geometryMirrored",false))
+				else: lands.shape(loc,span,rotation,pad_color(fp,pad),Batch.pad_radius(pad,span))
+			if not profile.is_empty() and not profile.fast:
+				for e in profile.holes:
+					var hole_mesh := geometry.mesh(pad.geometryRef+"/holes")
+					if hole_mesh.get_surface_count()==0:
+						geometry.profiles[pad.geometryRef+"/holes"]={"copper":profile.holes,"holes":[]}
+						geometry.meshes.erase(pad.geometryRef+"/holes")
+					geometry_instance("Holes",pad.geometryRef+"/holes",loc,rotation,BORE,pad.get("geometryMirrored",false))
+					break
+			elif pad.drillSize!=null:
 				var drill := mm(pad.drillSize)
-				lands.shape(loc,drill,rotation,BORE,minf(drill.x,drill.y)/2)
+				bores.shape(loc,drill,rotation,BORE,minf(drill.x,drill.y)/2)
+		build_footprint_graphics(fp)
 	lands.upload()
+	bores.upload()
+	for group in geometry_batches.values():
+		for batch in group.values(): batch.upload()
+
+func geometry_instance(layer: String, ref: String, loc: Vector2, angle: float, ink: Color, mirror := false) -> void:
+	var group: Dictionary=geometry_batches.get_or_add(layer,{})
+	if not group.has(ref):
+		var batch := Copper.new()
+		batch.mesh=geometry.mesh(ref)
+		group[ref]=batch
+	group[ref].place(loc,angle,ink,mirror)
+
+func build_footprint_graphics(fp: Dictionary) -> void:
+	if not visible_part(fp) or not fp.has("graphicsRef"): return
+	var ref: String=fp.graphicsRef
+	var profile: Dictionary=geometry.profiles.get(ref,{})
+	var flip: bool=fp.get("geometryMirrored",false)
+	var layer_items := {}
+	for e in profile.get("elements",[]):
+		var layer: String=e.layer
+		if flip: layer=("B."+layer.substr(2)) if layer.begins_with("F.") else (("F."+layer.substr(2)) if layer.begins_with("B.") else layer)
+		if layer=="Edge.Cuts":
+			if not layers.get("Edge.Cuts",true): continue
+			layer="Footprint edges"
+		if not layers.get(layer,layer in ["F.SilkS","B.SilkS","Dwgs.User","Footprint edges"]): continue
+		layer_items.get_or_add(layer,[]).append(e)
+	for layer in layer_items:
+		var key := ref+"/"+str(layer)
+		if not geometry.profiles.has(key): geometry.profiles[key]={"elements":layer_items[layer]}
+		var ink: Color=colors.get(layer,Color("dce7e4"))
+		geometry_instance(layer,key,mm(fp.position),-deg_to_rad(float(fp.angle)),ink,flip)
 
 func prepare_copper(delta: Vector2) -> void:
 	var style := [colors,highlight,active_net if filter_net else "",layers.Tracks,layers.Vias,layers.Footprints]
@@ -574,8 +645,28 @@ func draw_base(canvas: CanvasItem) -> void:
 			var width := float(item.width)*k/1e6
 			var span := Vector2(a.distance_to(b)-maxf(width*2,k*1.6),width)
 			copper_label(net_names.get(item.net,""),mid,(b-a).angle(),span,copper_color(key,item.net),canvas)
+	var geometry_order := geometry_batches.keys()
+	geometry_order.erase("Holes")
+	if geometry_batches.has("Holes"): geometry_order.append("Holes")
+	for layer in geometry_order:
+		canvas.draw_set_transform(screen(Vector2.ZERO),0,Vector2.ONE*k)
+		for batch in geometry_batches[layer].values():
+			if batch.instance_count and batch.mesh.get_surface_count(): canvas.draw_multimesh(batch,null)
+		canvas.draw_set_transform(Vector2.ZERO)
+	if batches.Bores.instance_count:
+		canvas.draw_set_transform(screen(Vector2.ZERO),0,Vector2.ONE*k)
+		canvas.draw_multimesh(batches.Bores,null)
+		canvas.draw_set_transform(Vector2.ZERO)
 
 	if layers.Footprints: draw_bodies(canvas)
+	for fp in board.footprints:
+		if not visible_part(fp): continue
+		for text in fp.get("texts",[]):
+			if not text.visible or not layers.get(text.layer,false): continue
+			var label: Dictionary=text.duplicate()
+			label.position=fp.position
+			label.kind="text"
+			silk.paint_text(canvas,label,screen(mm(fp.position)+mm(text.local).rotated(-deg_to_rad(float(fp.angle)))),Color("edf1e7"))
 
 # Keep a border of board pixels around the view. Only a change of content,
 # scale or coverage needs another render. Selection and tools stay live.
@@ -724,10 +815,18 @@ func draw_hover() -> void:
 		else:
 			var loc := mm(item.position)+mm(hover_pad.local).rotated(-deg_to_rad(float(item.angle)))
 			item=hover_pad
-			var span := mm(item.size)*factor()
-			var rim := Batch.rounded(screen(loc),span+Vector2(5,5),Batch.pad_radius(item,span)+2.5,-deg_to_rad(float(item.angle)),10)
-			rim.append(rim[0])
-			hover_layer.draw_polyline(rim,ink,2,true)
+			if item.has("geometryRef"):
+				for loops in geometry.polygons(item.geometryRef):
+					for loop in loops:
+						var rim := Geometry.mirrored(loop,item.get("geometryMirrored",false)).duplicate()
+						for i in rim.size(): rim[i]=screen(loc+rim[i].rotated(-deg_to_rad(float(item.angle))))
+						rim.append(rim[0])
+						hover_layer.draw_polyline(rim,ink,2,true)
+			else:
+				var span := mm(item.size)*factor()
+				var rim := Batch.rounded(screen(loc),span+Vector2(5,5),Batch.pad_radius(item,span)+2.5,-deg_to_rad(float(item.angle)),10)
+				rim.append(rim[0])
+				hover_layer.draw_polyline(rim,ink,2,true)
 			caption+="  ·  Pad "+item.number
 	elif not show_copper(item): return
 	elif item.kind=="via":
@@ -846,6 +945,8 @@ func draw_part(fp: Dictionary, point: Vector2, draft := true, canvas: CanvasItem
 	if not draft and not visible_part(fp): return
 	var k := factor()
 	var pt := screen(point)
+	if not fp.get("geometryIssues",[]).is_empty():
+		canvas.draw_circle(pt+Vector2(7,-7),4,Color("ffb84f"))
 	var angle := -deg_to_rad(float(fp.angle))
 	var extent: Vector2 = (bodies[fp.id] if bodies.has(fp.id) else body(fp))*k
 	var tiny: bool = draft and extent.length_squared()<DETAIL_PX_SQUARED and fp.id not in selection and not silk.visible
@@ -866,7 +967,14 @@ func draw_part(fp: Dictionary, point: Vector2, draft := true, canvas: CanvasItem
 		var ink := pad_color(fp,pad)
 		if draft:
 			draw_set_transform(loc,rotation)
-			paint_pad(self,pad,span,k,ink)
+			var profile: Dictionary=geometry.profile(pad)
+			if not profile.is_empty() and not profile.fast:
+				var scale := Vector2(k,-k if pad.get("geometryMirrored",false) else k)
+				draw_set_transform(loc,rotation,scale)
+				if pad.kind!="np_thru_hole" and geometry.mesh(pad.geometryRef).get_surface_count(): draw_mesh(geometry.mesh(pad.geometryRef),null,Transform2D.IDENTITY,ink)
+				var hole_ref: String=pad.geometryRef+"/holes"
+				if geometry.profiles.has(hole_ref) and geometry.mesh(hole_ref).get_surface_count(): draw_mesh(geometry.mesh(hole_ref),null,Transform2D.IDENTITY,BORE)
+			else: paint_pad(self,pad,span,k,ink)
 			draw_set_transform(Vector2.ZERO)
 		if show_label:
 			if span.y>span.x:

@@ -43,6 +43,8 @@ try {
     go -C cli vet ./...
     go -C cli test -count=1 -v ./...
     $id = [guid]::NewGuid().ToString('N')
+    & ./tests/ai-design.ps1 -Pcb $env:PCB_CLI -Directory (Join-Path $root "out/$id-ai") -Render:($env:PCB_TEST_RENDER -eq '1')
+    if ($env:PCB_TEST_REVIEW -eq "1") { & ./tests/assets.ps1 -Pcb $env:PCB_CLI -Directory (Join-Path $root "out/$id-parts") -Render:($env:PCB_TEST_RENDER -eq "1") }
     $board = Join-Path $root "out/$id.kicad_pcb"
     Copy-Item tests/fixtures/orbit.kicad_pcb $board
     & ./skills/pcb-cli/templates/move-one.ps1 -Pcb $env:PCB_CLI -Board $board -Reference U2 -Plan "out/$id.json" -Apply
@@ -96,6 +98,7 @@ try {
     if (!$NativeOnly) {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/workspace.gd') -- (Join-Path $root "out/$id-workspace-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/geometry.gd') -- (Join-Path $root "out/$id-geometry-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/stackup.gd') -- (Join-Path $root "out/$id-stackup-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")

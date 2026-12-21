@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sexpr.hpp"
+#include <sstream>
 
 namespace pcb {
 // Angles are exact integer microdegrees. The file's +Y axis points down.
@@ -58,6 +59,7 @@ inline Json materialize(const Json &source, const Json &placement) {
 		fp.erase("modelPath");
 	}
 	Transform t{ angle(source.at("angle")), angle(fp.at("angle")), source.at("layer") != fp.at("layer") };
+	fp["geometryMirrored"] = t.mirror;
 	if (fp.contains("reference")) {
 		auto &ref = fp["reference"];
 		if (t.mirror || t.old_angle != t.new_angle) {
@@ -75,6 +77,7 @@ inline Json materialize(const Json &source, const Json &placement) {
 		fp.erase("referenceLocal");
 	}
 	for (auto &pad : fp["pads"]) {
+		pad["geometryMirrored"] = t.mirror;
 		pad["angle"] = degrees(t.absolute(angle(pad.at("angle"))));
 		if (t.mirror) {
 			auto &y = pad["local"][1];
@@ -84,7 +87,62 @@ inline Json materialize(const Json &source, const Json &placement) {
 			}
 		}
 	}
-	fp["movable"] = fp.at("editable") == true && fp.at("locked") == false;
+	if (t.mirror && fp.contains("geometryBounds") && !fp.at("geometryBounds").is_null()) {
+		auto &b = fp["geometryBounds"];
+		auto lo = b[0][1];
+		b[0][1] = std::to_string(-nm(b[1][1].get<string>() + "nm"));
+		b[1][1] = std::to_string(-nm(lo.get<string>() + "nm"));
+	}
+	if (fp.contains("texts")) {
+		for (auto &text : fp["texts"]) {
+			Angle a = norm(t.absolute(angle(text.at("angle"))) + (t.mirror ? turn / 2 : 0));
+			text["angle"] = degrees(text.at("upright") == true ? a % (turn / 2) : a);
+			if (t.mirror || t.old_angle != t.new_angle) {
+				std::istringstream tokens(text.at("justify").get<string>());
+				string token, alignment;
+				bool mirrored = false;
+				static const std::map<string, string> opposite = { { "left", "right" }, { "right", "left" }, { "top", "bottom" }, { "bottom", "top" } };
+				bool reverse = text.at("upright") == true && a >= turn / 2;
+				bool toggle = t.mirror && flip_layer(text.at("layer")) != text.at("layer").get<string>();
+				while (tokens >> token) {
+					if (reverse && opposite.contains(token)) {
+						token = opposite.at(token);
+					}
+					if (token == "mirror") {
+						mirrored = true;
+						if (toggle) {
+							continue;
+						}
+					}
+					alignment += token + " ";
+				}
+				if (toggle && !mirrored) {
+					alignment += "mirror ";
+				}
+				text["justify"] = alignment;
+			}
+			if (t.mirror) {
+				text["local"][1] = std::to_string(-nm(text.at("local")[1].get<string>() + "nm"));
+				text["layer"] = flip_layer(text.at("layer"));
+			}
+		}
+	}
+	if (fp.contains("capabilities")) {
+		for (string op : { "move", "rotate", "flip" }) {
+			auto &cap = fp["capabilities"][op];
+			cap["available"] = cap.at("supported") == true && fp.at("locked") == false;
+			if (fp.at("locked") == true) {
+				cap["reason"] = "Locked footprint";
+			} else if (cap.at("supported") == true) {
+				cap["reason"] = "";
+			}
+		}
+		fp["movable"] = fp.at("capabilities").at("move").at("available");
+		fp["rotatable"] = fp.at("capabilities").at("rotate").at("available");
+		fp["flippable"] = fp.at("capabilities").at("flip").at("available");
+	} else {
+		fp["movable"] = fp.at("editable") == true && fp.at("locked") == false;
+	}
 	return fp;
 }
 
@@ -98,7 +156,13 @@ inline Json transform_pose(const Json &op, const Json &before, const Json &poses
 		return result;
 	}
 	require(!before.at("locked").get<bool>(), "locked footprint: " + fp.at("ref").get<string>());
-	require(fp.at("editable") == true, "unsupported footprint or board with groups/zones");
+	if (fp.contains("capabilities")) {
+		string action = kind == "move" ? "move" : kind;
+		auto &cap = fp.at("capabilities").at(action);
+		require(cap.at("supported") == true, action + " unavailable: " + cap.at("reason").get<string>());
+	} else {
+		require(fp.at("editable") == true, "unsupported footprint or board with groups/zones");
+	}
 	constexpr Nm limit = 2147483647;
 	auto read = [](const Json &v) { return nm(v.get<string>() + "nm"); };
 	auto &pos = before.at("position");
@@ -134,7 +198,9 @@ inline Json transform_pose(const Json &op, const Json &before, const Json &poses
 		}
 	} else if (kind == "flip") {
 		require(op.size() == 2 + size_t(pivot), "flip requires op, id and optional pivotId", 2);
-		require(fp.at("flippable") == true, "unsupported flip geometry");
+		if (!fp.contains("capabilities")) {
+			require(fp.at("flippable") == true, "unsupported flip geometry");
+		}
 		result["layer"] = flip_layer(before.at("layer"));
 		result["angle"] = degrees(turn / 2 - a);
 		if (result.contains("referenceLocal")) {
@@ -228,6 +294,16 @@ struct Patches {
 			insert(justify->end - 1, " mirror");
 		}
 	}
+	void mirror_nested(const Expr &e) {
+		for (auto &child : e.children) {
+			const auto &key = child.at(0);
+			if (key == "xy" || key == "start" || key == "mid" || key == "end" || key == "center" || key == "offset") {
+				mirror_xy(child);
+			} else {
+				mirror_nested(child);
+			}
+		}
+	}
 	void footprint(const Expr &e, const Json &p) {
 		auto &at = e.get("at");
 		for (int i = 0; i < 2; ++i) {
@@ -265,6 +341,9 @@ struct Patches {
 		set_angle(at, t.new_angle);
 		if (t.mirror) {
 			layers(e.get("layer"));
+			if (auto private_layers = e.find("private_layers")) {
+				layers(*private_layers);
+			}
 		}
 		for (const auto &item : e.children) {
 			const auto &kind = item.at(0);
@@ -277,6 +356,14 @@ struct Patches {
 			}
 			if (!t.mirror) {
 				continue;
+			}
+			if (kind == "pad") {
+				if (auto primitives = item.find("primitives")) {
+					mirror_nested(*primitives);
+				}
+				if (auto drill = item.find("drill")) {
+					mirror_nested(*drill);
+				}
 			}
 			for (auto &part : item.children) {
 				auto &key = part.at(0);

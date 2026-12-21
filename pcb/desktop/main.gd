@@ -162,7 +162,12 @@ func menu(parent: Control, title: String, actions: Dictionary) -> void:
 		m.get_popup().add_item(action)
 	m.get_popup().index_pressed.connect(func(i): actions.values()[i].call())
 
+var rendering := OS.get_cmdline_user_args().has("--pcb-render")
+
 func _ready() -> void:
+	if rendering:
+		docks.preferences.clear()
+		process_mode=Node.PROCESS_MODE_DISABLED
 	view.library=library
 	view.edges=edges
 	view.silk=silk
@@ -225,7 +230,7 @@ func _ready() -> void:
 		if paths.size() == 1 and paths[0].get_extension().to_lower() in ["kicad_pcb","kicad_pro"]:
 			projects.request_open(paths[0]))
 	build_settings()
-	docks.restore()
+	if not rendering: docks.restore()
 	add_child(library)
 	library.setup(self)
 	add_child(net_editor)
@@ -233,6 +238,10 @@ func _ready() -> void:
 	add_child(projects)
 	projects.setup(self)
 	var args := OS.get_cmdline_user_args()
+	if rendering:
+		root.hide()
+		preload("res://render_job.gd").run.call_deferred(self,args[-1])
+		return
 	if args.size()>0 and not args[0].begins_with("--"):
 		projects.request_open(args[0])
 	elif args.has("--smoke"):
@@ -451,7 +460,7 @@ func build_inspector(tabs: TabContainer) -> void:
 	selection_label.text = "  No selection"
 	selection_label.custom_minimum_size.y = 25
 	var fields := {"Transform":["X (mm)","Y (mm)","Rotation","Layer","Placement"],
-		"Footprint":["Reference","Value","Package","UUID"],"Electrical":["Pads","Nets"]}
+		"Footprint":["Reference","Value","Package","UUID","Geometry"],"Electrical":["Pads","Nets","Checks"]}
 	for heading in fields:
 		var fold := FoldableContainer.new()
 		fold.title = heading
@@ -1064,7 +1073,7 @@ func refresh_cards() -> void:
 		card.position.x=(first+i)*CARD_WIDTH
 		card.part=view.by_id[id]
 		card.selected=id in view.selection
-		card.tooltip_text=card.part.package
+		card.tooltip_text=Package.description(card.part)
 		card.queue_redraw()
 
 func select(id: String) -> void:
@@ -1075,6 +1084,7 @@ func select(id: String) -> void:
 	set_selection([id])
 
 func set_selection(ids: Array) -> void:
+	ids=view.group_selection(ids)
 	if (routing.visible or zones.visible or edges.visible or silk.visible) and not ids.is_empty():
 		set_tool("move")
 	cancel_placement_preview()
@@ -1090,6 +1100,9 @@ func set_selection(ids: Array) -> void:
 	var net_ids := {}
 	var layers := {}
 	var angles := {}
+	var can_rotate := true
+	var geometry_issues := PackedStringArray()
+	var check_reasons := PackedStringArray()
 	for id in ids:
 		if not view.by_id.has(id) or not view.visible_part(view.by_id[id]):
 			continue
@@ -1099,6 +1112,10 @@ func set_selection(ids: Array) -> void:
 		current = fp
 		locked += int(fp.locked)
 		can_edit = can_edit and fp.movable
+		can_rotate = can_rotate and fp.get("rotatable",fp.movable)
+		var issue := view.Geometry.issues(fp)
+		if issue!="": geometry_issues.append(fp.ref+": "+issue)
+		if not fp.get("capabilities",{}).get("internalDrc",{}).get("supported",true): check_reasons.append(fp.ref+": requires KiCad DRC")
 		can_flip = can_flip and fp.flippable
 		can_lock = can_lock and fp.lockable
 		layers[fp.layer] = true
@@ -1110,11 +1127,15 @@ func set_selection(ids: Array) -> void:
 	var count := view.selection.size()
 	var multi := count>1
 	view.movable = can_edit and count>0
+	for id in view.selection:
+		for group_id in view.by_id[id].get("groups",[]):
+			var group: Dictionary=view.board.get("groups",{}).get(group_id,{})
+			if group.get("supported",false) and not group.members.all(func(member): return member in view.selection): view.movable=false
 	pivot.disabled = not multi
 	position_row.visible = multi
 	arrange.update_selection(view.selection.keys(),view.by_id,view.movable)
-	actions.left.disabled = not view.movable
-	actions.right.disabled = not view.movable
+	actions.left.disabled = not view.movable or not can_rotate
+	actions.right.disabled = not view.movable or not can_rotate
 	actions.flip.disabled = not view.movable or not can_flip
 	actions.lock.disabled = count==0 or not can_lock
 	all_locked = count>0 and locked==count
@@ -1132,6 +1153,8 @@ func set_selection(ids: Array) -> void:
 			"Layer":current.layer if layers.size()==1 else "Mixed","Rotation":current.angle+"°" if angles.size()==1 else "Mixed",
 			"Pads":str(pads),"Nets":str(net_ids.size()),"Placement":"Editable" if can_edit else "Read only",
 			"X (mm)":"","Y (mm)":""}
+		values.Geometry="Complete" if geometry_issues.is_empty() else "Incomplete · inspect reasons"
+		values.Checks="Internal subset + KiCad" if check_reasons.is_empty() else "KiCad required"
 		if locked:
 			values.Placement = "Locked" if all_locked else "%d of %d locked" % [locked,count]
 		if multi:
@@ -1141,9 +1164,12 @@ func set_selection(ids: Array) -> void:
 	for key in info:
 		info[key].text=values.get(key,"")
 		info[key].tooltip_text=info[key].text
-		info[key].editable=view.movable and (key in ["X (mm)","Y (mm)"] or (key in ["Rotation","Value"] and not multi))
+		info[key].editable=view.movable and (key in ["X (mm)","Y (mm)"] or (key=="Rotation" and can_rotate and not multi) or (key=="Value" and not multi))
+	info.Geometry.tooltip_text="Curves tessellated within 250 nm plus rounding" if geometry_issues.is_empty() else "\n".join(geometry_issues)
+	info.Checks.tooltip_text="\n".join(check_reasons)
 	refresh_coordinates()
 	circuit.queue_redraw()
+	preview.tooltip_text=Package.description(current)
 	preview.part=current
 	preview.queue_redraw()
 	refresh_cards()
@@ -1152,7 +1178,7 @@ func set_selection(ids: Array) -> void:
 	spatial.refresh()
 
 func submit_angle(text: String) -> void:
-	if view.movable and view.selection.size()==1:
+	if view.movable and current.get("rotatable",true) and view.selection.size()==1:
 		submit_batch([{"op":"rotate","id":current.id,"angle":text.strip_edges().trim_suffix("°")}],revision)
 
 func change_anchor(id: String) -> void:
@@ -1275,7 +1301,7 @@ func toggle_lock() -> void:
 func transform_parts(kind: String, degrees := 0) -> void:
 	if current.is_empty():
 		return
-	if kind in ["rotate","flip"] and (not view.movable or (kind=="flip" and actions.flip.disabled)):
+	if kind in ["rotate","flip"] and (not view.movable or ((kind=="flip" and actions.flip.disabled) or (kind=="rotate" and actions.left.disabled))):
 		report("Selection contains locked or unsupported parts. Placement unchanged.")
 		return
 	view.cancel()
@@ -1379,7 +1405,7 @@ func apply_review() -> void:
 			accept.disabled=true
 
 func _exit_tree() -> void:
-	save_settings()
+	if not rendering: save_settings()
 
 func smoke() -> void:
 	for i in 500:

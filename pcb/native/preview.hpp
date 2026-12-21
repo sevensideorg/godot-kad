@@ -14,13 +14,6 @@ inline Json preview_geometry(const Expr &root) {
 	}
 	for (const auto &e : root.children) {
 		const auto &type = e.at(0);
-		if (type == "footprint") {
-			for (const auto &item : e.children) {
-				if (item.value("layer") == "Edge.Cuts") {
-					result["incomplete"] = true;
-				}
-			}
-		}
 		if (type == "arc") {
 			result["arcs"].push_back({ { "points", Json::array({ xy(e.get("start")), xy(e.get("mid")), xy(e.get("end")) }) },
 					{ "width", std::to_string(nm(e.value("width"))) }, { "layer", e.value("layer") }, { "net", e.value("net") } });

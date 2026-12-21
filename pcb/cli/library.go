@@ -165,7 +165,7 @@ func library(ctx context.Context, req obj) (obj, error) {
 		if err != nil {
 			return nil, err
 		}
-		result, err := call(ctx, "", obj{"command": "previewFootprint", "module": raw, "package": name})
+		result, err := call(ctx, "", obj{"command": "previewFootprint", "module": raw, "package": name, "archive": true})
 		if err == nil && result["ok"] == true {
 			result["data"].(obj)["module"] = raw
 		}

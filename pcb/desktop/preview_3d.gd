@@ -71,6 +71,7 @@ func setup(app, tabs: TabContainer) -> void:
 	details.selection_enabled=true
 	app.button(bar,"STEP…","",choose_model.bind(false),"Assign a STEP model to the selected component")
 	app.button(bar,"Clear STEP","",choose_model.bind(true),"Remove the selected component’s model assignment")
+	app.button(bar,"Reload parts","",reload_parts,"Refresh project assets and read assigned STEP files")
 	app.button(bar,"Check 3D","",check_models,"Load local STEP solids and check part-to-part interference")
 	checks=app.button(bar,"Report","",show_report)
 	checks.hide()
@@ -174,6 +175,12 @@ func assign(path: String) -> void:
 	if path.begins_with(root): path=path.trim_prefix(root)
 	editor.submit_batch([{"op":"setModel","id":target_id,"path":path}],model_revision)
 
+func reload_parts() -> void:
+	if editor.revision<0 or not editor.client.pending.is_empty(): return
+	reset_models()
+	editor.portraits.images.clear()
+	editor.client.send({"command":"inspect","loadSTEP":true})
+
 func check_models() -> void:
 	if editor.revision<0: return
 	reset_models()
@@ -249,13 +256,15 @@ func refresh() -> void:
 		assembly.build(view,meshes,flags.Mask.button_pressed)
 		rebuild_count+=1
 		radius=maxf(15,assembly.bounds.size.length()+assembly.thickness)
-		info.text="  Simplified parts   ·   %.2f × %.2f × %.2f mm   ·   rev %d" % [assembly.bounds.size.x,assembly.bounds.size.y,assembly.thickness,view.revision]
-		if checked>=0: info.text=info.text.replace("Simplified parts","%d STEP parts" % meshes.size())
-		var notes := []
+		var detailed: int=view.board.footprints.reduce(func(n,fp): return n+int(fp.has("mesh") or meshes.has(fp.id)),0)
+		var title := "%d loaded models" % detailed if detailed else "Simplified parts"
+		info.text="  %s   ·   %.2f × %.2f × %.2f mm   ·   rev %d" % [title,assembly.bounds.size.x,assembly.bounds.size.y,assembly.thickness,view.revision]
+		var notes: Array=view.board.get("assetWarnings",[]).duplicate()
 		if assembly.fallback: notes.append("Estimated outline")
 		if view.board.preview3D.thickness==null: notes.append("Default thickness")
 		if view.copper_layers.size()>2: notes.append("%d layers   ·   Hide Core to see inner copper" % view.copper_layers.size())
 		if assembly.approximation: notes.append("Approx. pads / vias")
+		if view.board.footprints.any(func(fp): return not fp.get("geometryIssues",[]).is_empty()): notes.append("Incomplete footprint geometry")
 		if view.board.zoneFillRequired: notes.append("Refill zones")
 		elif view.board.zones>0 and not view.board.zonesEnabled: notes.append("Complex zones omitted")
 		warning.text="  ·  ".join(notes)+"   " if not notes.is_empty() else ""

@@ -5,15 +5,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $design = (& $Pcb new --directory $Directory --name $Name --layers $Layers --width 30mm --height 20mm --json | ConvertFrom-Json).data
 $board = $design.board
-function Invoke-BoardCommand {
-    (& $Pcb @args --board $board --non-interactive --json | ConvertFrom-Json).data
-}
-function Submit-BoardEdits([array]$Operations) {
-    $revision = (& $Pcb inspect --board $board --json | ConvertFrom-Json).revision
-    $request = @{baseRevision=$revision; operations=$Operations} | ConvertTo-Json -Depth 12 -Compress
-    $plan = ($request | & $Pcb plan --input - --board $board --json | ConvertFrom-Json).data.plan | ConvertTo-Json -Depth 16 -Compress
-    $null = $plan | & $Pcb apply --input - --board $board --json
-}
+. "$PSScriptRoot/session.ps1"
 $parts = @(
     @{op='addFootprint';model='Connector 2';package='Starter:J_PinHeader_1x02';ref='J1';value='5V IN';position=@('6mm','10mm');symbol=@('38.1mm','50.8mm')}
     @{op='addFootprint';model='Resistor';package='Starter:R_0805';ref='R1';value='1k';position=@('15mm','10mm');symbol=@('88.9mm','50.8mm')}
@@ -42,7 +34,8 @@ foreach ($net in @(@('1','+5V','J1.2','R1.1'),@('2','LED_A','R1.2','D1.2'),@('3'
     foreach ($pin in $net[2..3]) { $ops += @{op='assignPadNet';id=$pins[$pin];net=$net[0]} }
 }
 Submit-BoardEdits $ops
-if ((Invoke-BoardCommand erc).findings.Count) { throw 'Check the LED circuit' }
+$check = Invoke-BoardCommand verify --input "$PSScriptRoot/led.intent.json"
+if (!$check.matches -or $check.ercFindings.Count) { throw 'Check the LED circuit' }
 Submit-BoardEdits @(@{op='setNetClass';id='Power';nets=@('+5V','GND');width='0.4mm';clearance='0.25mm';size='0.8mm';drill='0.4mm'})
 Submit-BoardEdits @(@{op='rotate';id=$led;degrees='180'})
 $ops = @()

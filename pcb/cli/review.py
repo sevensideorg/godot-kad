@@ -134,7 +134,18 @@ def model_path(name, root):
         path = path.with_suffix(".step")
     if path.suffix.lower() not in (".step", ".stp"):
         raise ValueError("Expected STEP or STP")
-    return regular(path)
+    path = regular(path)
+    manifest = path.with_name("part.json")
+    if path.name == "model.step" and manifest.exists():
+        asset = json.loads(regular(manifest).read_bytes())
+        if not asset.get("solid") or hashlib.sha256(path.read_bytes()).hexdigest() != asset.get("stepHash"):
+            raise ValueError("Unqualified or modified asset")
+    return path
+
+
+def mesh(shape):
+    vertices, faces = shape.tessellate(0.04, 0.2)
+    return dict(vertices=[[round(x, 5) for x in v.toTuple()] for v in vertices], faces=faces, conflict=False)
 
 
 def models(job):
@@ -143,14 +154,19 @@ def models(job):
     cache, shapes, meshes = {}, [], {}
     issues, collisions = [], []
     root = Path(job["board"]).parent
-    if not job["thickness"]:
+    local = job.get("local", False)
+    if not local and not job["thickness"]:
         raise ValueError("Set board thickness before checking interference")
-    half = float(job["thickness"]) / 2e6
+    half = 0 if local else float(job["thickness"]) / 2e6
     triangles = 0
     for part in job["parts"]:
-        if part["dnp"]:
+        if part["dnp"] and not local:
             continue
         ref = part["ref"]
+        visual = part.get("visual", {})
+        if visual.get("status") == "unresolved":
+            issues.append(f"{ref}: {visual['reason']}")
+            continue
         solids = []
         for spec in part.get("models", []):
             if spec["hidden"]:
@@ -173,6 +189,9 @@ def models(job):
                     if float(angle):
                         shape = shape.rotate((0, 0, 0), axis, -float(angle))
                 shape = shape.translate(tuple(map(float, spec.get("offset", (0, 0, 0)))))
+                if local:
+                    solids.append(shape)
+                    continue
                 back = part["layer"] == "B.Cu"
                 if back:
                     shape = shape.rotate((0, 0, 0), axes[0], 180)
@@ -188,13 +207,12 @@ def models(job):
                 issues.append(f"{ref}: hidden")
             continue
         shape = cq.Compound.makeCompound(solids)
-        vertices, faces = shape.tessellate(0.04, 0.2)
-        triangles += len(faces)
+        meshes[part["id"]] = mesh(shape)
+        triangles += len(meshes[part["id"]]["faces"])
         if triangles > 400000:
             raise ValueError("STEP preview exceeds 400,000 triangles")
-        meshes[part["id"]] = dict(vertices=[[round(x, 5) for x in v.toTuple()] for v in vertices],
-                                  faces=faces, conflict=False)
-        shapes.append((shape.BoundingBox(), shape, part))
+        if not local:
+            shapes.append((shape.BoundingBox(), shape, part))
     shapes.sort(key=lambda entry: entry[0].xmin)
     for i, (a, first, p) in enumerate(shapes):
         for b, second, q in shapes[i+1:]:
@@ -215,7 +233,7 @@ def models(job):
 
 try:
     job = json.load(sys.stdin.buffer)
-    result = models(job) if "parts" in job else plots(job)
+    result = build_asset(job) if "spec" in job else models(job) if "parts" in job else plots(job)
     print(json.dumps(result, allow_nan=False, separators=(",", ":")))
 except ImportError as error:
     print(json.dumps({"error": f"{error}. Install review-requirements.txt and set PCB_REVIEW_PYTHON."}))

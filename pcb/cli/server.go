@@ -297,7 +297,15 @@ func bridge(board string) error {
 		} else if req["command"] == "library" {
 			result, err = library(ctx, req)
 		} else {
+			loadSTEP := req["loadSTEP"] == true
+			delete(req, "loadSTEP")
 			result, err = call(ctx, board, req)
+			if err == nil && req["command"] == "inspect" && result["ok"] == true {
+				if data, _ := result["data"].(obj); data["footprints"] != nil {
+					report := resolveView(ctx, board, data, loadSTEP)
+					data["assetWarnings"] = report["warnings"]
+				}
+			}
 		}
 		cancel()
 		if err != nil {

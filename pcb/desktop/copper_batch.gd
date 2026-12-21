@@ -24,6 +24,11 @@ func shape(center: Vector2, span: Vector2, angle: float, ink: Color, radius := 0
 func track(a: Vector2, b: Vector2, width: float, ink: Color) -> void:
 	shape((a+b)/2,Vector2(a.distance_to(b)+width,width),(b-a).angle(),ink,width/2,1)
 
+func place(center: Vector2, angle: float, ink: Color, mirror := false) -> void:
+	var x := Vector2.from_angle(angle)
+	var y := x.orthogonal()*(1.0 if mirror else -1.0)
+	data.append_array(PackedFloat32Array([x.x,y.x,0,center.x,x.y,y.y,0,center.y,ink.r,ink.g,ink.b,ink.a,0,0,0,0]))
+
 func upload() -> void:
 	instance_count=data.size()/16
 	if instance_count: buffer=data

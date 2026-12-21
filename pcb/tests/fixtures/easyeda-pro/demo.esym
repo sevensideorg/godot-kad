@@ -1,0 +1,15 @@
+{"type":"DOCHEAD","ticket":0}||{"docType":"SYMBOL","uuid":"pro-symbol","editVersion":"4.1"}|
+{"type":"META","ticket":1,"id":"META"}||{"title":"Synthetic Pro symbol","docType":2}|
+{"type":"PART","ticket":2,"id":"1"}||{}|
+{"type":"PIN","ticket":3,"id":"pin1"}||{"partId":"1","x":0,"y":10,"length":10,"rotation":0,"yAxisDirection":"up"}|
+{"type":"ATTR","ticket":4,"id":"pin1Pin Number"}||{"parentId":"pin1","key":"Pin Number","value":"1"}|
+{"type":"ATTR","ticket":5,"id":"pin1Pin Name"}||{"parentId":"pin1","key":"Pin Name","value":"Pin 1"}|
+{"type":"ATTR","ticket":6,"id":"pin1Pin Type"}||{"parentId":"pin1","key":"Pin Type","value":"IN"}|
+{"type":"PIN","ticket":7,"id":"pin2"}||{"partId":"1","x":0,"y":20,"length":10,"rotation":0,"yAxisDirection":"up"}|
+{"type":"ATTR","ticket":8,"id":"pin2Pin Number"}||{"parentId":"pin2","key":"Pin Number","value":"2"}|
+{"type":"ATTR","ticket":9,"id":"pin2Pin Name"}||{"parentId":"pin2","key":"Pin Name","value":"Pin 2"}|
+{"type":"ATTR","ticket":10,"id":"pin2Pin Type"}||{"parentId":"pin2","key":"Pin Type","value":"OUT"}|
+{"type":"PIN","ticket":11,"id":"pin3"}||{"partId":"1","x":0,"y":30,"length":10,"rotation":0,"yAxisDirection":"up"}|
+{"type":"ATTR","ticket":12,"id":"pin3Pin Number"}||{"parentId":"pin3","key":"Pin Number","value":"3"}|
+{"type":"ATTR","ticket":13,"id":"pin3Pin Name"}||{"parentId":"pin3","key":"Pin Name","value":"Pin 3"}|
+{"type":"ATTR","ticket":14,"id":"pin3Pin Type"}||{"parentId":"pin3","key":"Pin Type","value":"Ground"}|

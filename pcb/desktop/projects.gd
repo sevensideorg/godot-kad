@@ -38,7 +38,7 @@ func setup(app) -> void:
 	if OS.has_feature("editor"):
 		base=ProjectSettings.globalize_path("res://../tests/fixtures")
 	sample=base.path_join("orbit.kicad_pcb").simplify_path()
-	if not OS.has_feature("editor"):
+	if not OS.has_feature("editor") and not editor.rendering:
 		var copy := ProjectSettings.globalize_path("user://orbit.kicad_pcb")
 		if not FileAccess.file_exists(copy): DirAccess.copy_absolute(sample,copy)
 		sample=copy

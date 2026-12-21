@@ -23,7 +23,7 @@ inline void check_ref(const string &ref) {
 
 // Insert only footprint children. Never copy a schematic association, the
 // old UUIDs, or electrical assignments into a new, independent board part.
-inline string instantiate(const string &raw, const string &package, const string &id, const string &ref, const Json &value, bool library) {
+inline string instantiate(const string &raw, const string &package, const string &id, const string &ref, const Json &value, bool library, bool archive = false) {
 	using zones::quote;
 	require(valid_uuid(id), "Expected lowercase footprint UUID", 2);
 	check_ref(ref);
@@ -49,10 +49,10 @@ inline string instantiate(const string &raw, const string &package, const string
 		if (skip.contains(kind)) {
 			continue;
 		}
-		bool object = kind == "property" || kind == "pad" || kind.starts_with("fp_");
+		bool object = kind == "property" || kind == "pad" || kind.starts_with("fp_") || (archive && kind == "zone");
 		static const std::set<string> metadata = { "descr", "tags", "attr", "model", "clearance", "zone_connect", "thermal_width", "thermal_gap", "solder_mask_margin", "solder_paste_margin", "solder_paste_ratio", "solder_paste_margin_ratio", "allow_soldermask_bridges", "private_layers", "autoplace_cost90", "autoplace_cost180" };
 		require(object || metadata.contains(kind), "Unsupported footprint field: " + kind);
-		require(e.value("layer") != "Edge.Cuts", "Footprints with board cutouts cannot be added");
+		require(archive || e.value("layer") != "Edge.Cuts", "Footprints with board cutouts cannot be added");
 		Patches patches;
 		if (kind == "property") {
 			require(e.atoms.size() == 3, "Expected footprint property name and value");
@@ -100,16 +100,17 @@ inline string instantiate(const string &raw, const string &package, const string
 	return text + ")";
 }
 
-inline Json parse_one(const string &text) {
+inline Json parse_one(const string &text, bool archive = false) {
 	Board sample("(kicad_pcb (version 20241229) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) " + text + ")");
 	require(sample.data.at("footprints").size() == 1, "Expected exactly one footprint");
 	auto fp = sample.data.at("footprints").front();
-	require(fp.at("editable") == true, "Unsupported pad or footprint geometry");
+	require(archive || fp.at("editable") == true, "Unsupported pad or footprint geometry");
 	return fp;
 }
 
 inline Json preview(const Json &req) {
-	return parse_one(instantiate(req.at("module"), req.at("package"), "abc12345-0000-4000-8000-000000000000", "U1", nullptr, true));
+	bool archive = req.value("archive", false);
+	return parse_one(instantiate(req.at("module"), req.at("package"), "abc12345-0000-4000-8000-000000000000", "U1", nullptr, true, archive), archive);
 }
 
 // Rebuild source offsets only for changes to membership. A null entry
@@ -264,8 +265,8 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 			place.erase("value");
 		}
 	}
-	string text = instantiate(raw, package, id, ref, op.value("value", Json(nullptr)), library);
-	auto fp = parse_one(text);
+	string text = instantiate(raw, package, id, ref, op.value("value", Json(nullptr)), library, library);
+	auto fp = parse_one(text, library);
 	if (library) {
 		place = pose(fp);
 	}

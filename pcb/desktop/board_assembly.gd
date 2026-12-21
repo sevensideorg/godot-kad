@@ -92,6 +92,7 @@ func build(source, meshes := {}, use_mask := false) -> void:
 			hole(View.mm(obj.position)-center,Vector2.ONE*float(obj.diameter)/1e6,0,false)
 	for fp in board.footprints:
 		for pad in fp.pads: add_pad(fp,pad)
+		add_graphics(fp)
 		if view.visible_part(fp):
 			var side := top if fp.layer=="F.Cu" else bottom
 			var part: Dictionary=side.step_mesh(meshes[fp.id],center) if meshes.has(fp.id) else side.add(fp,center,thickness)
@@ -170,6 +171,24 @@ func build_markings() -> void:
 			batch.stroke(loop[i-1],loop[i],float(item.width)/1e6,h,ink,s)
 	batch.instance(markings,surface)
 
+func add_graphics(fp: Dictionary) -> void:
+	if not fp.has("graphicsRef"): return
+	var profile: Dictionary=view.geometry.profiles.get(fp.graphicsRef,{})
+	for index in profile.get("elements",[]).size():
+		var e: Dictionary=profile.elements[index]
+		var layer: String=e.layer
+		if fp.get("geometryMirrored",false): layer=("B."+layer.substr(2)) if layer.begins_with("F.") else (("F."+layer.substr(2)) if layer.begins_with("B.") else layer)
+		if not layer in heights and layer not in ["F.SilkS","B.SilkS"]: continue
+		if not view.layers.get(layer,false): continue
+		var ref := str(fp.graphicsRef)+"/element/"+str(index)
+		if not view.geometry.profiles.has(ref): view.geometry.profiles[ref]={"elements":[e]}
+		var proxy := {"geometryRef":ref,"local":["0","0"],"angle":fp.angle,"geometryMirrored":fp.get("geometryMirrored",false)}
+		for loops in view.geometry.transformed_polygons(fp,proxy,center):
+			if layer in heights: land_loops(loops,layer,e.get("net",""))
+			else:
+				var sign_y := 1.0 if layer=="F.SilkS" else -1.0
+				traces.sheet(loops,sign_y*(thickness/2+0.065),Parts.WHITE,sign_y)
+
 func update_zone_styles() -> void:
 	for mesh in zone_meshes:
 		var alpha: float=view.zones.alpha(zone_meshes[mesh])
@@ -191,6 +210,22 @@ func add_pad(fp: Dictionary, pad: Dictionary) -> void:
 	var loc := View.mm(fp.position)-center+View.mm(pad.local).rotated(-deg_to_rad(float(fp.angle)))
 	var angle := -deg_to_rad(float(pad.angle))
 	var bore := PackedVector2Array()
+	if pad.has("geometryRef"):
+		bore=view.geometry.hole(fp,pad,center)
+		if not bore.is_empty():
+			var box := Rect2(bore[0],Vector2.ZERO)
+			for p in bore: box=box.expand(p)
+			var hole_center := box.get_center()
+			if not holes.has(hole_center):
+				holes[hole_center]={"loop":bore,"radius":minf(float(pad.drillSize[0]),float(pad.drillSize[1]))/2e6}
+				barrels.side(bore,bore,-thickness/2-0.04,thickness/2+0.04,Color("bb8647") if pad.kind!="np_thru_hole" else CORE,true)
+		if pad.kind=="np_thru_hole" or not view.layers.Footprints: return
+		if view.filter_net and view.active_net!="" and pad.net!=view.active_net: return
+		if not view.geometry.profile(pad).get("complete",false): approximation=true
+		for layer in heights:
+			if view.layers[layer] and (layer in pad.layers or "*.Cu" in pad.layers or ("F&B.Cu" in pad.layers and layer in ["F.Cu","B.Cu"])):
+				for loops in view.geometry.transformed_polygons(fp,pad,center): land_loops(loops,layer,pad.net)
+		return
 	if pad.drillSize!=null:
 		bore=hole(loc,View.mm(pad.drillSize),angle,pad.kind!="np_thru_hole")
 	if pad.kind=="np_thru_hole" or not view.layers.Footprints: return
@@ -202,6 +237,20 @@ func add_pad(fp: Dictionary, pad: Dictionary) -> void:
 	for layer in heights:
 		if view.layers[layer] and (layer in pad.layers or "*.Cu" in pad.layers or ("F&B.Cu" in pad.layers and layer in ["F.Cu","B.Cu"])):
 			land(rim,bore,layer,pad.net)
+
+func land_loops(loops: Array,layer: String,net: String) -> void:
+	var s := 1.0 if layer=="F.Cu" else -1.0
+	var h := height(layer,0.04)
+	var color := HIGHLIGHT if view.active_net!="" and view.active_net==net else GOLD
+	pads.sheet(loops,h,color,s)
+	if layer not in ["F.Cu","B.Cu"]: return
+	for loop in loops:
+		var rim: PackedVector2Array=loop.duplicate()
+		if Geometry2D.is_polygon_clockwise(rim): rim.reverse()
+		var inner := false
+		for other in loops:
+			if other!=loop and Geometry2D.is_point_in_polygon(loop[0],other): inner=not inner
+		pads.side(rim,rim,minf(h,s*thickness/2),maxf(h,s*thickness/2),color,inner)
 
 func height(layer: String,offset: float) -> float:
 	if layer=="F.Cu": return thickness/2+offset

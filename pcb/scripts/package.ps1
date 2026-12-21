@@ -1,6 +1,7 @@
 #requires -Version 7.3
 param(
     [string]$Godot = 'godot',
+    [ValidatePattern('^$|^-[a-z0-9][a-z0-9.-]*$')] [string]$Suffix = '',
     [ValidateSet('windows','linux')] [string]$Target = 'windows',
     [ValidateSet('x64','arm64')] [string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 )
@@ -31,15 +32,17 @@ try {
         Copy-Item (Join-Path $bin $tool) $stage
     }
     & $Godot --headless --path desktop --export-release $preset (Join-Path $stage $app)
-    Copy-Item tests/fixtures/orbit.kicad_pcb,README.md,review-requirements.txt,scripts/install.ps1,scripts/bundle.ps1,scripts/acceptance.ps1 $stage
-    Copy-Item licenses,skills,contracts -Recurse $stage
-    $null = New-Item -ItemType Directory "$stage/docs"
-    Copy-Item docs/jlcpcb-integration.ja.md,docs/supplier-workflow.ja.md,docs/ai-design.ja.md,docs/release-gates.ja.md,docs/step-review.png,docs/gerber-review.png,docs/stackup.png,docs/sync.png,docs/symbol-library.png,docs/sheets.png,docs/circuit.png,docs/beacon-export.png,docs/integrated-cad.ja.md,docs/silk.png,docs/silk-3d.png,docs/projects.png,docs/nets.png,docs/library.png,docs/outline.png,docs/outline-3d.png,docs/zone-guides.png,docs/zones.png,docs/routing-guides.png,docs/verification-preview.ja.md,docs/editor-v0.8.png,docs/verification-v0.8.ja.md "$stage/docs/"
+    Copy-Item tests/fixtures/orbit.kicad_pcb,review-requirements.txt,scripts/install.ps1,scripts/bundle.ps1,scripts/acceptance.ps1 $stage
+    Copy-Item docs/package-readme.md "$stage/README.md"
+    Copy-Item README.md "$stage/User-Guide.ja.md"
+    Copy-Item licenses,skills,contracts,docs,benchmarks -Recurse $stage
     Copy-Item ../LICENSE.txt,../COPYRIGHT.txt,../AUTHORS.md "$stage/licenses/"
+    Get-ChildItem $stage -Directory -Recurse -Filter __pycache__ | Remove-Item -Recurse -Force
     $files = Get-BundleFiles $stage $Target $Architecture
-    [ordered]@{ version=$version; platform=$Target; architecture=$Architecture; files=$files } |
+    [ordered]@{ version=$version; release="$version$Suffix"; platform=$Target; architecture=$Architecture
+        sourceCommit=(& git rev-parse HEAD).Trim(); sourceDirty=[bool](& git status --porcelain); files=$files } |
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath "$stage/bundle.json" -Encoding utf8NoBOM
-    $base = Join-Path $root "out/PCB-Studio-$version-$Target-$Architecture"
+    $base = Join-Path $root "out/PCB-Studio-$version$Suffix-$Target-$Architecture"
     if ($Target -eq 'windows') {
         $archive = "$base.zip"
         Compress-Archive -Path "$stage/*" -DestinationPath $archive -Force

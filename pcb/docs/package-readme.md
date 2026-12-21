@@ -9,7 +9,8 @@ No Go toolchain, Godot editor or PowerShell installation is needed to launch the
 
 For AI agents, open `skills/pcb-cli/SKILL.md` and invoke `pcb.exe` in this folder.
 It supports JSON transactions, shared Undo and revision-bound PNG/SVG output.
-2D output needs no Godot runtime, GPU or display server.
+2D output needs no Godot runtime, GPU, browser or display server.
+Chromium is neither bundled nor required.
 For example: `pcb.exe version --json` and `pcb.exe --help`.
 PowerShell example scripts and the optional ZIP installer need PowerShell 7.3+.
 

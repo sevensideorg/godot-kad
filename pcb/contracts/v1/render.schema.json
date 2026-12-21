@@ -16,6 +16,7 @@
     "warnings": {"type":"array","items":{"type":"string"}},
     "missingGlyphs": {"type":"array","items":{"type":"string"}},
     "smallLabelsOmitted": {"type":"integer","minimum":0},
+    "clippedText": {"type":"array","maxItems":100,"items":{"type":"object","required":["id","text","boundsPx"],"properties":{"id":{"type":"string"},"text":{"type":"string"},"boundsPx":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}}}}},
     "originPx": {"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},
     "pixelsPerMm": {"type":"number","exclusiveMinimum":0},
     "geometry": {"type":"object","required":["version","toleranceNm","incomplete"]},
@@ -23,7 +24,7 @@
     "textOverlaps": {"type":"array"}
   },
   "allOf": [
-    {"if":{"properties":{"backend":{"const":"software"}}},"then":{"required":["geometry","targets","originPx","pixelsPerMm","missingGlyphs","smallLabelsOmitted"],"properties":{"view":{"enum":["pcb","schematic"]},"renderer":{"const":"software/1"}}}},
+    {"if":{"properties":{"backend":{"const":"software"}}},"then":{"required":["geometry","targets","originPx","pixelsPerMm","missingGlyphs","smallLabelsOmitted","clippedText"],"properties":{"view":{"enum":["pcb","schematic"]},"renderer":{"const":"software/1"}}}},
     {"if":{"properties":{"backend":{"const":"godot"}}},"then":{"properties":{"format":{"const":"png"},"renderer":{"const":"godot-snapshot/1"}}}}
   ]
 }

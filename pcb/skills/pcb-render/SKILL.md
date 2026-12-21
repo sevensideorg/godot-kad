@@ -5,7 +5,7 @@ description: Capture and analyze a schematic, PCB layout or 3D view of the curre
 
 Use `pcb inspect --board BOARD --json` for revision N, then `pcb render --board BOARD --revision N --view pcb --focus U1 --output u1.png --json`. Omit focus for an overview. Resolve ambiguous references by UUID.
 
-PCB/schematic default to software PNG/SVG without Godot, GPU or display. Use `.svg` for vector output and `--width`/`--height` (128..4096 pixels) for sizing. Read `missingGlyphs` and `smallLabelsOmitted`; focus or enlarge when detail is hidden.
+PCB/schematic default to software PNG/SVG without Godot, GPU, browser or display. Use `.svg` for vector output and `--width`/`--height` (128..4096 pixels) for sizing. Read `missingGlyphs`, `smallLabelsOmitted` and `clippedText`; focus or enlarge when detail is hidden.
 
 - `schematic` accepts `--sheet UUID`. Inspect the PNG and `textOverlaps` for reference, value, pin and net-label collisions. If `schematic.minPinFontPx` is below 8, capture the symbol with `--focus UUID` to read dense text.
 - `pcb` shows copper and labels. For either 2D view convert pixels via (pixel − originPx) / pixelsPerMm.

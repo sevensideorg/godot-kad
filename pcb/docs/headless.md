@@ -1,7 +1,7 @@
 # CLI-only design and snapshot rendering
 
 On Linux x64, place matching `pcb` and `pcb-core` executables in one directory.
-No Godot, display server, Python, KiCad, AI client or PCB account is required for
+No Godot, browser, display server, Python, KiCad, AI client or PCB account is required for
 project creation, supported part authoring, placement/routing, internal checks,
 save/recovery, BOM-only export or 2D PNG/SVG output. Fonts are embedded in the CLI;
 system font installation is unnecessary. The C++ binary still needs its OS runtime libraries.
@@ -37,9 +37,17 @@ software backend by default. Both `pcb` and `schematic` support PNG and SVG;
 128..4096 pixel dimensions. The same immutable scene drives both formats, including
 embedded text outlines. Read geometry/text warnings; small board labels may be
 omitted at overview scale. Unsupported characters are explicitly reported.
+Camera fitting includes measured text bounds for the focused component, or the
+entire view without focus. A focused component stays at the image center; long
+pin labels shrink to a minimum of 6 px, with small text reported below 8 px.
+Remaining clipping, including nearby page labels, is reported in `clippedText`
+(up to 100 entries) with a warning. Increase the image width rather than treating
+a truncated net name as complete.
 The result data contract is [render.schema.json](../contracts/v1/render.schema.json).
 Software schematics use named terminal labels for generated circuits and preserved
 wire artwork for imports; text placement can differ from the desktop editor.
+Source NC crosses and label collision reports are retained. Artwork IDs identify
+source labels; entries lacking a source ID use a sheet/artwork index for display diagnostics.
 
 ```sh
 pcb render --board BOARD --view pcb --output board.png --json

@@ -97,19 +97,27 @@ type softwareScene struct {
 	warnings     []string
 	incomplete   []obj
 	targets      []obj
-	textBoxes    []obj
+	textBoxes    []renderTextBox
 	minPinFont   float64
 	smallLabels  int
 	symbolIssues []obj
 }
+type renderTextBox struct {
+	id, text string
+	box      box2
+	at       point2 // World anchor; pin-label pixel offsets do not scale with the camera.
+}
 
 func (s *softwareScene) label(p point2, text string, px, angle float64, mirror bool, ink, owner string) error {
+	return s.labelAt(p, point2{}, text, px, angle, mirror, ink, owner)
+}
+func (s *softwareScene) labelAt(p, offsetPx point2, text string, px, angle float64, mirror bool, ink, owner string) error {
 	if text == "" {
 		return nil
 	}
-	b, err := s.canvas.Text(p, text, px, angle, mirror, ink)
-	if b.Valid && owner != "" {
-		s.textBoxes = append(s.textBoxes, obj{"id": owner, "text": text, "box": b})
+	b, err := s.canvas.Text(p.Add(offsetPx.Mul(1/s.canvas.Scale)), text, px, angle, mirror, ink)
+	if b.Valid {
+		s.textBoxes = append(s.textBoxes, renderTextBox{owner, text, b, p})
 	}
 	return err
 }
@@ -201,24 +209,85 @@ func softwareRenderScene(ctx context.Context, job obj, width, height int) (*soft
 		}
 		bounds = bounds.Grow(14)
 	}
-	canvas, err := drawing.New(width, height, bounds)
-	if err != nil {
-		return nil, nil, err
+	var pivot point2
+	if focus != "" {
+		for _, part := range parts {
+			if part["id"] == focus {
+				pivot = renderPoint(part["position"])
+				break
+			}
+		}
+		half := point2{X: math.Max(math.Abs(bounds.Min.X-pivot.X), math.Abs(bounds.Max.X-pivot.X)), Y: math.Max(math.Abs(bounds.Min.Y-pivot.Y), math.Abs(bounds.Max.Y-pivot.Y))}
+		bounds = box2{Min: pivot.Sub(half), Max: pivot.Add(half), Valid: true}
 	}
-	s := &softwareScene{canvas: canvas, minPinFont: 256, targets: []obj{}, incomplete: []obj{}, symbolIssues: []obj{}}
-	bg := "0e131c"
-	if view == "schematic" {
-		bg = "20252c"
+	var s *softwareScene
+	focusScale := math.Inf(1)
+	viewport := box2{Min: point2{}, Max: point2{X: float64(width), Y: float64(height)}, Valid: true}
+	// Fixed-size fonts need a second camera fit after their actual outlines are known.
+	// Bound the work; labels too wide for the image are explicitly reported below.
+	for attempt := 0; attempt < 4; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		canvas, err := drawing.New(width, height, bounds)
+		if err != nil {
+			return nil, nil, err
+		}
+		if focus != "" {
+			canvas.Scale = math.Min(canvas.Scale, focusScale)
+			canvas.Origin = viewport.Max.Mul(.5).Sub(pivot.Mul(canvas.Scale))
+		}
+		s = &softwareScene{canvas: canvas, minPinFont: 256, targets: []obj{}, incomplete: []obj{}, symbolIssues: []obj{}}
+		bg := "0e131c"
+		if view == "schematic" {
+			bg = "20252c"
+		}
+		// Background is part of the scene so PNG and SVG have identical opacity.
+		worldViewport := box2{Min: point2{}.Sub(canvas.Origin).Mul(1 / canvas.Scale), Max: viewport.Max.Sub(canvas.Origin).Mul(1 / canvas.Scale), Valid: true}
+		s.canvas.Polygon(boxPoints(worldViewport), bg)
+		if view == "pcb" {
+			err = s.board(ctx, data)
+		} else {
+			err = s.schematic(ctx, data, parts, stringValue(job, "sheet"))
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		wanted := bounds
+		fits := true
+		for _, label := range s.textBoxes {
+			if focus != "" && label.id != focus {
+				continue
+			}
+			b := label.box.Grow(8)
+			if viewport.Contains(b) {
+				continue
+			}
+			fits = false
+			if focus != "" {
+				focusScale = math.Min(focusScale, label.focusedScale(canvas, pivot))
+			} else {
+				wanted.Include(b.Min.Sub(canvas.Origin).Mul(1 / canvas.Scale))
+				wanted.Include(b.Max.Sub(canvas.Origin).Mul(1 / canvas.Scale))
+			}
+		}
+		if fits || focus != "" && focusScale >= canvas.Scale {
+			break
+		}
+		bounds = wanted
 	}
-	// Background is part of the scene so PNG and SVG have identical opacity.
-	s.canvas.Polygon([]point2{{X: -canvas.Origin.X / canvas.Scale, Y: -canvas.Origin.Y / canvas.Scale}, {X: (float64(width) - canvas.Origin.X) / canvas.Scale, Y: -canvas.Origin.Y / canvas.Scale}, {X: (float64(width) - canvas.Origin.X) / canvas.Scale, Y: (float64(height) - canvas.Origin.Y) / canvas.Scale}, {X: -canvas.Origin.X / canvas.Scale, Y: (float64(height) - canvas.Origin.Y) / canvas.Scale}}, bg)
-	if view == "pcb" {
-		err = s.board(ctx, data)
-	} else {
-		err = s.schematic(ctx, data, parts, stringValue(job, "sheet"))
+	canvas := s.canvas
+	clippedText := []obj{}
+	for _, label := range s.textBoxes {
+		if !viewport.Contains(label.box) && (focus == "" || label.id == focus || viewport.Intersects(label.box)) {
+			clippedText = append(clippedText, obj{"id": label.id, "text": label.text, "boundsPx": [][]float64{{label.box.Min.X, label.box.Min.Y}, {label.box.Max.X, label.box.Max.Y}}})
+			if len(clippedText) == 100 {
+				break
+			}
+		}
 	}
-	if err != nil {
-		return nil, nil, err
+	if len(clippedText) > 0 {
+		s.warnings = append(s.warnings, "Text clipped by image bounds; inspect clippedText or increase image dimensions")
 	}
 	for _, fp := range renderList(data["footprints"]) {
 		if len(renderList(fp["geometryIssues"])) > 0 {
@@ -249,7 +318,7 @@ func softwareRenderScene(ctx context.Context, job obj, width, height int) (*soft
 	sort.Strings(s.warnings)
 	s.warnings = compactStrings(s.warnings)
 	meta := obj{"renderer": "software/1", "backend": "software", "originPx": []float64{canvas.Origin.X, canvas.Origin.Y}, "pixelsPerMm": canvas.Scale, "warnings": s.warnings, "targets": s.targets, "missingGlyphs": canvas.MissingGlyphs, "smallLabelsOmitted": s.smallLabels,
-		"geometry": obj{"version": 1, "toleranceNm": "250", "incomplete": s.incomplete}}
+		"geometry": obj{"version": 1, "toleranceNm": "250", "incomplete": s.incomplete}, "clippedText": clippedText}
 	if view == "schematic" {
 		if s.minPinFont == 256 {
 			s.minPinFont = 0
@@ -422,12 +491,17 @@ func (s *softwareScene) board(ctx context.Context, data obj) error {
 			if pad["kind"] == "np_thru_hole" {
 				continue
 			}
-			if !padHasCopper(pad) {
+			layer := padCopperLayer(pad)
+			if layer == "" {
 				continue
 			}
-			ink := colors[stringValue(fp, "layer")]
-			if pad["kind"] == "thru_hole" {
+			ink := colors[layer]
+			if pad["kind"] == "thru_hole" || layer == "*.Cu" {
 				ink = "e9b767"
+			}
+			if ink == "" {
+				s.omit(stringValue(pad, "id"), "Unknown copper layer "+layer)
+				continue
 			}
 			if len(profile) == 0 {
 				s.omit(stringValue(pad, "id"), "Missing pad profile")
@@ -484,7 +558,7 @@ func (s *softwareScene) board(ctx context.Context, data obj) error {
 		for _, pad := range renderList(fp["pads"]) {
 			span := renderPoint(pad["size"]).Mul(s.canvas.Scale)
 			number := stringValue(pad, "number")
-			if !padHasCopper(pad) || pad["drillSize"] != nil || number == "" || math.Min(span.X, span.Y) < 14 {
+			if padCopperLayer(pad) == "" || pad["drillSize"] != nil || number == "" || math.Min(span.X, span.Y) < 14 {
 				continue
 			}
 			at := renderPoint(fp["position"]).Add(renderPoint(pad["local"]).Rotate(renderAngle(fp["angle"])))
@@ -525,13 +599,17 @@ func (s *softwareScene) board(ctx context.Context, data obj) error {
 func visibleMarking(layer string) bool {
 	return layer == "F.SilkS" || layer == "B.SilkS" || layer == "Dwgs.User"
 }
-func padHasCopper(pad obj) bool {
+func padCopperLayer(pad obj) string {
+	layer := ""
 	for _, l := range stringSlice(pad["layers"]) {
 		if strings.HasSuffix(l, ".Cu") {
-			return true
+			if layer != "" && layer != l {
+				return "*.Cu"
+			}
+			layer = l
 		}
 	}
-	return false
+	return layer
 }
 func cloneRenderObject(o obj) obj {
 	out := obj{}
@@ -628,7 +706,7 @@ func schematicBody(s obj) box2 {
 func (s *softwareScene) schematic(ctx context.Context, data obj, parts []obj, sheet string) error {
 	circuit := renderObject(data["circuit"])
 	retained := circuit["project"] != nil
-	for _, item := range renderList(renderObject(circuit["artwork"])[sheet]) {
+	for i, item := range renderList(renderObject(circuit["artwork"])[sheet]) {
 		p := renderPoints(item["points"])
 		if len(p) > 1 {
 			s.canvas.Poly(p, "72dcb5", .15, false)
@@ -637,8 +715,17 @@ func (s *softwareScene) schematic(ctx context.Context, data obj, parts []obj, sh
 		if item["kind"] == "junction" {
 			s.canvas.Circle(at, .3, "72dcb5")
 		}
+		if item["kind"] == "no_connect" {
+			r := math.Max(.45, 3/s.canvas.Scale)
+			s.canvas.Line(at.Sub(point2{X: r, Y: r}), at.Add(point2{X: r, Y: r}), .15, "72dcb5")
+			s.canvas.Line(at.Add(point2{X: -r, Y: r}), at.Add(point2{X: r, Y: -r}), .15, "72dcb5")
+		}
 		if item["text"] != nil {
-			if err := s.label(at, stringValue(item, "text"), 12, 0, false, "72dcb5", ""); err != nil {
+			id := stringValue(item, "id")
+			if id == "" {
+				id = fmt.Sprintf("%s/artwork/%d", sheet, i)
+			}
+			if err := s.label(at, stringValue(item, "text"), 12, 0, false, "72dcb5", id); err != nil {
 				return err
 			}
 		}
@@ -752,30 +839,19 @@ func (s *softwareScene) schematic(ctx context.Context, data obj, parts []obj, sh
 				}
 			}
 			px := math.Max(6, math.Min(12, spacing*s.canvas.Scale*.65))
-			s.minPinFont = math.Min(s.minPinFont, px)
-			if px < 8 {
-				s.warnings = append(s.warnings, "Dense pin text; increase image dimensions or focus a component")
-			}
+			s.pinFont(px)
 			if err := s.label(p.Add(q).Mul(.5).Add(point2{X: -out.Y, Y: out.X}.Mul((px*.75+2)/s.canvas.Scale)), stringValue(pin, "number"), px, 0, false, "a6b9c9", id); err != nil {
 				return err
 			}
 			label := stringValue(pin, "label")
 			if label != "" && len(strokes) == 0 {
-				gap := (float64(len([]rune(label)))*px*.29 + 5) / s.canvas.Scale
-				if out.Y != 0 {
-					gap = (px/2 + 3) / s.canvas.Scale
-				}
-				if err := s.label(q.Sub(out.Mul(gap)), label, px, 0, false, "d1e4ef", id); err != nil {
+				if err := s.pinLabel(q, out.Mul(-1), label, px, 5, "d1e4ef", id); err != nil {
 					return err
 				}
 			}
 			if !retained && stringValue(pin, "net") != "" {
 				name := stringValue(pin, "name")
-				gap := (float64(len([]rune(name)))*px*.29 + 9) / s.canvas.Scale
-				if out.Y != 0 {
-					gap = (px/2 + 5) / s.canvas.Scale
-				}
-				if err := s.label(p.Add(out.Mul(gap)), name, px, 0, false, "72dcb5", id); err != nil {
+				if err := s.pinLabel(p, out, name, px, 9, "72dcb5", id); err != nil {
 					return err
 				}
 			}
@@ -790,19 +866,69 @@ func (s *softwareScene) schematic(ctx context.Context, data obj, parts []obj, sh
 	}
 	return nil
 }
+func (s *softwareScene) pinLabel(at, direction point2, text string, px, padding float64, ink, id string) error {
+	span, err := s.canvas.TextSize(text, px)
+	if err != nil {
+		return err
+	}
+	// Leave room on either side of a centered component. Wider labels remain
+	// readable where possible; unavoidably clipped text is reported in metadata.
+	budget := math.Max(16, float64(s.canvas.Width-96)/2-padding)
+	if span.X > budget {
+		px = math.Max(6, px*budget/span.X)
+		span, err = s.canvas.TextSize(text, px)
+		if err != nil {
+			return err
+		}
+	}
+	s.pinFont(px)
+	gap := math.Abs(direction.X)*span.X/2 + math.Abs(direction.Y)*span.Y/2 + padding
+	return s.labelAt(at, direction.Mul(gap), text, px, 0, false, ink, id)
+}
+func (s *softwareScene) pinFont(px float64) {
+	s.minPinFont = math.Min(s.minPinFont, px)
+	if px < 8 {
+		s.warnings = append(s.warnings, "Dense pin text; increase image dimensions or focus a component")
+	}
+}
+func (text renderTextBox) focusedScale(canvas *drawing.Scene, pivot point2) float64 {
+	anchor := canvas.Map(text.at)
+	d := text.at.Sub(pivot)
+	limit := canvas.Scale
+	for _, axis := range []struct{ distance, low, high, half float64 }{
+		{d.X, text.box.Min.X - anchor.X, text.box.Max.X - anchor.X, float64(canvas.Width)/2 - 8},
+		{d.Y, text.box.Min.Y - anchor.Y, text.box.Max.Y - anchor.Y, float64(canvas.Height)/2 - 8},
+	} {
+		available := axis.half - axis.high
+		if axis.distance < 0 {
+			available = axis.half + axis.low
+		}
+		if axis.distance != 0 && available > 0 {
+			limit = math.Min(limit, available/math.Abs(axis.distance))
+		}
+	}
+	return limit
+}
 func (s *softwareScene) overlaps() []obj {
 	// Sweep visible text boxes, bounded just like the Godot metadata report.
-	sort.SliceStable(s.textBoxes, func(i, j int) bool { return s.textBoxes[i]["box"].(box2).Min.X < s.textBoxes[j]["box"].(box2).Min.X })
+	viewport := box2{Min: point2{}, Max: point2{X: float64(s.canvas.Width), Y: float64(s.canvas.Height)}, Valid: true}
+	visible := make([]renderTextBox, 0, len(s.textBoxes))
+	for _, label := range s.textBoxes {
+		if viewport.Intersects(label.box) {
+			visible = append(visible, label)
+		}
+	}
+	sort.SliceStable(visible, func(i, j int) bool { return visible[i].box.Min.X < visible[j].box.Min.X })
 	hits := []obj{}
-	for i, a := range s.textBoxes {
-		p := a["box"].(box2)
-		for _, b := range s.textBoxes[i+1:] {
-			q := b["box"].(box2)
+	for i, a := range visible {
+		p := a.box
+		for _, b := range visible[i+1:] {
+			q := b.box
 			if q.Min.X >= p.Max.X {
 				break
 			}
-			if q.Min.Y < p.Max.Y && q.Max.Y > p.Min.Y {
-				hits = append(hits, obj{"ids": []any{a["id"], b["id"]}, "labels": []any{a["text"], b["text"]}})
+			if p.Intersects(q) {
+				hits = append(hits, obj{"ids": []any{a.id, b.id}, "labels": []any{a.text, b.text}})
 				if len(hits) == 100 {
 					return hits
 				}

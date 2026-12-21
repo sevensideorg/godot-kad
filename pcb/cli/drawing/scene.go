@@ -50,6 +50,12 @@ func (b Box) Grow(v float64) Box {
 }
 func (b Box) Center() Point { return b.Min.Add(b.Max).Mul(.5) }
 func (b Box) Size() Point   { return b.Max.Sub(b.Min) }
+func (b Box) Intersects(q Box) bool {
+	return b.Valid && q.Valid && b.Min.X < q.Max.X && b.Max.X > q.Min.X && b.Min.Y < q.Max.Y && b.Max.Y > q.Min.Y
+}
+func (b Box) Contains(q Box) bool {
+	return b.Valid && q.Valid && b.Min.X <= q.Min.X && b.Max.X >= q.Max.X && b.Min.Y <= q.Min.Y && b.Max.Y >= q.Max.Y
+}
 
 type Command struct {
 	Op     byte

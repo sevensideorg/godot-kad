@@ -46,12 +46,16 @@ type glyph struct {
 	advance float64
 }
 
-func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill string) (Box, error) {
+type textLayout struct {
+	glyphs                    []glyph
+	advance, baseline, height float64
+}
+
+func (s *Scene) layoutText(text string, px float64) (textLayout, error) {
 	px = math.Max(6, math.Min(256, px))
 	ppem := fixed.Int26_6(px * 64)
 	var buffer sfnt.Buffer
-	var glyphs []glyph
-	advance := 0.
+	var layout textLayout
 	for _, r := range text {
 		if r == '\n' || r == '\r' {
 			r = ' '
@@ -61,7 +65,7 @@ func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill
 		for _, f := range s.fonts.list {
 			i, err := f.GlyphIndex(&buffer, r)
 			if err != nil {
-				return Box{}, err
+				return layout, err
 			}
 			if i != 0 {
 				face = f
@@ -76,25 +80,31 @@ func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill
 		}
 		a, err := face.GlyphAdvance(&buffer, index, ppem, font.HintingNone)
 		if err != nil {
-			return Box{}, err
+			return layout, err
 		}
-		glyphs = append(glyphs, glyph{face, index, float64(a) / 64})
-		advance += float64(a) / 64
+		layout.glyphs = append(layout.glyphs, glyph{face, index, float64(a) / 64})
+		layout.advance += float64(a) / 64
 	}
-	anchor := s.Map(at)
 	metrics, err := s.fonts.list[0].Metrics(&buffer, ppem, font.HintingNone)
+	layout.baseline = float64(metrics.Ascent-metrics.Descent) / 128
+	layout.height = float64(metrics.Ascent+metrics.Descent) / 64
+	return layout, err
+}
+
+func (s *Scene) TextSize(text string, px float64) (Point, error) {
+	l, err := s.layoutText(text, px)
+	return Point{l.advance, l.height}, err
+}
+
+func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill string) (Box, error) {
+	layout, err := s.layoutText(text, px)
 	if err != nil {
 		return Box{}, err
 	}
-	x := -advance / 2
-	baseline := float64(metrics.Ascent-metrics.Descent) / 128
-	if anchor.X+advance/2 < 0 || anchor.X-advance/2 > float64(s.Width) || anchor.Y+px < 0 || anchor.Y-px > float64(s.Height) {
-		// Rotation can bring a long label into the viewport; use its radius.
-		r := math.Hypot(advance/2, px)
-		if anchor.X+r < 0 || anchor.X-r > float64(s.Width) || anchor.Y+r < 0 || anchor.Y-r > float64(s.Height) {
-			return Box{}, nil
-		}
-	}
+	ppem := fixed.Int26_6(math.Max(6, math.Min(256, px)) * 64)
+	var buffer sfnt.Buffer
+	anchor := s.Map(at)
+	x := -layout.advance / 2
 	var commands []Command
 	var box Box
 	transform := func(p Point) Point {
@@ -103,7 +113,15 @@ func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill
 		}
 		return anchor.Add(p.Rotate(angle))
 	}
-	for _, g := range glyphs {
+	// Keep bounds for camera fitting, even when glyph paths can be culled.
+	var extent Box
+	for _, p := range []Point{{-layout.advance / 2, -layout.height / 2}, {layout.advance / 2, -layout.height / 2}, {layout.advance / 2, layout.height / 2}, {-layout.advance / 2, layout.height / 2}} {
+		extent.Include(transform(p))
+	}
+	if !extent.Intersects(Box{Min: Point{}, Max: Point{float64(s.Width), float64(s.Height)}, Valid: true}) {
+		return extent, nil
+	}
+	for _, g := range layout.glyphs {
 		segments, err := g.face.LoadGlyph(&buffer, g.index, ppem, nil)
 		if err != nil {
 			return Box{}, err
@@ -128,7 +146,7 @@ func (s *Scene) Text(at Point, text string, px, angle float64, mirror bool, fill
 			}
 			for i := 0; i < count; i++ {
 				a := segment.Args[i]
-				p := transform(Point{x + float64(a.X)/64, baseline + float64(a.Y)/64})
+				p := transform(Point{x + float64(a.X)/64, layout.baseline + float64(a.Y)/64})
 				c.Points = append(c.Points, p)
 				box.Include(p)
 			}

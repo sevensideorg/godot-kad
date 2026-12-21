@@ -36,4 +36,3 @@ static func draw(canvas: Control,part: Dictionary) -> void:
 		if minf(wh.x,wh.y)>14:
 			canvas.draw_string(canvas.get_theme_default_font(),pos+Vector2(-22,4),pad.number,HORIZONTAL_ALIGNMENT_CENTER,44,12,Color.WHITE if pad.drillSize!=null else Color("202326"))
 	canvas.draw_string(canvas.get_theme_default_font(),Vector2(8,area.y-9),"Pad span    %.2f × %.2f mm" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("bdc5cc"))
-

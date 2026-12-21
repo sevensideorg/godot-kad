@@ -26,9 +26,9 @@ try {
     foreach ($name in @($meta.files.Keys) + 'bundle.json' | Sort-Object) {
         $relative = $name.Replace('/','\')
         $parent = [IO.Path]::GetDirectoryName($name).Replace('/','\')
-        $install.Add('SetOutPath ' + (Quote-Nsis ('$INSTDIR' + $(if ($parent) {'\'+$parent}))).Replace('$$INSTDIR','$INSTDIR'))
+        $install.Add('SetOutPath ' + (Quote-Nsis ('$INSTDIR\app' + $(if ($parent) {'\'+$parent}))).Replace('$$INSTDIR','$INSTDIR'))
         $install.Add('File ' + (Quote-Nsis (Join-Path $Bundle $name)))
-        $remove.Add('Delete ' + (Quote-Nsis ('$INSTDIR\'+$relative)).Replace('$$INSTDIR','$INSTDIR'))
+        $remove.Add('Delete /REBOOTOK ' + (Quote-Nsis ('$INSTDIR\app\'+$relative)).Replace('$$INSTDIR','$INSTDIR'))
         while ($parent) {
             $dirs[$parent] = $true
             $at = $parent.LastIndexOf('\')
@@ -36,8 +36,9 @@ try {
         }
     }
     foreach ($dir in $dirs.Keys | Sort-Object Length -Descending) {
-        $remove.Add('RMDir ' + (Quote-Nsis ('$INSTDIR\'+$dir)).Replace('$$INSTDIR','$INSTDIR'))
+        $remove.Add('RMDir ' + (Quote-Nsis ('$INSTDIR\app\'+$dir)).Replace('$$INSTDIR','$INSTDIR'))
     }
+    $remove.Add('RMDir "$INSTDIR\app"')
     $install | Set-Content -LiteralPath "$temp/files.nsh" -Encoding utf8NoBOM
     $remove | Set-Content -LiteralPath "$temp/remove.nsh" -Encoding utf8NoBOM
     $prefix = if ($IsWindows) {'/'} else {'-'}

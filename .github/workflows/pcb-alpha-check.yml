@@ -1,0 +1,63 @@
+name: PCB alpha installation check
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft alpha release tag
+        required: true
+        default: v0.0.1.0-alpha
+permissions:
+  contents: write # Draft assets require push access; this workflow never publishes.
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RELEASE_TAG -notmatch '^v0\.0\.1\.0-alpha([.][0-9]+)?$'){throw 'Expected an alpha tag'}
+          gh release download $env:RELEASE_TAG --dir downloads --pattern '*windows*.zip' --pattern '*Setup.exe' --pattern SHA256SUMS.txt
+          foreach($line in Get-Content downloads/SHA256SUMS.txt) {
+            $hash,$name=$line -split '\s+',2
+            if(Test-Path "downloads/$name") {
+              if((Get-FileHash "downloads/$name").Hash -ne $hash){throw "Checksum mismatch: $name"}
+            }
+          }
+          foreach($cpu in 'x64','arm64') {
+            $zip=Get-Item "downloads/*windows-$cpu.zip"
+            Expand-Archive $zip.FullName "bundle-$cpu"
+            & "./bundle-$cpu/install.ps1" -Action Verify
+          }
+      - name: Install, exercise native bundle and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $install=Join-Path $env:RUNNER_TEMP 'PCB alpha installed'
+          $setup=Get-Item downloads/*windows-x64-Setup.exe
+          $p=Start-Process $setup.FullName -ArgumentList '/S',"/D=$install" -Wait -PassThru
+          if($p.ExitCode -ne 0){throw "Installer exit $($p.ExitCode)"}
+          $payload=Join-Path $install app
+          & "$payload/install.ps1" -Action Verify
+          $version=& "$payload/pcb.exe" version --json | ConvertFrom-Json
+          if(!$version.ok -or $version.data.cli -ne '0.0.1.0'){throw 'Incorrect CLI version'}
+          & "$payload/acceptance.ps1" -Work (Join-Path $env:RUNNER_TEMP 'PCB acceptance')
+          Set-Content "$install/keep-user-file.txt" 'Retain unknown user files'
+          $p=Start-Process "$install/Uninstall.exe" -ArgumentList '/S',"_?=$install" -Wait -PassThru
+          if($p.ExitCode -ne 0){throw "Uninstaller exit $($p.ExitCode)"}
+          if(Test-Path "$payload/PCB Studio.exe"){throw 'Application not removed'}
+          if(!(Test-Path "$install/keep-user-file.txt")){throw 'Unknown user file removed'}
+          Copy-Item "$env:RUNNER_TEMP/PCB acceptance/acceptance.json" acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpha-windows-x64-acceptance
+          path: |
+            acceptance.json
+            ${{ runner.temp }}/PCB acceptance/gui*.log

@@ -1,6 +1,6 @@
 # PCB Studio
 
-Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history. Hierarchical KiCad schematics retain their source and multi-unit symbols.
+Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history. Hierarchical KiCad schematics retain their source and multi-unit symbols. Create and reuse versioned parts from known dimensions.
 
 ![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
 

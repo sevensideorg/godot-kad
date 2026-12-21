@@ -33,23 +33,28 @@ func boardFixture(t *testing.T) (string, []byte, func(int, any, ...string) obj) 
 		}
 	}
 	write(board, original)
-	run := func(want int, stdin any, args ...string) obj {
-		t.Helper()
-		cmd := exec.Command(exe, append(args, "--board", board, "--non-interactive", "--json")...)
-		if stdin != nil {
-			in, _ := json.Marshal(stdin)
-			cmd.Stdin = bytes.NewReader(in)
-		}
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		var v obj
-		if json.Unmarshal(out, &v) != nil || cmd.ProcessState.ExitCode() != want || v["ok"] != (want == 0) || v["apiVersion"] != "1" {
-			t.Fatalf("%v: expected %d got %v %.400s %s", args, want, err, out, stderr.String())
-		}
-		return v
-	}
+	run := func(want int, stdin any, args ...string) obj { return runFixtureCLI(t, board, want, stdin, args...) }
 	return board, original, run
+}
+
+func runFixtureCLI(t *testing.T, board string, want int, stdin any, args ...string) obj {
+	t.Helper()
+	if board != "" {
+		args = append(args, "--board", board)
+	}
+	cmd := exec.Command(os.Getenv("PCB_CLI"), append(args, "--non-interactive", "--json")...)
+	if stdin != nil {
+		in, _ := json.Marshal(stdin)
+		cmd.Stdin = bytes.NewReader(in)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var v obj
+	if json.Unmarshal(out, &v) != nil || cmd.ProcessState.ExitCode() != want || v["ok"] != (want == 0) || v["apiVersion"] != "1" {
+		t.Fatalf("%v: expected %d got %v %.400s %s", args, want, err, out, stderr.String())
+	}
+	return v
 }
 
 func TestBoardWorkflow(t *testing.T) {

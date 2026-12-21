@@ -170,6 +170,9 @@ struct Board {
 								legends.reference_sides[id] = e.value("layer") == "F.Cu" ? item.value("layer") : flip_layer(item.value("layer"));
 							}
 						}
+						if (item.at(1) == "PCBStudio.Part") {
+							fp["authoredPart"] = item.at(2);
+						}
 						if (item.at(1) == "Manufacturer" || item.at(1) == "MPN") {
 							fp[item.at(1) == "MPN" ? "mpn" : "manufacturer"] = item.at(2);
 						}

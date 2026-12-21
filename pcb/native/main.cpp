@@ -2,6 +2,7 @@
 #include "circuit.hpp"
 #include "guides.hpp"
 #include "netlist.hpp"
+#include "part_checks.hpp"
 #include "placement_routing.hpp"
 
 #include <filesystem>
@@ -403,7 +404,7 @@ struct Session {
 		Json members = state.at("members");
 		std::set<string> refs;
 		bool part_batch = false;
-		const auto &design_data = state.at("design");
+		auto design_data = state.at("design");
 		auto sheets = design::records(design_data, "sheets");
 		bool net_batch = std::any_of(ops.begin(), ops.end(), [](const Json &op) { return netlist::accepts(op.at("op")); });
 		// Validate pad assignments against the projected membership. Removed
@@ -538,6 +539,19 @@ struct Session {
 							refs.insert(parts::upper(fp.at("ref")));
 						}
 						part_batch = true;
+					}
+					if (op.contains("definition")) {
+						require(op.at("op") == "addFootprint" && op.contains("model"), "Inline symbol requires a new footprint and model name", 2);
+						string name = op.at("model");
+						design::validate_model(name, op.at("definition"));
+						auto old = design::records(design_data, "models").value(name, Json(nullptr));
+						require(old.is_null() || old == op.at("definition"), "Project symbol version already differs");
+						if (old.is_null()) {
+							Json change = { { "id", name }, { "op", "defineSymbol" }, { "ref", name } };
+							design::record(change, "models", nullptr, op.at("definition"));
+							changes.push_back(change);
+							design_data["models"][name] = op.at("definition");
+						}
 					}
 					auto change = parts::edit(*board, state, op, refs);
 					design::bind(change, op, design_data, sheets, change.at("afterFootprint"));
@@ -1023,6 +1037,9 @@ Json dispatch(const Json &req) {
 		}
 		if (command == "symbols") {
 			return respond(design::read_library(req.value("source", "")), 0, "", nullptr);
+		}
+		if (command == "previewFootprint" && req.value("checkCopper", false)) {
+			return respond(parts::checked_preview(req), 0, "", nullptr);
 		}
 		if (command=="previewFootprint")return respond({{"footprint",parts::preview(req)}},0,"",nullptr);
 		if (command == "createStack") {

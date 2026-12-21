@@ -20,9 +20,11 @@ var drawing := Control.new()
 var description: Label
 var reference := LineEdit.new()
 var value := LineEdit.new()
+var back := CheckBox.new()
 var place: Button
 var replacing := {}
 var model := ""
+var definition := {}
 var footer_hint: Label
 var confirm := ConfirmationDialog.new()
 var catalog := []
@@ -77,6 +79,7 @@ func setup(app) -> void:
 	box.add_child(bar)
 	var title: Label=editor.label(bar,"Footprint Library",true)
 	title.add_theme_font_size_override("font_size",16)
+	editor.button(bar,"New / edit part…","",func(): close(); editor.part_editor.open())
 	editor.button(bar,"Default libraries","",scan.bind(""))
 	editor.button(bar,"Open folder…","Folder",func(): folder.popup_centered_ratio(0.65))
 	var cols := HBoxContainer.new()
@@ -121,6 +124,9 @@ func setup(app) -> void:
 		right.add_child(row)
 		editor.label(row,pair[0]).custom_minimum_size.x=84
 		editor.add(row,pair[1],true)
+	back.text="Mount on back"
+	back.tooltip_text="Mirror the canonical front-side footprint and its model on placement"
+	right.add_child(back)
 	reference.max_length=64
 	value.max_length=512
 	reference.text_changed.connect(validate)
@@ -147,10 +153,13 @@ func change_package() -> void:
 		return
 	open(editor.current)
 
-func open(target: Dictionary={},symbol_model: String="") -> void:
+func open(target: Dictionary={},symbol_model: String="",symbol_definition: Dictionary={}) -> void:
 	if not available(): return
 	replacing=target
+	back.disabled=not replacing.is_empty()
+	if not replacing.is_empty(): back.button_pressed=target.layer=="B.Cu"
 	model=symbol_model
+	definition=symbol_definition
 	base=editor.revision
 	reference.editable=replacing.is_empty()
 	value.editable=reference.editable
@@ -158,7 +167,7 @@ func open(target: Dictionary={},symbol_model: String="") -> void:
 	place.text="Place symbol" if editor.circuit.active() else "Place footprint"
 	if not replacing.is_empty(): place.text="Review replacement"
 	if model!="":
-		place.text="Place "+model
+		place.text="Place authored part" if not definition.is_empty() else "Place "+model
 		search.clear()
 	show()
 	search.grab_focus()
@@ -215,10 +224,10 @@ func receive(_command: String, reply: Dictionary) -> void:
 	var prefix := name_only.get_slice("_",0).to_upper()
 	if prefix not in ["C","R","J","D","L","Q","SW","Y","F","LED","TP"]:
 		prefix="J" if requested.begins_with("Connector") else "U"
-	if model!="": prefix=view.board.symbolLibrary[model].prefix
+	if model!="": prefix=definition.prefix if not definition.is_empty() else view.board.symbolLibrary[model].prefix
 	reference.text=unique(prefix,used_refs()) if replacing.is_empty() else replacing.ref
 	value.text=part.value if replacing.is_empty() else replacing.value
-	if model!="": value.text=model.trim_prefix("KiCad:")
+	if model!="" and definition.is_empty(): value.text=model.trim_prefix("KiCad:")
 	description.text="%s   ·   %d pads   ·   Front" % [requested.get_slice(":",0),part.pads.size()]
 	description.tooltip_text=requested
 	validate(reference.text)
@@ -286,48 +295,16 @@ func validate(text: String) -> void:
 	reference.tooltip_text="" if valid else "Enter an unused reference, for example R12."
 	place.disabled=part.is_empty() or not valid
 	if model!="" and not part.is_empty():
-		var required: Array=view.board.symbolLibrary[model].pins
+		var required: Array=definition.pins.keys() if not definition.is_empty() else view.board.symbolLibrary[model].pins.map(func(pin): return pin.number)
 		var numbers := {}
 		for pad in part.pads:
 			if pad.number!="" and pad.kind!="np_thru_hole": numbers[pad.number]=true
-		var compatible := numbers.size()==required.size() and required.all(func(pin): return numbers.has(pin.number))
+		var compatible := numbers.size()==required.size() and required.all(func(number): return numbers.has(number))
 		place.disabled=place.disabled or not compatible
 		footer_hint.text="Matching pin numbers" if compatible else "Choose a package with the same pin numbers."
 
 func draw_pads() -> void:
-	var area := drawing.size
-	drawing.draw_rect(Rect2(Vector2.ZERO,area),Color("202326"))
-	if part.is_empty() or area.x<=60 or area.y<=60: return
-	var bounds := Rect2(View.mm(part.pads[0].local),Vector2.ZERO)
-	for pad in part.pads:
-		var pos := View.mm(pad.local)
-		var half := View.mm(pad.size)/2
-		var angle := deg_to_rad(float(pad.angle))
-		var radius := Vector2(half.x,0).rotated(angle).abs()+Vector2(0,half.y).rotated(angle).abs()
-		bounds=bounds.expand(pos-radius).expand(pos+radius)
-	if bounds.size.x<=0 or bounds.size.y<=0: return
-	var k := minf((area.x-60)/bounds.size.x,(area.y-60)/bounds.size.y)
-	var origin := area/2-bounds.get_center()*k
-	var step := k
-	if not is_finite(step) or step<=0: return
-	while step<16: step*=2
-	while step>34: step/=2
-	for i in range(ceili(area.x/step)):
-		var x := fposmod(origin.x,step)+i*step
-		drawing.draw_line(Vector2(x,0),Vector2(x,area.y),Color("303438"))
-	for i in range(ceili(area.y/step)):
-		var y := fposmod(origin.y,step)+i*step
-		drawing.draw_line(Vector2(0,y),Vector2(area.x,y),Color("303438"))
-	for pad in part.pads:
-		var pos := origin+View.mm(pad.local)*k
-		var wh := View.mm(pad.size)*k
-		drawing.draw_set_transform(pos,-deg_to_rad(float(pad.angle)))
-		var ink := Color("f0c879") if pad.number=="1" else Color("d8b782")
-		View.paint_pad(drawing,pad,wh,k,ink)
-		drawing.draw_set_transform(Vector2.ZERO)
-		if minf(wh.x,wh.y)>14:
-			drawing.draw_string(get_theme_default_font(),pos+Vector2(-22,4),pad.number,HORIZONTAL_ALIGNMENT_CENTER,44,12,Color.WHITE if pad.drillSize!=null else Color("202326"))
-	drawing.draw_string(get_theme_default_font(),Vector2(8,area.y-9),"Pad span    %.2f × %.2f mm" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("bdc5cc"))
+	preload("res://land_preview.gd").draw(drawing,part)
 
 func start() -> void:
 	validate(reference.text)
@@ -339,8 +316,10 @@ func start() -> void:
 			close()
 			editor.docks.focus("AI Review")
 		return
-	var op := {"op":"addFootprint","id":Route.uuid(),"package":requested,"module":module,"ref":reference.text,"value":value.text}
-	if model!="": op.model=model
+	var op := {"op":"addFootprint","layer":"B.Cu" if back.button_pressed else "F.Cu","id":Route.uuid(),"package":requested,"module":module,"ref":reference.text,"value":value.text}
+	if model!="":
+		op.model=model
+		if not definition.is_empty(): op.definition=definition
 	part.ref=op.ref
 	part.value=op.value
 	close()

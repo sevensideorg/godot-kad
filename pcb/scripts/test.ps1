@@ -101,6 +101,7 @@ try {
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/geometry.gd') -- (Join-Path $root "out/$id-geometry-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/connectivity.gd') -- (Join-Path $root "out/$id-connectivity-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/hierarchy.gd') -- (Join-Path $root "out/$id-hierarchy-test.kicad_pcb")
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/authoring.gd') -- (Join-Path $root "out/$id-authoring-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/batch.gd') -- (Join-Path $root "out/$id-batch-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/stackup.gd') -- (Join-Path $root "out/$id-stackup-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/routing.gd') -- (Join-Path $root "out/$id-routing-test.kicad_pcb")

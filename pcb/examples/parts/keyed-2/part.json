@@ -1,0 +1,8 @@
+{
+  "id":"keyed-2","version":"1","manufacturer":"Demo","mpn":"K2",
+  "units":"mm","mounting":"F.Cu","pin1":"1","body":[6.4,4.4],
+  "source":{"kind":"drawing","reference":"Original synthetic K2 drawing, revision A; not a vendor product","file":"drawing.svg"},
+  "license":"CC0-1.0 original example","confirmed":["pads","body","pinout","origin"],"estimated":[],
+  "arrays":[{"count":2,"start":1,"step":1,"at":[-1.27,0],"pitch":[2.54,0],"pad":{"kind":"thru_hole","shape":"oval","size":[1.8,2.4],"drill":[0.92,0.92],"maskMargin":0.05,"paste":false}}],
+  "symbol":{"prefix":"J","pins":[{"number":"1","label":"A","type":"passive"},{"number":"2","label":"B","type":"passive"}]}
+}

@@ -7,6 +7,7 @@ Use the local `pcb` CLI with JSON. Match `pcb version` to the bundle. Check `pcb
 
 - [Circuit](../pcb-circuit/SKILL.md) defines intent. [Schematic](../pcb-schematic/SKILL.md) implements it.
 - [Search](../pcb-part-search/SKILL.md) supplier offers and [import](../pcb-part-import/SKILL.md) authorized CAD files.
+- [Author](../pcb-part-edit/SKILL.md) or revise symbols and land patterns from known dimensions.
 - [Resolve](../pcb-part-resolve/SKILL.md) existing models or [build](../pcb-part-model/SKILL.md) missing ones.
 - [Placement](../pcb-place/SKILL.md) precedes [routing](../pcb-route/SKILL.md).
 - [Verify](../pcb-verify/SKILL.md) before and after edits. [Render](../pcb-render/SKILL.md) for visual questions. Recheck affected items after corrections.

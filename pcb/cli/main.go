@@ -162,7 +162,7 @@ func execute(ctx context.Context, args []string) int {
 			f.StringVar(&clearance, "clearance", "", "minimum copper gap for internal checks (default 0.2mm)")
 			f.IntVar(&revision, "revision", -1, "require this revision")
 		case "symbols":
-			command.Short = "List built-in symbols or read single-unit KiCad symbols"
+			command.Short = "List built-in symbols or read resolved multi-unit KiCad symbols"
 			f.StringVar(&input, "input", "", "KiCad .kicad_sym file")
 		case "library":
 			f.StringVar(&directory, "library-dir", "", "KiCad .pretty directory or library root")
@@ -344,6 +344,7 @@ func execute(ctx context.Context, args []string) int {
 					data := result["data"].(obj)
 					data["commands"] = append(data["commands"].([]any), "verify", "render", "resolve", "asset", "catalog", "sourcing", "part")
 					data["renderViews"] = renderViews
+					data["partAuthoring"] = obj{"version": 1, "commands": []string{"create", "preview", "revise", "show", "install"}, "units": "mm", "shapes": []string{"rect", "roundrect", "circle", "oval"}, "versioning": "immutable", "validation": "shared copper isolation and drill checks; manufacturing rules require KiCad"}
 					data["supplierCatalog"] = obj{"storage": "sqlite", "version": 1, "providers": []string{"file", "lcsc", "jlcpcb"}, "live": false, "cadFormats": []string{"kicad", "easyeda-std-subset", "easyeda-pro-snapshot-subset", "easyeda-pro-legacy-subset", "easyeda-pro-zip-parts"}, "profiles": []string{"jlcpcb"}}
 				}
 				if name == "doctor" {

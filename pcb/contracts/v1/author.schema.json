@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PCB Studio authored part v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "manufacturer",
+    "mpn",
+    "units",
+    "mounting",
+    "pin1",
+    "body",
+    "source",
+    "license",
+    "confirmed",
+    "estimated",
+    "symbol"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "Portable local key; Windows reserved filenames and final dots are refused."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "Portable local key; Windows reserved filenames and final dots are refused."
+    },
+    "manufacturer": {"type":"string","minLength":1,"maxLength":1024},
+    "mpn": {"type":"string","minLength":1,"maxLength":1024},
+    "license": {"type":"string","minLength":1,"maxLength":1024},
+    "units": {"const":"mm"},
+    "mounting": {
+      "enum": ["F.Cu","B.Cu"],
+      "description": "Default placement side; all stored library geometry is canonical front."
+    },
+    "pin1": {"type":"string","minLength":1,"maxLength":64},
+    "body": {"$ref":"#/$defs/wh","description":"Centred fabrication outline, dimensions at 2 nm precision."},
+    "source": {
+      "type": "object",
+      "required": ["kind","reference"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum":["drawing","measurement","cad","photo","name"]},
+        "reference": {"type":"string","minLength":1,"maxLength":1024},
+        "file": {"type":"string","description":"Optional evidence file relative to this input; copied with a hash."},
+        "sha256": {"type":"string","pattern":"^[a-f0-9]{64}$","readOnly":true}
+      }
+    },
+    "confirmed": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type":"string","minLength":1,"maxLength":256},
+      "description": "Designer supplied measurement categories; never a manufacturing approval."
+    },
+    "estimated": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type":"string","minLength":1,"maxLength":256},
+      "description": "Designer supplied measurement categories; never a manufacturing approval."
+    },
+    "model": {
+      "type": "string",
+      "description": "Optional asset part.json, relative to this input. Pin positions and identity must match."
+    },
+    "pads": {"type":"array","maxItems":1024,"items":{"$ref":"#/$defs/pad","required":["number","position"]}},
+    "arrays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["count","start","step","at","pitch","pad"],
+        "additionalProperties": false,
+        "properties": {
+          "count": {"type":"integer","minimum":1,"maximum":1024},
+          "start": {"type":"integer","minimum":1,"maximum":100000},
+          "step": {"type":"integer","not":{"const":0}},
+          "at": {"$ref":"#/$defs/xy"},
+          "pitch": {"$ref":"#/$defs/xy"},
+          "pad": {"$ref":"#/$defs/pad"}
+        }
+      },
+      "description": "Expanded into individual pads; total <=1024. No inferred real-world pinout."
+    },
+    "symbol": {
+      "type": "object",
+      "required": ["prefix","pins"],
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {"type":"string","minLength":1,"maxLength":128},
+        "pins": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1024,
+          "items": {
+            "type": "object",
+            "required": ["number","label","type"],
+            "additionalProperties": false,
+            "properties": {
+              "number": {"type":"string","minLength":1,"maxLength":64},
+              "label": {"type":"string","maxLength":128},
+              "type": {
+                "enum": [
+                  "input",
+                  "output",
+                  "bidirectional",
+                  "tri_state",
+                  "passive",
+                  "free",
+                  "unspecified",
+                  "power_in",
+                  "power_out",
+                  "open_collector",
+                  "open_emitter",
+                  "no_connect"
+                ]
+              },
+              "unit": {"type":"integer","minimum":0,"maximum":64,"description":"0/omitted selects unit 1."},
+              "position": {"$ref":"#/$defs/xy","description":"Optional library-local mm, +Y up."},
+              "angle": {"$ref":"#/$defs/coordinate"},
+              "length": {"$ref":"#/$defs/size"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "coordinate": {"type":"number","minimum":-1000,"maximum":1000,"multipleOf":1e-06},
+    "size": {"type":"number","exclusiveMinimum":0,"maximum":1000,"multipleOf":1e-06},
+    "xy": {"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/coordinate"}},
+    "wh": {"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/size"}},
+    "pad": {
+      "type": "object",
+      "required": ["kind","shape","size"],
+      "additionalProperties": false,
+      "properties": {
+        "number": {"type":"string","maxLength":64},
+        "position": {"$ref":"#/$defs/xy"},
+        "kind": {"enum":["smd","thru_hole","np_thru_hole"]},
+        "shape": {"enum":["rect","roundrect","circle","oval"]},
+        "size": {"$ref":"#/$defs/wh"},
+        "angle": {"$ref":"#/$defs/coordinate","description":"Degrees CCW, as in KiCad."},
+        "drill": {"$ref":"#/$defs/wh","description":"[X,Y]; plated holes fit inside copper, NPTH size equals drill."},
+        "mask": {"type":"boolean","default":true},
+        "paste": {"type":"boolean","description":"Defaults true for SMD, false for holes."},
+        "maskMargin": {"$ref":"#/$defs/coordinate"},
+        "pasteMargin": {"$ref":"#/$defs/coordinate"},
+        "pasteRatio": {"type":"number","minimum":-0.5,"maximum":0.5,"multipleOf":1e-06},
+        "roundness": {"type":"number","minimum":0,"maximum":0.5,"multipleOf":1e-06}
+      }
+    }
+  }
+}

@@ -28,16 +28,16 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 		return nil
 	}
 	for _, group := range []string{"catalog", "sourcing", "part"} {
-		parent := &cobra.Command{Use: group, Short: map[string]string{"catalog": "Local parts and supplier offers", "sourcing": "Revision-bound supplier selections and assembly checks", "part": "Import a local CAD asset bundle"}[group]}
+		parent := &cobra.Command{Use: group, Short: map[string]string{"catalog": "Local parts and supplier offers", "sourcing": "Revision-bound supplier selections and assembly checks", "part": "Create, revise, inspect and import versioned CAD parts"}[group]}
 		var db string
 		parent.PersistentFlags().StringVar(&db, "db", catalogPath(), "local SQLite catalog")
-		names := map[string][]string{"catalog": {"import", "search", "show", "refresh"}, "sourcing": {"plan", "apply", "check", "suggest", "optimize"}, "part": {"import"}}[group]
+		names := map[string][]string{"catalog": {"import", "search", "show", "refresh"}, "sourcing": {"plan", "apply", "check", "suggest", "optimize"}, "part": {"import", "create", "preview", "revise", "show", "install"}}[group]
 		for _, name := range names {
 			cmd := &cobra.Command{Use: name, Args: cobra.NoArgs}
-			var input, filter, provider, sku, output, service string
+			var input, filter, provider, sku, output, service, from string
 			var limit, offset, revision, boards, spares int
 			f := cmd.Flags()
-			if name == "import" || name == "refresh" || name == "plan" || name == "apply" || (name == "suggest" || name == "optimize") {
+			if group == "part" || name == "import" || name == "refresh" || name == "plan" || name == "apply" || (name == "suggest" || name == "optimize") {
 				f.StringVar(&input, "input", "", "JSON/CSV file, or - for JSON stdin")
 			}
 			if name == "search" || name == "show" {
@@ -47,7 +47,7 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 				f.IntVar(&limit, "limit", 100, "page size 1–500")
 				f.IntVar(&offset, "offset", 0, "zero-based row offset")
 			}
-			if group == "part" || name == "plan" {
+			if group == "part" && name != "preview" && name != "show" || name == "plan" {
 				f.StringVar(&output, "output", "", "new plan file or CAD library directory")
 			}
 			if group == "sourcing" && name != "suggest" && name != "optimize" {
@@ -60,10 +60,10 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 				f.IntVar(&boards, "boards", 1, "board quantity")
 				f.IntVar(&spares, "spares", 0, "extra pieces per distinct SKU")
 			}
-			if name == "import" || name == "apply" || name == "plan" || (name == "suggest" || name == "optimize") {
+			if group == "part" || name == "import" || name == "apply" || name == "plan" || (name == "suggest" || name == "optimize") {
 				cmd.MarkFlagRequired("input")
 			}
-			if group == "part" {
+			if group == "part" && name != "preview" && name != "show" {
 				cmd.MarkFlagRequired("output")
 			}
 			if group == "sourcing" && name != "suggest" && name != "optimize" {
@@ -71,6 +71,10 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 				if name == "plan" || name == "apply" {
 					cmd.MarkFlagRequired("revision")
 				}
+			}
+			if group == "part" && name == "revise" {
+				f.StringVar(&from, "from", "", "source authored cad.json")
+				cmd.MarkFlagRequired("from")
 			}
 			cmd.RunE = func(cmd *cobra.Command, args []string) error {
 				if *timeout <= 0 || cmd.Flags().Changed("revision") && revision < 0 {
@@ -100,6 +104,9 @@ func addSupplyCommands(root *cobra.Command, board *string, timeout *time.Duratio
 						}
 					}
 					if group == "part" {
+						if name != "import" {
+							return authorCommand(ctx, name, input, from, output)
+						}
 						return importPart(ctx, input, output)
 					}
 					switch name {

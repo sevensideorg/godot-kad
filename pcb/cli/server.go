@@ -38,8 +38,8 @@ func corePath() string {
 
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
-// Retained schematic transactions must not be executed by an older core.
-const greeting = "PCB/22\n"
+// Authored part validation requires matching shared copper checks.
+const greeting = "PCB/23\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -291,6 +291,27 @@ func bridge(board string) error {
 					result["data"] = obj{"board": resolved}
 				}
 			}
+		} else if req["command"] == "partPreview" {
+			request, _ := req["spec"].(obj)
+			result, err = authorPreview(ctx, request)
+		} else if req["command"] == "partCreate" {
+			request, _ := req["spec"].(obj)
+			directory, _ := req["directory"].(string)
+			base, _ := req["base"].(string)
+			if directory == "" {
+				directory = filepath.Dir(board)
+			}
+			result, err = partAuthor(ctx, request, base, directory)
+		} else if req["command"] == "partInstall" {
+			input, _ := req["input"].(string)
+			directory, _ := req["directory"].(string)
+			if directory == "" {
+				directory = filepath.Dir(board)
+			}
+			result, err = authorCommand(ctx, "install", input, "", directory)
+		} else if req["command"] == "partShow" {
+			input, _ := req["input"].(string)
+			result, err = authorCommand(ctx, "show", input, "", "")
 		} else if req["command"] == "sync" {
 			result, err = syncSheet(ctx, board, req)
 		} else if req["command"] == "symbols" {

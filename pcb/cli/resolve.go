@@ -126,6 +126,34 @@ func partCatalog(board string) catalogParts {
 			}
 		}
 	}
+	root = filepath.Join(filepath.Dir(board), "assets", "cad")
+	ids, _ = os.ReadDir(root)
+	for _, id := range ids {
+		if !id.IsDir() || !assetKey.MatchString(id.Name()) {
+			continue
+		}
+		versions, _ := os.ReadDir(filepath.Join(root, id.Name()))
+		for _, version := range versions {
+			if !version.IsDir() || !assetKey.MatchString(version.Name()) {
+				continue
+			}
+			dir := filepath.Join(root, id.Name(), version.Name())
+			b, e := partFile(dir, "cad.json", "", 2<<20)
+			var m struct {
+				Format, ID, Version string
+				Model               struct{ Status, MeshHash, StepHash string }
+			}
+			if e != nil || json.Unmarshal(b, &m) != nil || m.Format != "pcb-authored-v1" || m.ID != id.Name() || m.Version != version.Name() || m.Model.Status == "missing" {
+				continue
+			}
+			a, e := loadPart(filepath.Join(dir, "model"))
+			if e != nil || a.MeshHash != m.Model.MeshHash || a.StepHash != m.Model.StepHash {
+				c.warnings = append(c.warnings, "Invalid authored model "+id.Name()+"/"+version.Name())
+				continue
+			}
+			c.assets["cad/"+id.Name()+"/"+version.Name()] = a
+		}
+	}
 	return c
 }
 
@@ -183,6 +211,13 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 			*dst = value
 		}
 	}
+	if part, ok := fp["authoredPart"].(string); ok {
+		key := "cad/" + part
+		if w.Asset != "" && w.Asset != key {
+			return reject("conflicting authored asset version")
+		}
+		w.Asset = key
+	}
 	pads := sites(fp)
 	models, _ := fp["models"].([]any)
 	if len(models) > 0 {
@@ -194,11 +229,15 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 			return reject("hidden STEP")
 		}
 
-		if !strings.HasPrefix(path, "assets/parts/") || !strings.HasSuffix(path, "/model.step") {
+		cad := strings.HasPrefix(path, "assets/cad/") && strings.HasSuffix(path, "/model/model.step")
+		if (!strings.HasPrefix(path, "assets/parts/") || !strings.HasSuffix(path, "/model.step")) && !cad {
 			r["status"], r["reason"] = "assigned", "External STEP. Run models to check solids."
 			return r, nil
 		}
 		key := strings.TrimSuffix(strings.TrimPrefix(path, "assets/parts/"), "/model.step")
+		if cad {
+			key = "cad/" + strings.TrimSuffix(strings.TrimPrefix(path, "assets/cad/"), "/model/model.step")
+		}
 		if len(models) != 1 || spec["hidden"] == true || w.Asset != "" && w.Asset != key {
 			return reject("conflicting or hidden assignment")
 		}
@@ -225,6 +264,7 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 		keys = []string{w.Asset}
 	}
 	var selected *partAsset
+	selectedKey := ""
 	for _, key := range keys {
 		a := c.assets[key]
 		s := a.Spec
@@ -243,6 +283,7 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 			return reject("multiple matches: pin an asset version")
 		}
 		selected = a
+		selectedKey = key
 	}
 	if selected != nil {
 		a := selected
@@ -250,7 +291,7 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 			return reject("preview has no verified STEP")
 		}
 		delete(r, "reason")
-		r["asset"] = a.Spec.ID + "/" + a.Spec.Version
+		r["asset"] = selectedKey
 		r["solid"] = a.Solid
 		r["status"] = "provisional"
 		if a.Solid {
@@ -259,6 +300,9 @@ func (c catalogParts) match(fp obj) (obj, *partAsset) {
 				r["status"] = "assigned"
 			}
 			r["step"] = "assets/parts/" + r["asset"].(string) + "/model.step"
+			if strings.HasPrefix(selectedKey, "cad/") {
+				r["step"] = "assets/" + selectedKey + "/model/model.step"
+			}
 		}
 		return r, a
 	}

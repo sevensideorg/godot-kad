@@ -2,66 +2,84 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PCB Studio footprint library and board membership",
   "type": "object",
-  "required": ["baseRevision", "operations"],
+  "required": ["baseRevision","operations"],
   "additionalProperties": false,
   "properties": {
-    "baseRevision": {"type": "integer", "minimum": 0},
-    "boardId": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "transaction": {"type": "string", "minLength": 1, "maxLength": 128},
+    "baseRevision": {"type":"integer","minimum":0},
+    "boardId": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+    "transaction": {"type":"string","minLength":1,"maxLength":128},
     "operations": {
-      "type": "array", "minItems": 1, "maxItems": 1000,
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
       "description": "Use distinct targets. The CLI fills in missing IDs for additions and copies and resolves the module at plan time.",
-      "items": {"oneOf": [{"$ref": "#/$defs/add"}, {"$ref": "#/$defs/duplicate"}, {"$ref":"#/$defs/replace"}, {"$ref": "#/$defs/delete"}]}
+      "items": {
+        "oneOf": [{"$ref":"#/$defs/add"},{"$ref":"#/$defs/duplicate"},{"$ref":"#/$defs/replace"},{"$ref":"#/$defs/delete"}]
+      }
     }
   },
   "$defs": {
     "id": {
-      "type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
-      "not": {"const": "00000000-0000-0000-0000-000000000000"}
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+      "not": {"const":"00000000-0000-0000-0000-000000000000"}
     },
-    "length": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
+    "length": {"type":"string","pattern":"^-?[0-9]+([.][0-9]{1,6}0*mm|[.]0+nm|mm|nm)$"},
     "newPart": {
-      "type": "object", "required": ["op", "ref", "position"],
+      "type": "object",
+      "required": ["op","ref","position"],
       "properties": {
-        "id": {"$ref": "#/$defs/id"},
-        "ref": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"},
-        "value": {"type": "string", "maxLength": 512},
-        "position": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/length"}}
+        "id": {"$ref":"#/$defs/id"},
+        "ref": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,63}$"},
+        "value": {"type":"string","maxLength":512},
+        "position": {"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/length"}}
       }
     },
     "add": {
-      "$ref": "#/$defs/newPart", "required": ["package"], "unevaluatedProperties": false,
+      "$ref": "#/$defs/newPart",
+      "required": ["package"],
+      "unevaluatedProperties": false,
       "properties": {
-        "op": {"const": "addFootprint"},
+        "op": {"const":"addFootprint"},
         "sheet": {"oneOf":[{"const":""},{"$ref":"#/$defs/id"}]},
         "model": {"type":"string","maxLength":128},
         "symbol": {"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/length"}},
-        "package": {"type": "string", "minLength": 1, "maxLength": 512},
-        "module": {"type": "string", "minLength": 1, "maxLength": 2097152, "description": "KiCad 9 .kicad_mod text, at most 2 MiB in UTF-8"}
+        "package": {"type":"string","minLength":1,"maxLength":512},
+        "module": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2097152,
+          "description": "KiCad 9 .kicad_mod text, at most 2 MiB in UTF-8"
+        },
+        "layer": {"enum":["F.Cu","B.Cu"],"description":"Placement side; library bytes stay front canonical."},
+        "definition": {
+          "$ref": "design.schema.json#/$defs/define/properties/definition",
+          "description": "Optional immutable project symbol definition. Requires model; committed with placement and undone together."
+        }
       }
     },
     "replace": {
-      "type": "object", "required": ["op", "id", "package"], "additionalProperties": false,
+      "type": "object",
+      "required": ["op","id","package"],
+      "additionalProperties": false,
       "properties": {
-        "op": {"const": "replaceFootprint"},
-        "id": {"$ref": "#/$defs/id"},
-        "package": {"$ref": "#/$defs/add/properties/package"},
-        "module": {"$ref": "#/$defs/add/properties/module"}
+        "op": {"const":"replaceFootprint"},
+        "id": {"$ref":"#/$defs/id"},
+        "package": {"$ref":"#/$defs/add/properties/package"},
+        "module": {"$ref":"#/$defs/add/properties/module"}
       }
     },
     "duplicate": {
-      "$ref": "#/$defs/newPart", "required": ["source"], "unevaluatedProperties": false,
-      "properties": {
-        "op": {"const": "duplicateFootprint"},
-        "source": {"$ref": "#/$defs/id"}
-      }
+      "$ref": "#/$defs/newPart",
+      "required": ["source"],
+      "unevaluatedProperties": false,
+      "properties": {"op":{"const":"duplicateFootprint"},"source":{"$ref":"#/$defs/id"}}
     },
     "delete": {
-      "type": "object", "required": ["op", "id"], "additionalProperties": false,
-      "properties": {
-        "op": {"const": "deleteFootprint"},
-        "id": {"$ref": "#/$defs/id"}
-      }
+      "type": "object",
+      "required": ["op","id"],
+      "additionalProperties": false,
+      "properties": {"op":{"const":"deleteFootprint"},"id":{"$ref":"#/$defs/id"}}
     }
   }
 }

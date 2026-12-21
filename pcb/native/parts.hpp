@@ -249,7 +249,7 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 	string package, raw;
 	Json place;
 	if (library) {
-		require(op.size() == 6u + op.contains("value") + op.contains("symbol") + op.contains("model") + op.contains("sheet"), "Expected id, package, module, ref, position and optional value", 2);
+		require(op.size() == 6u + op.contains("value") + op.contains("symbol") + op.contains("model") + op.contains("sheet") + op.contains("layer") + op.contains("definition"), "Expected id, package, module, ref, position and optional value", 2);
 		package = op.at("package").get<string>();
 		raw = op.at("module").get<string>();
 	} else {
@@ -269,6 +269,11 @@ inline Json edit(const Board &board, const Json &state, const Json &op, std::set
 	auto fp = parse_one(text, library);
 	if (library) {
 		place = pose(fp);
+	}
+	if (op.contains("layer")) {
+		require(library && (op.at("layer") == "F.Cu" || op.at("layer") == "B.Cu"), "Expected mounting F.Cu/B.Cu", 2);
+		require(op.at("layer") == "F.Cu" || fp.at("flippable") == true, "Unsupported back mounting");
+		place["layer"] = op.at("layer");
 	}
 	place["position"] = Copper::point(op.at("position"));
 	place["locked"] = false;

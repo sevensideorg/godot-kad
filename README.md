@@ -2,7 +2,19 @@
 
 Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export KiCad 9 files. PCB Studio runs on [Godot 4.8](https://github.com/godotengine/godot). The desktop editor and Go CLI share one design and undo history. Hierarchical KiCad schematics retain their source and multi-unit symbols. Create and reuse versioned parts from known dimensions. AI agents can use the local CLI and revision-bound PNGs through [leaf Skills](pcb/skills/pcb-cli/SKILL.md); no PCB login is required.
 
-![A 5 V LED circuit and its power net class](pcb/docs/circuit.png)
+A four-layer MCU/sensor reference board: 42 components, 843 track segments and 147 vias.
+
+![PCB layout with multilayer routing, component hierarchy and inspector](pcb/docs/readme-pcb.png)
+
+Hierarchical schematics with component pin names and net assignments.
+
+![Controller schematic with MCU pins and net labels](pcb/docs/readme-schematic.png)
+
+Interactive 3D preview with copper, silkscreen and simplified component models.
+
+![Reference board in the 3D preview with USB-C, MCU and pin headers](pcb/docs/readme-3d.png)
+
+Captured from the current desktop editor on Linux; the alpha download targets Windows x64.
 
 Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](pcb/docs/symbol-library.png) and its footprint, then press **N** to edit nets. Use **X** for routing, **S** for dimensions, **F6** for [STEP checks](pcb/docs/step-review.png), **F7** for DRC and **F8** for [fabrication review](pcb/docs/gerber-review.png). KiCad 9 supports [part and connection sync](pcb/docs/sync.png), full checks and export. Zone refill requires `pcbnew`. STEP and Gerber review use [optional Python packages](pcb/review-requirements.txt).
 

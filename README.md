@@ -10,7 +10,11 @@ Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](p
 
 ## Run on Windows
 
-The Windows x64 alpha installer and portable ZIP are prepared for publication. Check [Releases](https://github.com/sevensideorg/godot-kad/releases) for availability; the portable ZIP runs `PCB Studio.exe` directly. Installers are unsigned; Windows hardware validation is pending. Use **Projects → Recover copy** to restore edits to a separate board.
+Download the [Windows x64 alpha](https://github.com/sevensideorg/godot-kad/releases/tag/v0.0.1.0-alpha): choose the installer or run `PCB Studio.exe` from the portable ZIP. The installer is unsigned; physical Windows hardware validation is pending. Use **Projects → Recover copy** to restore edits to a separate board.
+
+This alpha is intended for evaluation, not manufacturing signoff. Full DRC/ERC and manufacturing export require KiCad 9. Differential pairs, length tuning, blind/buried vias and SPICE are not yet supported. See the [current scope and roadmap](pcb/docs/alpha-plan.ja.md).
+
+## Build from source
 
 Install the Visual Studio 2022 C++ tools. In PowerShell 7.3+, make sure CMake 3.22+, Go 1.24.5+, and Godot 4.8 (as `godot`) are on your PATH.
 

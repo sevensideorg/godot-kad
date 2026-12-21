@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,6 +99,14 @@ func execute(ctx context.Context, args []string) int {
 				command.MarkFlagRequired("input")
 			} else {
 				command.Short = "Render a read-only snapshot to PNG or SVG"
+				command.Aliases = []string{"shot"}
+				command.Args = func(cmd *cobra.Command, args []string) error {
+					if cmd.CalledAs() == "shot" {
+						return cobra.MaximumNArgs(1)(cmd, args)
+					}
+					return cobra.NoArgs(cmd, args)
+				}
+				command.Example = "  pcb shot design.kicad_pcb\n  pcb shot design.kicad_pcb --view schematic --focus U1"
 				f.StringVar(&backend, "backend", "auto", "auto, software (2D, no Godot) or godot")
 				f.IntVar(&imageWidth, "width", 1440, "image width in pixels (128..4096)")
 				f.IntVar(&imageHeight, "height", 900, "image height in pixels (128..4096)")
@@ -106,8 +115,7 @@ func execute(ctx context.Context, args []string) int {
 				f.StringVar(&focus, "focus", "", "exact component reference or UUID")
 				f.StringVar(&sheet, "sheet", "", "schematic sheet UUID (default root or focused symbol's sheet)")
 				f.StringVar(&angle, "angle", "", "3d view: iso, top, bottom, front, back, left, right")
-				f.StringVar(&output, "output", "", "new .png or .svg path")
-				command.MarkFlagRequired("output")
+				f.StringVar(&output, "output", "", "new .png/.svg path (required for render; shot defaults to a temporary PNG)")
 			}
 		case "models", "plots":
 			f.IntVar(&revision, "revision", -1, "require this revision")
@@ -182,6 +190,18 @@ func execute(ctx context.Context, args []string) int {
 			f.IntVar(&limit, "limit", 100, "page size")
 		}
 		command.RunE = func(cmd *cobra.Command, args []string) error {
+			shot := name == "render" && cmd.CalledAs() == "shot"
+			if shot {
+				machine = true
+				if len(args) == 1 {
+					if board != "" {
+						return errors.New("use a board argument or --board, not both")
+					}
+					board = args[0]
+				}
+			} else if name == "render" && output == "" {
+				return errors.New("--output is required for render")
+			}
 			if timeout <= 0 {
 				return errors.New("timeout must be positive")
 			}
@@ -298,7 +318,23 @@ func execute(ctx context.Context, args []string) int {
 				}
 				result, err = verifyBoard(ctx, board, req["revision"], intent, supplyDB)
 			} else if name == "render" {
+				if shot && output == "" {
+					dir, issue := os.MkdirTemp("", "pcb-shot-")
+					if issue != nil {
+						return issue
+					}
+					output = filepath.Join(dir, "image.png")
+					defer func() {
+						if err != nil || result["ok"] != true {
+							os.RemoveAll(dir)
+						}
+					}()
+				}
 				result, err = render(ctx, board, req["revision"], view, focus, angle, sheet, output, asset, backend, imageWidth, imageHeight)
+				if shot && err == nil && result["ok"] == true {
+					data := result["data"].(obj)
+					result["data"] = obj{"path": data["path"], "view": data["view"], "warnings": data["warnings"]}
+				}
 			} else if name == "symbols" {
 				result, err = symbolLibrary(ctx, req)
 			} else if name == "library" {
@@ -344,7 +380,7 @@ func execute(ctx context.Context, args []string) int {
 			if result["ok"] == true {
 				if name == "schema" || name == "doctor" {
 					data := result["data"].(obj)
-					data["commands"] = append(data["commands"].([]any), "verify", "render", "resolve", "asset", "catalog", "sourcing", "part")
+					data["commands"] = append(data["commands"].([]any), "verify", "render", "shot", "resolve", "asset", "catalog", "sourcing", "part")
 					data["renderViews"] = renderViews
 					data["partAuthoring"] = obj{"version": 1, "commands": []string{"create", "preview", "revise", "show", "install"}, "units": "mm", "shapes": []string{"rect", "roundrect", "circle", "oval"}, "versioning": "immutable", "validation": "shared copper isolation and drill checks; manufacturing rules require KiCad"}
 					data["supplierCatalog"] = obj{"storage": "sqlite", "version": 1, "providers": []string{"file", "lcsc", "jlcpcb"}, "live": false, "cadFormats": []string{"kicad", "easyeda-std-subset", "easyeda-pro-snapshot-subset", "easyeda-pro-legacy-subset", "easyeda-pro-zip-parts"}, "profiles": []string{"jlcpcb"}}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quick shot result data (revision is in the result envelope)",
+  "type": "object",
+  "required": ["path", "view", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "path": {"type": "string"},
+    "view": {"enum": ["pcb", "schematic", "3d", "part"]},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  }
+}

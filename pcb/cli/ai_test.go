@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -86,5 +88,64 @@ func TestReadOnlyChecks(t *testing.T) {
 		if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
 			t.Fatal("unexpected write", path)
 		}
+	}
+}
+
+func TestQuickShot(t *testing.T) {
+	board, before, run := boardFixture(t)
+	cache := t.TempDir()
+	t.Setenv("TMPDIR", cache)
+	t.Setenv("TMP", cache)
+	t.Setenv("TEMP", cache)
+	cmd := exec.Command(os.Getenv("PCB_CLI"), "shot", board)
+	raw, err := cmd.CombinedOutput()
+	var shot obj
+	if err != nil || json.Unmarshal(raw, &shot) != nil || shot["ok"] != true || strings.Count(strings.TrimSpace(string(raw)), "\n") != 0 {
+		t.Fatalf("one-command shot: %v %s", err, raw)
+	}
+	data := shot["data"].(obj)
+	if len(data) != 3 || data["view"] != "pcb" || shot["revision"] != float64(0) {
+		t.Fatal(shot)
+	}
+	path := data["path"].(string)
+	if !filepath.IsAbs(path) || filepath.Dir(filepath.Dir(path)) != cache {
+		t.Fatal("unexpected temporary output", path)
+	}
+	readRenderPNG(t, path)
+	other := runFixtureCLI(t, "", 0, nil, "shot", "--board", board, "--view", "schematic", "--focus", "U1")["data"].(obj)
+	if other["view"] != "schematic" || other["path"] == path {
+		t.Fatal(other)
+	}
+	readRenderPNG(t, other["path"].(string))
+	fullPath := filepath.Join(cache, "full.png")
+	full := run(0, nil, "render", "--focus", "U1", "--width", "128", "--height", "128", "--output", fullPath)["data"].(obj)
+	brief := run(0, nil, "shot", "--focus", "U1", "--width", "128", "--height", "128", "--output", filepath.Join(cache, "brief.png"))["data"].(obj)
+	a, _ := json.Marshal(full["warnings"])
+	b, _ := json.Marshal(brief["warnings"])
+	if len(full["warnings"].([]any)) == 0 || !bytes.Equal(a, b) {
+		t.Fatal("shot lost warnings", full, brief)
+	}
+	if full["geometry"] == nil || full["targets"] == nil {
+		t.Fatal("render lost detailed metadata", full)
+	}
+	entries, _ := os.ReadDir(cache)
+	for _, args := range [][]string{
+		{"shot", "--revision", "1"}, {"shot", "--focus", "missing"},
+		{"shot", "--output", fullPath}, {"render"},
+	} {
+		code := 2
+		if len(args) > 2 && (args[1] == "--revision" || args[1] == "--output") {
+			code = 4
+		}
+		run(code, nil, args...)
+	}
+	runFixtureCLI(t, "", 2, nil, "shot", board, "--board", board)
+	runFixtureCLI(t, "", 2, nil, "shot", board, board)
+	remaining, _ := os.ReadDir(cache)
+	if len(remaining) != len(entries) {
+		t.Fatal("failed shot left temporary files", entries, remaining)
+	}
+	if after, _ := os.ReadFile(board); !bytes.Equal(before, after) {
+		t.Fatal("shot changed source")
 	}
 }

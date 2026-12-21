@@ -195,6 +195,13 @@ func TestHeadlessDesign(t *testing.T) {
 	if run(nil, "inspect")["data"].(obj)["dirty"] != false {
 		t.Fatal("saved state lost")
 	}
+	shot := run(nil, "shot", "--revision", strconv.Itoa(rev))
+	imagePath := shot["data"].(obj)["path"].(string)
+	t.Cleanup(func() { os.RemoveAll(filepath.Dir(imagePath)) })
+	readRenderPNG(t, imagePath)
+	if shot["revision"] != float64(rev) || len(shot["data"].(obj)) != 3 {
+		t.Fatal("unexpected quick capture", shot)
+	}
 	after, err := os.ReadFile(board)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("reopening changed board")

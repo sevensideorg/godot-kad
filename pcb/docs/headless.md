@@ -31,6 +31,14 @@ export require separately installed KiCad 9; zone refill needs `pcbnew`.
 Missing tools never imply a passed external review. `export --format bom` works
 without KiCad unless full checking is requested with `--drc`.
 
+For routine visual review, use `pcb shot BOARD` and open the returned `data.path`.
+It generates a unique temporary PNG and compact JSON containing the revision,
+path, view and warning messages. Add `--view schematic --focus U1` for circuit
+detail; use `--output NEW.png` for a persistent image. No initial inspect call is
+required: the same snapshot/revision checks run inside the command. Reuse a known
+`--revision N` when appropriate. `render` returns the full diagnostics when needed.
+The compact data contract is [shot.schema.json](../contracts/v1/shot.schema.json).
+
 `pcb render --view pcb --output board.png --board BOARD --revision N` uses the
 software backend by default. Both `pcb` and `schematic` support PNG and SVG;
 `--focus UUID` and `--sheet UUID` select detail, and `--width`/`--height` set

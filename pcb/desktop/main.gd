@@ -838,6 +838,7 @@ func on_reply(command: String, response: Dictionary) -> void:
 						if net.id==view.active_net: nets.select(nets.item_count-1)
 				view.active_net=nets.get_item_metadata(nets.get_selected_items()[0])
 			view.update(data,revision,first)
+			portraits.geometry.reset(data)
 			stack.refresh()
 			circuit.refresh(first)
 			rules.refresh(first)

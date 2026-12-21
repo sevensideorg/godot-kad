@@ -56,7 +56,7 @@ func triangles(model: Dictionary, center: Vector2) -> AABB:
 		batch.triangle(a,b,c,tint,(b-a).cross(c-a))
 	return box
 
-func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
+func add(fp: Dictionary, origin: Vector2, thickness: float,profiles: Dictionary={}) -> Dictionary:
 	var at := View.mm(fp.position)-origin
 	var basis := Basis(Vector3.UP,deg_to_rad(float(fp.angle)))
 	if side<0: basis=basis*Basis(Vector3.RIGHT,PI)
@@ -81,7 +81,7 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 		var extent := Vector2(span.x,0).rotated(a).abs()+Vector2(0,span.y).rotated(a).abs()
 		var rect := Rect2(p-extent/2,extent)
 		bounds=rect if pads.is_empty() else bounds.merge(rect)
-		pads.append({"at":p,"size":extent,"type":pad.kind})
+		pads.append({"at":p,"size":extent,"type":pad.kind,"number":pad.number,"drill":pad.get("drillSize",null)})
 		through=through or pad.kind=="thru_hole"
 	if pads.is_empty(): return {}
 	var center := bounds.get_center()
@@ -90,15 +90,27 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 	var package: String=fp.package.to_upper()
 	var ref: String=fp.ref.to_upper()
 	var label_pos := center-Vector2(0,size.y/2+0.86)
-	if through and (ref.begins_with("J") or "HEADER" in package or "CONN" in package):
+	var body := fab_bounds(fp,profiles)
+	var family := "estimated"
+	if "USB" in package:
+		family="usb"
+		if not body.has_area(): body=Rect2(center-Vector2(3.4+size.x*0.49,4.47),Vector2(6.8,8.94))
+		height=3.16 if "USB4125" in package else 3.26
+		usb(body,pads,height)
+		bounds=bounds.merge(body)
+		label_pos=body.get_center()-Vector2(0,body.size.y/2+0.9)
+	elif "QFN" in package or "QFPN" in package or "DFN" in package:
+		family="leadless"
+		if not body.has_area(): body=Rect2(center-size*0.43,size*0.86)
+		height=0.55 if "UFQFPN" in package else 0.9
+		leadless(fp,body,pads,height)
+		bounds=bounds.merge(body)
+	elif through and (ref.begins_with("J") or "HEADER" in package or "CONN" in package):
+		family="header"
 		height=header(pads,thickness,dims)
 		bounds=bounds.grow(0.33)
 		# Keep long header legends on the interior side of the footprint.
 		label_pos=center+Vector2(0,(-1 if at.y>0 else 1)*(size.y/2+1.15))
-	elif "USB" in package:
-		bounds=usb(center,size,pads)
-		height=3.26
-		label_pos=bounds.get_center()-Vector2(0,bounds.size.y/2+0.9)
 	elif ref.begins_with("SW") or "SWITCH" in package:
 		height=switch_body(center,size,pads)
 	elif ref.begins_with("Y") or "CRYSTAL" in package:
@@ -127,8 +139,9 @@ func add(fp: Dictionary, origin: Vector2, thickness: float) -> Dictionary:
 			var p: Vector2= bounds.get_center()+s*half
 			ink.stroke(p,p-Vector2(s.x*0.55,0),0.09,0.055,WHITE)
 			ink.stroke(p,p-Vector2(0,s.y*0.55),0.09,0.055,WHITE)
-	var minimum := Batch.v(bounds.position,0)
-	return {"pose":frame,"box":AABB(minimum,Batch.v(bounds.size,height)),"side":side}
+	var bottom := -thickness-1.15 if family=="header" else -0.9 if family=="usb" else 0.0
+	var minimum := Batch.v(bounds.position,bottom)
+	return {"pose":frame,"box":AABB(minimum,Batch.v(bounds.size,height-bottom+0.03)),"side":side,"family":family}
 
 func header(pads: Array, thickness: float,dims: Array) -> float:
 	var height := 0.0
@@ -144,17 +157,54 @@ func header(pads: Array, thickness: float,dims: Array) -> float:
 		metal.block(p.at,Vector2.ONE*pin,-thickness-1.15,tip,GOLD,0.0,pin*0.33)
 	return height
 
-func usb(center: Vector2,size: Vector2,pads: Array) -> Rect2:
-	var length := maxf(6.8,size.x)
-	var width := maxf(8.8,size.y+0.8)
-	var c := center-Vector2(length*0.49,0)
-	for p in pads: metal.block(p.at,p.size*0.88,0.05,0.3,STEEL)
-	# Extrude a rolled shield along X, with a flared lip around the opening.
+# F.Fab supplies the body in footprint-local coordinates, shared by board and
+# portrait rendering. Heights remain nominal visual approximations.
+func fab_bounds(fp: Dictionary,profiles: Dictionary) -> Rect2:
+	var bounds := Rect2()
+	for element in profiles.get(fp.get("graphicsRef",""),{}).get("elements",[]):
+		if element.layer!="F.Fab" or not element.closed: continue
+		for point in element.points:
+			var p := View.mm(point)*Vector2(1,side)
+			bounds=Rect2(p,Vector2(0.000001,0.000001)) if not bounds.has_area() else bounds.expand(p)
+	return bounds
+
+func leadless(fp: Dictionary,body: Rect2,pads: Array,h: float) -> void:
+	for p in pads:
+		# Paste apertures are not terminals. Exposed pads stay under the body.
+		if p.number=="" or p.type!="smd": continue
+		# Solder lands extend beyond a leadless body; the actual terminals do not.
+		var terminal := Rect2(p.at-p.size/2,p.size).intersection(body)
+		if terminal.has_area(): metal.block(terminal.get_center(),terminal.size,0.01,0.09,STEEL,0.035)
+	var c := body.get_center()
+	solid.block(c,body.size,0.07,h,BLACK,0.09,0.06)
+	var first: Vector2= pads.filter(func(p): return p.number=="1")[0].at if pads.any(func(p): return p.number=="1") else body.position
+	var r := clampf(minf(body.size.x,body.size.y)*0.04,0.08,0.18)
+	solid.block(c+(body.size/2-Vector2.ONE*(r+0.15))*(first-c).sign(),Vector2.ONE*r*2,h,h+0.012,Color("10141c"),r)
+	mark(fp.value,c,h,body.size.x*0.85,Color("acb2b8"))
+
+func usb(body: Rect2,pads: Array,h: float) -> void:
+	var center := body.get_center()
+	var contacts := Vector2.ZERO
+	var count := 0
+	for p in pads:
+		if p.type=="np_thru_hole": continue
+		var span: Vector2=View.mm(p.drill)*0.92 if p.drill!=null else p.size*0.86
+		metal.block(p.at,span,-0.9 if p.type=="thru_hole" else 0.02,0.18,STEEL,0.08)
+		if p.type=="smd": contacts+=p.at; count+=1
+	# The contact row is behind the mouth. Keep this direction local so rotation
+	# and bottom-side transforms use the same frame as the footprint and picking.
+	var behind := contacts/maxi(1,count)-center
+	var front := Vector2(-signf(behind.x),0) if absf(behind.x)>absf(behind.y) else Vector2(0,-signf(behind.y))
+	if front==Vector2.ZERO: front=Vector2.DOWN
+	var turn := Vector2.DOWN.angle_to(front)
+	var length := body.size.y if front.x==0 else body.size.x
+	var width := body.size.x if front.x==0 else body.size.y
 	var pose := metal.pose
-	metal.pose=pose*Transform3D(Basis(Vector3.BACK,Vector3.RIGHT,Vector3.UP),Batch.v(c,1.615))
-	var outer := Batch.rounded(Vector2.ZERO,Vector2(width,3.13),1.48,0,7)
-	var inner := Batch.rounded(Vector2.ZERO,Vector2(width-0.48,2.65),1.24,0,7)
-	var lip := Batch.rounded(Vector2.ZERO,Vector2(width-0.15,2.98),1.405,0,7)
+	var local := pose*Transform3D(Basis(Vector3.UP,-turn),Batch.v(center,0))
+	metal.pose=local*Transform3D(Basis(Vector3.RIGHT,Vector3.FORWARD,Vector3.UP),Vector3(0,h/2,0))
+	var outer := Batch.rounded(Vector2.ZERO,Vector2(width,h-0.06),(h-0.06)/2,0,7)
+	var inner := Batch.rounded(Vector2.ZERO,Vector2(width-0.48,h-0.54),(h-0.54)/2,0,7)
+	var lip := Batch.rounded(Vector2.ZERO,Vector2(width-0.15,h-0.21),(h-0.21)/2,0,7)
 	var x := length/2
 	metal.side(outer,outer,-x+0.08,x,STEEL)
 	metal.side(lip,outer,-x,-x+0.08,STEEL)
@@ -162,14 +212,15 @@ func usb(center: Vector2,size: Vector2,pads: Array) -> Rect2:
 	metal.side(inner,inner,-x+0.2,x,Color("616974"),true)
 	metal.cap(outer,x,STEEL)
 	metal.cap(inner,length*0.16,BLACK,-1)
-	metal.pose=pose
-	for s in [-1,1]:
-		metal.block(c+Vector2(0.4,s*1.82),Vector2(1.7,0.55),3.18,3.2,Color("363e47"),0.16)
-		metal.block(c+Vector2(0.55,s*1.82),Vector2(1.38,0.35),3.2,3.26,STEEL,0.06,0.025)
-	solid.block(c,Vector2(length-1.3,6.6),1.38,1.81,Color("192537"),0.25,0.08)
+	metal.pose=local
+	solid.pose=local
+	solid.block(Vector2.ZERO,Vector2(width-2.2,length-1.3),h*0.43,h*0.57,Color("192537"),0.25,0.06)
 	for i in 12:
-		metal.block(c+Vector2(-length*0.21,(i-5.5)*0.5),Vector2(2.3,0.23),1.81,1.86,GOLD,0.08,0.02)
-	return Rect2(c-Vector2(length,width)/2,Vector2(length,width))
+		metal.block(Vector2((i-5.5)*0.5,length*0.21),Vector2(0.23,2.1),h*0.57,h*0.59,GOLD,0.07,0.02)
+	for s in [-1,1]:
+		metal.block(Vector2(s*1.82,-0.55),Vector2(0.35,1.38),h-0.06,h,Color("616974"),0.06,0.025)
+	solid.pose=pose
+	metal.pose=pose
 
 func switch_body(c: Vector2,size: Vector2,pads: Array) -> float:
 	for p in pads: metal.block(p.at,p.size*0.88,0.04,0.38,STEEL,0.08)

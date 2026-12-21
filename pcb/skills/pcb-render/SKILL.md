@@ -5,7 +5,7 @@ description: Capture and analyze a schematic, PCB layout or 3D view of the curre
 
 Use `pcb inspect --board BOARD --json` for revision N, then `pcb render --board BOARD --revision N --view pcb --focus U1 --output u1.png --json`. Omit focus for an overview. Resolve ambiguous references by UUID.
 
-- `schematic` accepts `--sheet UUID`. Inspect the PNG and `textOverlaps` for reference and value collisions.
+- `schematic` accepts `--sheet UUID`. Inspect the PNG and `textOverlaps` for reference, value, pin and net-label collisions. If `schematic.minPinFontPx` is below 8, capture the symbol with `--focus UUID` to read dense text.
 - `pcb` shows copper and labels. For either 2D view convert pixels via (pixel − originPx) / pixelsPerMm.
 - `3d` accepts `--angle iso` or an orthogonal view. Read model counts and warnings.
 - `part` frames one component. Use `--angle top` with a board and focus for pad outlines.

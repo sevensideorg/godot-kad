@@ -35,6 +35,10 @@ Every schematic export is re-read by KiCad and checked against numbered terminal
 
 Use `pcb render --view schematic --sheet SHEET_UUID --board BOARD --output NEW.png --json`. For a multi-unit reference, choose an instance UUID from `symbols` instead of an ambiguous reference. Image metadata identifies both the unit and its physical footprint. Native rendering needs a graphics-capable Godot runtime, without a desktop automation session.
 
+Generated circuits keep readable direct wires where routes are unambiguous; routes crossing another net, symbol or label use named terminal labels instead. Imported source wiring is drawn unchanged. Stacked identical pins share one label with their terminal numbers. Symbol bounds and pin directions determine text placement without moving electrical endpoints.
+
+`textOverlaps` includes visible reference, value, pin and net labels. `schematic.minPinFontPx` warns when an overview makes pin text small; use `--focus UUID` for a readable, centered capture. It is a display check, not connectivity verification.
+
 The viewer covers symbol strokes, pin geometry, wires, junctions, labels and text. Text fonts and curve sampling are display approximations. Other source artwork is preserved even when it is outside this rendering subset; `geometryComplete` and image `schematic.incompleteSymbols` identify unsupported symbol strokes. Source-only symbols are read-only. Full graphical wiring, bus editing, alternate-body conversion and inherited-library resolution remain outside this step.
 
 See [F4 verification](verification-f4.ja.md) and [the plan contract](../contracts/v1/design.schema.json).

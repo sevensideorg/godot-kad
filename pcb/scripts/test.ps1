@@ -101,6 +101,7 @@ try {
         }
     }
     if (!$NativeOnly) {
+        & $Godot --headless --path desktop --script (Join-Path $root 'tests/display.gd')
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/shared.gd') -- (Join-Path $root "out/$id-shared-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/workspace.gd') -- (Join-Path $root "out/$id-workspace-test.kicad_pcb")
         & $Godot --headless --path desktop --script (Join-Path $root 'tests/geometry.gd') -- (Join-Path $root "out/$id-geometry-test.kicad_pcb")

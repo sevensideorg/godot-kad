@@ -24,8 +24,8 @@ func _ready() -> void:
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	Studio.illuminate(stage,camera,false)
 
-static func key(fp: Dictionary) -> int:
-	var shape := [fp.package,fp.ref.rstrip("0123456789"),fp.value,fp.get("visual",{}).get("asset",""),fp.get("models",[]),fp.has("mesh"),fp.layer]
+func key(fp: Dictionary) -> int:
+	var shape := [fp.package,fp.ref.rstrip("0123456789"),fp.value,fp.get("visual",{}).get("asset",""),fp.get("models",[]),fp.has("mesh"),fp.layer,fp.get("visual",{}).get("dimensionsMm",[]),geometry.profiles.get(fp.get("graphicsRef",""),{})]
 	for pad in fp.pads:
 		shape.append([pad.local,pad.size,pad.kind,float(pad.angle)-float(fp.angle)])
 	return hash(shape)
@@ -57,7 +57,7 @@ func render_next() -> void:
 
 func portrait(fp: Dictionary,angles:=Vector2(-41,31.5),overlay:=false,trim:=true) -> Texture2D:
 	var parts := Parts.new()
-	var model := parts.add(fp,View.mm(fp.position),1.6)
+	var model := parts.add(fp,View.mm(fp.position),1.6,geometry.profiles)
 	parts.legends.free()
 	if parts.solid.vertices.is_empty() and parts.metal.vertices.is_empty():
 		parts.group.free()

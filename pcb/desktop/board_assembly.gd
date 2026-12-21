@@ -95,7 +95,7 @@ func build(source, meshes := {}, use_mask := false) -> void:
 		add_graphics(fp)
 		if view.visible_part(fp):
 			var side := top if fp.layer=="F.Cu" else bottom
-			var part: Dictionary=side.step_mesh(meshes[fp.id],center) if meshes.has(fp.id) else side.add(fp,center,thickness)
+			var part: Dictionary=side.step_mesh(meshes[fp.id],center) if meshes.has(fp.id) else side.add(fp,center,thickness,board.geometryProfiles)
 			if not part.is_empty(): packages[fp.id]=part
 	for via in board.vias:
 		var loc := View.mm(via.position)-center

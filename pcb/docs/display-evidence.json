@@ -1,0 +1,172 @@
+{
+  "status": "passed",
+  "sourceBase": "414637b0c9edf9b24bf386c6b8fb08e4b9074a28",
+  "appVersion": "0.0.1.0",
+  "brokerProtocol": 24,
+  "environment": {
+    "os": "Linux x64",
+    "godot": "4.8.stable.official.6b1d9928d",
+    "kicad": "9.0.2",
+    "renderer": "Xvfb + Mesa llvmpipe, compatibility OpenGL"
+  },
+  "codeSha256": {
+    "pcb/desktop/preview_parts.gd": "7f2110da82dda1ffeba124753805cb6cc63ab212e41a1af609cdb3d2ed641b09",
+    "pcb/desktop/board_assembly.gd": "36b6351e833b78c3580bda197e697561480756ae34ec2a89dac9ace25d211bca",
+    "pcb/desktop/package_renderer.gd": "1e76c90fe7c63dcb3eb81103ef79afbd06a2dca3ae02041e5d27be8229e4b2d5",
+    "pcb/desktop/main.gd": "4fceab0c7d101c3976cccafef15422f9d6ba930df53d2388d350c303877a3add",
+    "pcb/desktop/circuit.gd": "9f09ad8185d9aeef17f842adc0411040044379de970fe825f0218cb07d7dffc2",
+    "pcb/desktop/schematic_layout.gd": "995d6c45747a23730cd1113be602d07ebac9dbcd8967ab93df58228039e406b0",
+    "pcb/desktop/render_job.gd": "f841ae2918f2899f349a744b1f1b3e20bb2e8c95b99b3602859501ebb2117070"
+  },
+  "tests": {
+    "goPassed": 83,
+    "godotScriptsPassed": 23,
+    "goVet": "passed",
+    "fullLogSha256": "7c78977de235228a8649277e0dafb134e8bec30a980021a8e08a27604a75fe3f",
+    "representativeChecksPassed": 45,
+    "representativeReportSha256": "cfe0828239bdd6ddb5b8bb9aecb4e498f09b65d82201efc66e92bd5f70dd5df1",
+    "kicadDrc": "zero findings",
+    "kicadErc": "zero findings",
+    "pixelAndThumbnailRegression": "passed",
+    "pixelLogSha256": "9f68ed404dce02e7a8de1354a0cf68b624a214c53594ce730305c5d79e9853a3",
+    "scope": [
+      "refill",
+      "STEP/Gerber review",
+      "large board",
+      "render",
+      "native handoff",
+      "generated and retained schematics"
+    ]
+  },
+  "representative": {
+    "boardId": "7aa0bf265f79887fd64560c135c9e6175776e0b78fa92188b013aa2d8aee55a5",
+    "sourceSha256": "df56088e275ca0d982a8a11fc853e7465a0bdb521a9d7f401984e96d0d1993f1",
+    "revision": 0,
+    "images": [
+      {
+        "view": "schematic",
+        "sheet": "",
+        "sha256": "189947855089f7c44e3a07fee43ae295a24e12cc47b0543e0b6f7080a1bb096f"
+      },
+      {
+        "view": "schematic",
+        "sheet": "440773d7-109c-4561-a2d5-8216f753c683",
+        "sha256": "7b2f843eecc62e4dc385fac016093c00256e48550bd41156e3dde3c553a65606"
+      },
+      {
+        "view": "schematic",
+        "sheet": "4b1304f3-7095-48ad-820c-bb028e467a43",
+        "sha256": "efdfbae3dc8a1cb70692554fb586642cf9cc4fbfee22f6972fe0db5cb0424b34"
+      },
+      {
+        "view": "schematic",
+        "sheet": "4c44183b-40fb-49af-a27d-61406af2e918",
+        "sha256": "5b3fd11b4fdb48b0f899a1e20bb9af4f43a1dfc01548ffd7d5a1163c78ccf2c1"
+      },
+      {
+        "view": "schematic",
+        "sheet": "6cc7b3a6-af8d-4dd1-a01b-6dca0321697b",
+        "sha256": "d124d32ba0b8b1ef1c9508ae9b9c68dc88680387e5fa477f1b53c7aff6d6e384"
+      },
+      {
+        "view": "schematic",
+        "sheet": "703f8f80-d56f-4626-ab2c-18cdf931a98b",
+        "sha256": "7dbe369acc332f2baf0058cc996fe4ee7e03bd6e1fd76c7edc21c809d835ead2"
+      },
+      {
+        "view": "schematic",
+        "sheet": "b723a388-3ce7-41f4-9dff-becb7baf4371",
+        "sha256": "7c7a8d272c07d26fefd1f888ceb9045ad7c3b02bbd9b12262ad28b01db57fb9f"
+      },
+      {
+        "view": "pcb",
+        "sheet": "",
+        "sha256": "0163e9da5926956a06281f87587027b323356b87f85f0ad1d9073350a28fe04c"
+      },
+      {
+        "view": "3d",
+        "sheet": "",
+        "sha256": "3db457d8180d614f05501e06cfe3f6da735aa82e487f419a3251bfb9549c6d62"
+      }
+    ],
+    "internalDrc": {
+      "counts": {
+        "clearance": 123,
+        "dangling": 0,
+        "other": 0,
+        "unconnected": 0
+      },
+      "coverage": {
+        "available": true,
+        "complete": false,
+        "excluded": [
+          "annular ring",
+          "board edge",
+          "solder mask",
+          "custom KiCad rules"
+        ],
+        "profileToleranceNm": "500",
+        "refillRequired": false,
+        "scope": "planar copper contact, clearance and drill obstacles",
+        "supported": true,
+        "uncertain": 123,
+        "untested": []
+      },
+      "rawReport": "04-drc.json"
+    },
+    "boundaryResolution": "same-revision KiCad project DRC"
+  },
+  "focusedSchematic": {
+    "status": "passed",
+    "id": "d5e33fce-bc24-495b-8fba-83ce0c39c61e",
+    "centerPx": [
+      720,
+      450
+    ],
+    "minPinFontPx": 10,
+    "textOverlaps": [],
+    "pngSha256": "d746b10e7028a53ccba6c89c5d223f0747f1188dcca5378c3aebe56028431e9c"
+  },
+  "rootSummary": {
+    "status": "visually checked after separate recapture",
+    "children": [
+      "Analog",
+      "Control",
+      "Controller",
+      "Headers",
+      "Power",
+      "Sensor"
+    ],
+    "pngSha256": "2041b5db02669a8d0d3ce5646f53fd6eaaa292e9a4fb8ac8afec489b6aeb635d"
+  },
+  "transforms": {
+    "status": "passed",
+    "scope": "native USB flip+rotation and QFN rotation -> render -> Undo",
+    "unchangedSavedBoardSha256": "df56088e275ca0d982a8a11fc853e7465a0bdb521a9d7f401984e96d0d1993f1"
+  },
+  "partGeometry": {
+    "scope": "nominal procedural visuals, not verified solids",
+    "bodySource": "existing F.Fab contours",
+    "qfn": "flat terminals clipped to body; exposed pad; no gull wings; paste apertures excluded",
+    "usb": "shell stakes do not select header family; mouth opposite SMT row; body frame shared by board and portrait",
+    "assignedMeshes": "take precedence",
+    "heightsMm": {
+      "USB4125": 3.16,
+      "UFQFPN": 0.55
+    },
+    "sources": "../benchmarks/f6/representative/sources.json"
+  },
+  "artifacts": {
+    "display-3d.png": "3db457d8180d614f05501e06cfe3f6da735aa82e487f419a3251bfb9549c6d62",
+    "display-schematic.png": "d746b10e7028a53ccba6c89c5d223f0747f1188dcca5378c3aebe56028431e9c"
+  },
+  "correctionDuringRegression": "Actual bounds initially shifted focused symbol origin; restored exact centered UUID contract and reran the full suite.",
+  "remaining": [
+    "independent electrical/mechanical review",
+    "exact dimensioned STEP solids and tolerance checks",
+    "Windows hardware and real GPU validation",
+    "external AI comparison deferred by user",
+    "manufacturing and power-on"
+  ],
+  "approval": "pending independent human review"
+}

@@ -488,11 +488,14 @@
   },
   "f6Accepted": false,
   "pending": [
-    "schematic wire-path and dense pin-text display improvements",
-    "correct QFN and USB-C 3D solids",
     "independent electrical and mechanical review",
     "Windows hardware validation",
     "external model comparisons if requested",
-    "manufacturing and power-on"
-  ]
+    "manufacturing and power-on",
+    "exact dimensioned STEP solids and tolerance checks"
+  ],
+  "displayFollowup": {
+    "status": "fixed and verified",
+    "evidence": "../../docs/display-evidence.json"
+  }
 }

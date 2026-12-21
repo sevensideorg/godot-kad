@@ -51,7 +51,6 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 		canvas=c
 		c.sheets.current=job.sheet
 		c.load_visible()
-		c.capture_labels=true
 		meta.sheet=c.sheets.current
 		meta.schematic={"retainedSource":job.board.circuit.get("project")!=null,"scope":"symbol strokes, pins, wires, junctions and labels; other source artwork is preserved","incompleteSymbols":[]}
 		for symbol in c.symbols.values():
@@ -89,7 +88,10 @@ static func capture(app, job: Dictionary, dir: String) -> Dictionary:
 	if job.view!="3d":
 		meta.originPx=pair(canvas.screen(Vector2.ZERO))
 		meta.pixelsPerMm=c.scale_mm if canvas==c else v.factor()
-		if canvas==c: meta.textOverlaps=overlaps(c.label_boxes)
+		if canvas==c:
+			meta.textOverlaps=overlaps(c.label_boxes)
+			meta.schematic.minPinFontPx=c.min_pin_font
+			if c.min_pin_font<8: meta.warnings.append("Dense pin text at this scale; use --focus UUID or zoom in to read terminal names")
 	# Screen-space centers are lookup hints. A 3D component may be occluded.
 	for part in (c.symbols.values() if canvas==c else job.board.footprints):
 		var point: Vector2
@@ -120,7 +122,7 @@ static func pair(v: Vector2) -> Array:
 static func xyz(v: Vector3) -> Array:
 	return [v.x,v.y,v.z]
 
-# Only visible reference and value labels. This is not an electrical check.
+# Visible symbol, pin and net labels. This is not an electrical check.
 static func overlaps(boxes: Array) -> Array:
 	boxes.sort_custom(func(a,b): return a[0].position.x<b[0].position.x)
 	var hits := []

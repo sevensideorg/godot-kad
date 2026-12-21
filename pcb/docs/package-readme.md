@@ -4,7 +4,7 @@ A Windows desktop PCB editor with a local Go CLI for AI-assisted design.
 The CLI needs no account or login. Alpha software: use copies of your projects.
 
 Run `PCB Studio.exe`, or use the Start menu shortcut after installing the EXE.
-The x64 and ARM64 downloads contain matching native GUI, CLI and core binaries.
+The x64 download contains matching native GUI, CLI and core binaries.
 No Go toolchain, Godot editor or PowerShell installation is needed to launch them.
 
 For AI agents, open `skills/pcb-cli/SKILL.md` and invoke `pcb.exe` in this folder.
@@ -25,7 +25,7 @@ imported from authorized files, not a live supplier API.
 
 Linux regression and cross-build evidence are included under `docs/`.
 Windows physical-device and manufactured-board validation remain pending;
-ARM64 is experimental. Installers are unsigned. Verify downloads against the
+ARM64 is not included in this release. Installers are unsigned. Verify downloads against the
 release checksums. This alpha is not a manufacturing signoff.
 
 The EXE installs per user without elevation. Versions install side by side.

@@ -6,7 +6,7 @@ Design a circuit, lay out a [2–8 layer PCB](pcb/docs/stackup.png) and export K
 
 Press **F5** for [hierarchical sheets](pcb/docs/sheets.png). Choose a [symbol](pcb/docs/symbol-library.png) and its footprint, then press **N** to edit nets. Use **X** for routing, **S** for dimensions, **F6** for [STEP checks](pcb/docs/step-review.png), **F7** for DRC and **F8** for [fabrication review](pcb/docs/gerber-review.png). KiCad 9 supports [part and connection sync](pcb/docs/sync.png), full checks and export. Zone refill requires `pcbnew`. STEP and Gerber review use [optional Python packages](pcb/review-requirements.txt).
 
-**v0.0.1.0-alpha · Windows x64 and experimental ARM64** — Work on a copy. Check routing after moving or replacing parts.
+**v0.0.1.0-alpha · Windows x64** — Work on a copy. Check routing after moving or replacing parts.
 
 ## Run on Windows
 

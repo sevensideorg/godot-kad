@@ -1,0 +1,285 @@
+[
+  {
+    "sku": "MCU",
+    "manufacturer": "STMicroelectronics",
+    "mpn": "STM32F030F4P6",
+    "package": "Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm",
+    "parameters": {
+      "supply_min": {
+        "value": 2.4,
+        "unit": "V"
+      },
+      "supply_max": {
+        "value": 3.6,
+        "unit": "V"
+      }
+    },
+    "source": "DS9773 Rev 5, table 21; pinned in sources.json; synthetic offer"
+  },
+  {
+    "sku": "SENSOR",
+    "manufacturer": "Texas Instruments",
+    "mpn": "TMP102AIDRLR",
+    "package": "Package_TO_SOT_SMD:SOT-563",
+    "parameters": {
+      "supply_min": {
+        "value": 1.4,
+        "unit": "V"
+      },
+      "supply_max": {
+        "value": 3.6,
+        "unit": "V"
+      }
+    },
+    "source": "SBOS397I, section 5.3; pinned in sources.json; synthetic offer"
+  },
+  {
+    "sku": "LDO",
+    "manufacturer": "Diodes Incorporated",
+    "mpn": "AP2112K-3.3",
+    "package": "Package_TO_SOT_SMD:SOT-23-5",
+    "parameters": {
+      "input_min": {
+        "value": 2.5,
+        "unit": "V"
+      },
+      "input_max": {
+        "value": 6,
+        "unit": "V"
+      },
+      "output_current": {
+        "value": 600,
+        "unit": "mA"
+      },
+      "nominal_output_min": {
+        "value": 3.2505,
+        "unit": "V"
+      },
+      "nominal_output_max": {
+        "value": 3.3495,
+        "unit": "V"
+      }
+    },
+    "source": "DS39724 Rev 2-2, pp 1,3,8; output accuracy at VIN=4.3V, 1\u201330mA, 25C only; synthetic offer"
+  },
+  {
+    "sku": "R47",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R47",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 47,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R100",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R100",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 100,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R1000",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R1000",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 1000,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R4700",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R4700",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 4700,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R10000",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R10000",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 10000,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R1000-LOW",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R1000-LOW",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 1000,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 25,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C0.1-4",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C0.1-4",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 0.1,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 4,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C0.1-10",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C0.1-10",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 0.1,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 10,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C4.7-4",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C4.7-4",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 4.7,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 4,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C4.7-10",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C4.7-10",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 4.7,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 10,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C10-4",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C10-4",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 10,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 4,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C10-10",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C10-10",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 10,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 10,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "LED",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-LED",
+    "package": "Starter:D_LED_0805",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "HEADER2",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-HEADER2",
+    "package": "Starter:J_PinHeader_1x02",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  }
+]

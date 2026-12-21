@@ -93,6 +93,11 @@ try {
         Write-Host 'LED schematic to assembly files: PASS'
         if (!$NativeOnly) {
             & $Godot --headless --path desktop --script (Join-Path $root 'tests/sync.gd') -- (Join-Path $root "out/$id-sync-test.kicad_pcb") $demo $sheet
+            if ($env:PCB_TEST_RENDER -eq '1') {
+                $image = Join-Path $root "out/$id-handoff.png"
+                & $env:PCB_CLI render --board $demo --revision $manifest.revision --view pcb --output $image --json | Set-Content -LiteralPath "$image.json"
+                & $Godot --headless --path desktop --script (Join-Path $root 'tests/ai_handoff.gd') -- (Join-Path $root "out/$id-handoff-test.kicad_pcb") $demo "$image.json"
+            }
         }
     }
     if (!$NativeOnly) {

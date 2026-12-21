@@ -91,8 +91,9 @@ func execute(ctx context.Context, args []string) int {
 		case "verify", "render":
 			f.IntVar(&revision, "revision", -1, "require this revision")
 			if name == "verify" {
-				command.Short = "Compare schematic terminals and values with independent design intent"
+				command.Short = "Compare terminals, values and catalogue ratings with independent intent"
 				f.StringVar(&input, "input", "", "intent JSON file or - for stdin")
+				f.StringVar(&supplyDB, "db", catalogPath(), "catalogue for revision-bound rating verification")
 				command.MarkFlagRequired("input")
 			} else {
 				command.Short = "Render a read-only session snapshot to PNG"
@@ -291,10 +292,7 @@ func execute(ctx context.Context, args []string) int {
 				if issue != nil {
 					return issue
 				}
-				result, err = readRevision(ctx, board, obj{"command": "schematic"}, req["revision"])
-				if err == nil && result["ok"] == true {
-					result = checkIntent(result, intent)
-				}
+				result, err = verifyBoard(ctx, board, req["revision"], intent, supplyDB)
 			} else if name == "render" {
 				result, err = render(ctx, board, req["revision"], view, focus, angle, sheet, output, asset)
 			} else if name == "symbols" {

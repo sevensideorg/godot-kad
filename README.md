@@ -24,4 +24,4 @@ In [Projects](pcb/docs/projects.png), choose 2, 4, 6 or 8 layers, reopen a recen
 
 The CLI imports authorized local KiCad, EasyEDA Std and Pro part data, including selected parts from Pro project ZIPs. Custom copper and offset holes share 2D/3D geometry; supported parts can be moved, rotated and flipped without editing their shapes. Placement plans report opened contacts and can add local reconnects while keeping existing copper fixed. See the [supported formats and limits](pcb/skills/pcb-part-import/references/import.md).
 
-[User guide (Japanese)](pcb/README.md) · [LED example](pcb/skills/pcb-cli/templates/led-board.ps1) · [AI skills](pcb/skills/pcb-cli/SKILL.md) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)
+[User guide (Japanese)](pcb/README.md) · [LED example](pcb/skills/pcb-cli/templates/led-board.ps1) · [AI skills](pcb/skills/pcb-cli/SKILL.md) · [CLI design benchmark](pcb/benchmarks/f6/README.md) · [CLI examples](pcb/skills/pcb-cli/references/commands.md) · [Godot license](LICENSE.txt) · [Third-party notices](pcb/licenses/)

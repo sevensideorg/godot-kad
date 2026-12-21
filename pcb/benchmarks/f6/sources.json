@@ -1,0 +1,23 @@
+[
+  {
+    "url": "https://www.st.com/resource/en/datasheet/stm32f030f4.pdf",
+    "revision": "DS9773 Rev 5",
+    "sha256": "f8039b4a4746829275f62d9d4955a29753a668ae3664ef34a18f14360c199d41",
+    "checked": "PDF p27 Figure9 top-view TSSOP20, pin table and AF4 I2C1 PA9/PA10 (x4/x6 footnote), operating supply table21",
+    "review": "AI document check only; independent electrical review pending"
+  },
+  {
+    "url": "https://www.ti.com/lit/ds/symlink/tmp102.pdf",
+    "revision": "SBOS397I June 2024",
+    "sha256": "c9da6620ef95f75ce94372f670a84d168e05922dd32cebfaa6517083f15ebfaf",
+    "checked": "PDF p3 Figure4-1 DRL top view and pin functions; section5.3 supply limits",
+    "review": "AI document check only; independent electrical review pending"
+  },
+  {
+    "url": "https://www.diodes.com/assets/Datasheets/AP2112.pdf",
+    "revision": "DS39724 Rev 2-2 June 2017",
+    "sha256": "ef8d376f2ec356e29172eb9e053819a0ebdcc576dba7fc9ab0505c568427920f",
+    "checked": "PDF p1 SOT25 top view; p3 input operating range; p8 3.3V accuracy at VIN=4.3V, 1\u201330mA, 25C. Line/load/thermal design not validated.",
+    "review": "AI document check only; independent electrical review pending"
+  }
+]

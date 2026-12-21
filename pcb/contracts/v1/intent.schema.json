@@ -2,26 +2,119 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PCB Studio v1 design intent",
   "type": "object",
-  "required": ["nets"],
+  "required": [
+    "nets"
+  ],
   "additionalProperties": false,
   "properties": {
     "nets": {
       "description": "Complete sets of Ref.Pin terminals for the listed nets. Each terminal may occur on only one net.",
       "type": "object",
       "minProperties": 1,
-      "propertyNames": {"pattern": "\\S"},
+      "propertyNames": {
+        "pattern": "\\S"
+      },
       "additionalProperties": {
         "type": "array",
         "minItems": 1,
         "uniqueItems": true,
-        "items": {"type": "string", "pattern": "^[^.]+\\..+$"}
+        "items": {
+          "type": "string",
+          "pattern": "^[^.]+\\..+$"
+        }
       }
     },
     "values": {
       "description": "Exact value strings keyed by component reference.",
       "type": "object",
-      "propertyNames": {"minLength": 1},
-      "additionalProperties": {"type": "string", "minLength": 1}
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "unused": {
+      "description": "Existing Ref.Pin terminals that must remain unassigned; disjoint from listed nets. Does not suppress ERC.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[^.]+\\..+$"
+      }
+    },
+    "ratings": {
+      "description": "Constraints on the UUID-bound catalogue record, selected with --db. Missing, expired or incompatible evidence cannot match. Not a thermal or procurement approval.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": {
+          "minLength": 1
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/constraint"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "min"
+          ]
+        },
+        {
+          "required": [
+            "max"
+          ]
+        }
+      ],
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "V",
+            "mV",
+            "A",
+            "mA",
+            "uA",
+            "ohm",
+            "kohm",
+            "Mohm",
+            "F",
+            "uF",
+            "nF",
+            "pF",
+            "W",
+            "mW",
+            "Hz",
+            "kHz",
+            "MHz",
+            "mm",
+            "%",
+            "C"
+          ]
+        }
+      }
     }
   }
 }

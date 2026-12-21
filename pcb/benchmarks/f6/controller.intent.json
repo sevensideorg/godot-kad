@@ -1,0 +1,387 @@
+{
+  "nets": {
+    "VIN5": [
+      "J1.1",
+      "U3.1",
+      "U3.3",
+      "C1.1",
+      "C8.1",
+      "TP1.1"
+    ],
+    "V3": [
+      "U3.5",
+      "U1.5",
+      "U1.16",
+      "U2.5",
+      "J2.1",
+      "J3.1",
+      "C2.1",
+      "C3.1",
+      "C4.1",
+      "C5.1",
+      "C6.1",
+      "R1.1",
+      "R2.1",
+      "R3.1",
+      "R8.1",
+      "TP2.1"
+    ],
+    "GND": [
+      "J1.2",
+      "U3.2",
+      "U1.15",
+      "U2.2",
+      "U2.4",
+      "J2.4",
+      "J3.4",
+      "C1.2",
+      "C2.2",
+      "C3.2",
+      "C4.2",
+      "C5.2",
+      "C6.2",
+      "C7.2",
+      "C8.2",
+      "R4.2",
+      "D1.1",
+      "SW1.2",
+      "TP3.1"
+    ],
+    "SCL": [
+      "U1.17",
+      "U2.1",
+      "R1.2",
+      "TP4.1"
+    ],
+    "SDA": [
+      "U1.18",
+      "U2.6",
+      "R2.2",
+      "TP5.1"
+    ],
+    "ALERT": [
+      "U1.7",
+      "U2.3",
+      "R8.2"
+    ],
+    "NRST": [
+      "U1.4",
+      "R3.2",
+      "C7.1",
+      "R9.1"
+    ],
+    "RESET_SW": [
+      "R9.2",
+      "SW1.1"
+    ],
+    "BOOT0": [
+      "U1.1",
+      "R4.1"
+    ],
+    "SWDIO": [
+      "U1.19",
+      "J2.2"
+    ],
+    "SWCLK": [
+      "U1.20",
+      "J2.3"
+    ],
+    "UART_TX": [
+      "U1.8",
+      "R6.1"
+    ],
+    "HOST_RX": [
+      "R6.2",
+      "J3.2"
+    ],
+    "UART_RX": [
+      "U1.9",
+      "R7.1"
+    ],
+    "HOST_TX": [
+      "R7.2",
+      "J3.3"
+    ],
+    "LED_DRIVE": [
+      "U1.10",
+      "R5.1"
+    ],
+    "LED_A": [
+      "R5.2",
+      "D1.2"
+    ]
+  },
+  "values": {
+    "U1": "STM32F030F4P6",
+    "U2": "TMP102AIDRLR",
+    "U3": "AP2112K-3.3",
+    "J1": "5V IN",
+    "J2": "SWD",
+    "J3": "UART",
+    "C1": "10u",
+    "C2": "10u",
+    "C3": "100n",
+    "C4": "100n",
+    "C5": "4.7u",
+    "C6": "100n",
+    "C7": "100n",
+    "C8": "100n",
+    "R1": "4.7k",
+    "R2": "4.7k",
+    "R3": "10k",
+    "R4": "10k",
+    "R5": "1k",
+    "R6": "47",
+    "R7": "47",
+    "R8": "10k",
+    "R9": "100",
+    "D1": "Red LED",
+    "SW1": "RESET",
+    "TP1": "VIN5",
+    "TP2": "V3",
+    "TP3": "GND",
+    "TP4": "SCL",
+    "TP5": "SDA"
+  },
+  "unused": [
+    "U1.2",
+    "U1.3",
+    "U1.6",
+    "U1.11",
+    "U1.12",
+    "U1.13",
+    "U1.14",
+    "U3.4"
+  ],
+  "ratings": {
+    "U1": {
+      "supply_min": {
+        "max": 3.25,
+        "unit": "V"
+      },
+      "supply_max": {
+        "min": 3.35,
+        "unit": "V"
+      }
+    },
+    "U2": {
+      "supply_min": {
+        "max": 3.25,
+        "unit": "V"
+      },
+      "supply_max": {
+        "min": 3.35,
+        "unit": "V"
+      }
+    },
+    "U3": {
+      "input_min": {
+        "max": 4.75,
+        "unit": "V"
+      },
+      "input_max": {
+        "min": 5.25,
+        "unit": "V"
+      },
+      "output_current": {
+        "min": 50,
+        "unit": "mA"
+      },
+      "nominal_output_min": {
+        "min": 3.25,
+        "unit": "V"
+      },
+      "nominal_output_max": {
+        "max": 3.35,
+        "unit": "V"
+      }
+    },
+    "R1": {
+      "resistance": {
+        "min": 4.6530000000000005,
+        "max": 4.747,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R2": {
+      "resistance": {
+        "min": 4.6530000000000005,
+        "max": 4.747,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R3": {
+      "resistance": {
+        "min": 9.9,
+        "max": 10.1,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R4": {
+      "resistance": {
+        "min": 9.9,
+        "max": 10.1,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R5": {
+      "resistance": {
+        "min": 0.99,
+        "max": 1.01,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R6": {
+      "resistance": {
+        "min": 0.04653,
+        "max": 0.04747,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R7": {
+      "resistance": {
+        "min": 0.04653,
+        "max": 0.04747,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R8": {
+      "resistance": {
+        "min": 9.9,
+        "max": 10.1,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "R9": {
+      "resistance": {
+        "min": 0.099,
+        "max": 0.101,
+        "unit": "kohm"
+      },
+      "power": {
+        "min": 0.0625,
+        "unit": "W"
+      }
+    },
+    "C1": {
+      "capacitance": {
+        "min": 8.0,
+        "max": 12.0,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 10,
+        "unit": "V"
+      }
+    },
+    "C2": {
+      "capacitance": {
+        "min": 8.0,
+        "max": 12.0,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C3": {
+      "capacitance": {
+        "min": 0.08000000000000002,
+        "max": 0.12,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C4": {
+      "capacitance": {
+        "min": 0.08000000000000002,
+        "max": 0.12,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C5": {
+      "capacitance": {
+        "min": 3.7600000000000002,
+        "max": 5.64,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C6": {
+      "capacitance": {
+        "min": 0.08000000000000002,
+        "max": 0.12,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C7": {
+      "capacitance": {
+        "min": 0.08000000000000002,
+        "max": 0.12,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 6.3,
+        "unit": "V"
+      }
+    },
+    "C8": {
+      "capacitance": {
+        "min": 0.08000000000000002,
+        "max": 0.12,
+        "unit": "uF"
+      },
+      "voltage": {
+        "min": 10,
+        "unit": "V"
+      }
+    }
+  }
+}

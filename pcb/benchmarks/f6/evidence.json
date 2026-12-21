@@ -1,0 +1,179 @@
+{
+  "status": "partial; F6 acceptance pending",
+  "sourceBase": "f369cf7c3c524a4c23b8b63ed823aca2d7a5d796",
+  "sourceChanges": "F6 working tree; native binary hashes identify the verified build",
+  "appVersion": "0.0.1.0",
+  "brokerProtocol": 23,
+  "environment": {
+    "os": "Linux x64",
+    "go": "1.24.5",
+    "godot": "4.8.stable.official.6b1d9928d",
+    "kicad": "9.0.2",
+    "renderer": "Xvfb, software OpenGL"
+  },
+  "scriptedReference": {
+    "kind": "independent-grade",
+    "case": "smoke",
+    "startedAt": "2026-12-21T08:34:48Z",
+    "oracleSha256": "e763fae4a9c6a1a1e8c5feaab230e4fa5345e08cdb8d1eb4d0e1ade7137cde06",
+    "offersSha256": "f96871321033cf33e0ff814f96ef7a6df9ba95a4ce5cae9392b20572a79cb0d7",
+    "nativeSha256": {
+      "pcb": "20750e1a3ecb0204ce64796884ae6080bf0d5803804dce58b4e78641505f9260",
+      "pcb-core": "4607f31f3cb9f0796499d2176ec767e777f7f4ad349eea67e00000a61340c0eb"
+    },
+    "humanReview": {
+      "electrical": "pending",
+      "mechanical": "pending"
+    },
+    "automatedPass": true,
+    "approval": "pending independent human review",
+    "checks": {
+      "intentAndRatings": true,
+      "basicErc": true,
+      "components": true,
+      "stackup": true,
+      "outline": true,
+      "saved": true,
+      "internalDrc": true,
+      "kicadDrc": true,
+      "schematicImage": true,
+      "schematicText": true,
+      "schematic-041c1703-40dd-47ce-9eb0-8c39ec1d0e11Image": true,
+      "schematic-041c1703-40dd-47ce-9eb0-8c39ec1d0e11Text": true,
+      "schematic-361600d8-b6fd-4718-b707-e93eece4744aImage": true,
+      "schematic-361600d8-b6fd-4718-b707-e93eece4744aText": true,
+      "pcbImage": true,
+      "3dImage": true,
+      "exportRevision": true,
+      "exportHashes": true,
+      "stableRevision": true
+    },
+    "board": "generated/Beacon/Beacon.kicad_pcb",
+    "boardId": "92e774427819c3c5db016bf7ec1553c5fe495e5bc353bb1d24afe770430d9b70",
+    "revision": 0,
+    "sourceSha256": "6257def115feb2cd9cde9d0fb96f095051711b1781142217a4b0909a1bd2ebcf",
+    "images": [
+      {
+        "view": "schematic",
+        "sheet": "",
+        "revision": 0,
+        "sha256": "e586f56666017036498b3eb47e159aa73d882fe20dc464a571ca68532f7e9d09",
+        "targets": [
+          "2837d2d0-1a93-4447-bbe0-a35f08303528"
+        ]
+      },
+      {
+        "view": "schematic",
+        "sheet": "041c1703-40dd-47ce-9eb0-8c39ec1d0e11",
+        "revision": 0,
+        "sha256": "eba011e8d3ab1a24067cad8beac4cbcf8ba0986b3d35be09858cb154351ea937",
+        "targets": [
+          "a443ead3-a127-4b53-883f-830789ea4f05"
+        ]
+      },
+      {
+        "view": "schematic",
+        "sheet": "361600d8-b6fd-4718-b707-e93eece4744a",
+        "revision": 0,
+        "sha256": "cb4b78cbdb06ed0a98e8c5cfe4b990ae15f2cedd4733a7b03f0f6ed1ec1d62b8",
+        "targets": [
+          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+        ]
+      },
+      {
+        "view": "pcb",
+        "sheet": "",
+        "revision": 0,
+        "sha256": "3bf7256c7e62aa409888847de55082aac554e02bea685d7172ff80b48d8ee5dd",
+        "targets": [
+          "2837d2d0-1a93-4447-bbe0-a35f08303528",
+          "a443ead3-a127-4b53-883f-830789ea4f05",
+          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+        ]
+      },
+      {
+        "view": "3d",
+        "sheet": "",
+        "revision": 0,
+        "sha256": "21a11e238b6b70cfcb0eaa054bda698ffbdb1c001a2c405f7f177b47377f7a72",
+        "targets": [
+          "2837d2d0-1a93-4447-bbe0-a35f08303528",
+          "a443ead3-a127-4b53-883f-830789ea4f05",
+          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+        ]
+      }
+    ],
+    "untested": [
+      "independent electrical/mechanical signoff",
+      "real component procurement and derating",
+      "thermal and signal integrity",
+      "body-to-edge clearance and exact 3D solids",
+      "Windows hardware",
+      "manufacturing and power-on"
+    ],
+    "finishedAt": "2026-12-21T08:35:06Z"
+  },
+  "negativeGradingRegression": {
+    "status": "passed",
+    "case": "same connectivity and clear internal/KiCad DRC, insufficient bound resistor power",
+    "expected": "automatedPass=false; intentAndRatings=false",
+    "logSha256": "792c3ccf65f90878260bc27ede3a09289894e2189016acaaba1a355a299eb484"
+  },
+  "nativeHandoff": {
+    "status": "passed",
+    "scope": "saved board + native PNG UUID -> editor selection/edit -> CLI readback -> Undo",
+    "logSha256": "fe0aecc44dceeaacaaad6a9d232fa3d47dceb1469de9b60124a251b482afd1d7"
+  },
+  "regressions": {
+    "goTopLevelPassed": 78,
+    "godotExistingPassed": 21,
+    "newHandoffPassed": 1,
+    "goVet": "passed",
+    "fullLogSha256": "7dd7aa2666f55da8771c0f73608e23a32f4520b80d3b77044e8328f3e0012563",
+    "additionalInputAndUriCases": "passed",
+    "windowsCliCrossCompile": [
+      "x64",
+      "arm64"
+    ],
+    "windowsRuntime": "untested"
+  },
+  "clients": {
+    "codex": {
+      "status": "blocked",
+      "purpose": "execution preflight only; no controller design started",
+      "cliVersion": "0.172.0-alpha.2",
+      "requestedModel": null,
+      "observedModel": null,
+      "failureCategory": "authentication_refresh_failed",
+      "httpStatus": 401,
+      "event": "turn.failed",
+      "eventsSha256": "2fa8a3e60dab4752f696b4dcffffc8c4b99cf0550668a06948a54d55db2fa910"
+    },
+    "claude": {
+      "kind": "model-trial",
+      "agent": "claude",
+      "requestedModel": "claude-sonnet-4-6",
+      "observedModel": null,
+      "startedAt": "2026-12-21T08:24:52Z",
+      "status": "blocked",
+      "manualInterventions": [],
+      "corrections": null,
+      "acceptance": false,
+      "humanReview": {
+        "electrical": "pending",
+        "mechanical": "pending"
+      },
+      "failure": "claude executable unavailable",
+      "finishedAt": "2026-12-21T08:24:52Z"
+    }
+  },
+  "controllerTrialsCompleted": 0,
+  "comparativeModelDesign": false,
+  "f6Accepted": false,
+  "pending": [
+    "authenticated real-client adapter validation and two independent controller trials",
+    "combined QFN/EP, USB-C, mounting-hole and multi-unit representative case",
+    "trace review of observed models, image reading, corrections and interventions",
+    "independent electrical and mechanical human review"
+  ]
+}

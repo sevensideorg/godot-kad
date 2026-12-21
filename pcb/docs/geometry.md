@@ -35,4 +35,4 @@ Editable zone fill is regenerated after copper/placement edits. Its cached coppe
 
 Curve/stroke regions use the existing Godot Clipper2 source for union and drill subtraction. Internal clearance uses a conservative tolerance envelope, and connectivity requires overlap of verified inner regions. Boundary cases report `geometry_tolerance`, `possibleActual` bounds and incomplete coverage; they never establish a clean check.
 
-The broker protocol is 23 so an older core cannot silently ignore reconnect or retained-schematic intent. The product version stays 0.0.1.0. Close older editor/bridge sessions before switching builds; an incompatible older broker may remain until its idle timeout (15 minutes).
+The broker protocol is 24 so an older core cannot silently ignore reconnect or retained-schematic intent. The product version stays 0.0.1.0. Close older editor/bridge sessions before switching builds; an incompatible older broker may remain until its idle timeout (15 minutes).

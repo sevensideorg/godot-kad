@@ -1,6 +1,6 @@
 # Schematics and round trips
 
-The product version remains `0.0.1.0`. The schematic document contract is version 1; broker protocol 23 prevents older cores from ignoring retained-document transactions.
+The product version remains `0.0.1.0`. The schematic document contract is version 1; broker protocol 24 prevents older cores from ignoring retained-document transactions.
 
 `pcb schematic --board BOARD --json` returns:
 

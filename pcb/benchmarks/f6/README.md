@@ -1,59 +1,64 @@
 # F6 CLI design benchmark
 
-Status: infrastructure and scripted smoke regression implemented. **F6 acceptance
-is pending:** independent Claude/Codex controller runs and electrical/mechanical
-human reviews have not completed. See [verification](../../docs/verification-f6.ja.md).
+The local `pcb` CLI needs no account or login. An existing Codex/Claude session
+can use its leaf Skills, JSON transactions and native PNGs directly. External
+client comparisons are deferred by the user; `prepare` never launches a model
+client. Human electrical/mechanical approval and hardware testing remain pending.
+See [verification](../../docs/verification-f6.ja.md).
 
-`task.md` specifies an initial 30-part, four-layer MCU/temperature subcase.
-The roadmap's combined QFN exposed pad, USB-C, mounting-hole and multi-unit
-representative board still needs a complete case and trial. The endpoint,
-value, unused-pin and rating oracle was written before model output; it is not
-generated from a candidate. `sources.json` pins manufacturer documents and the
-limits of that check. `offers.json` is authored offline test data with deliberately
-underrated alternatives; it is not JLCPCB stock, pricing or part qualification.
-Manufacturer PDFs and third-party CAD libraries are not redistributed here.
+The `representative` case contains 42 electrical references (36 BOM components,
+six bare test pads), a four-layer MCU/sensor board, QFN ground EP, USB-C power,
+four mounting holes and a three-unit dual amplifier. `representative/task.md`
+is public input; the independent endpoint/value/unused/rating oracle is separate.
+`representative/build.py` constructs a scripted baseline through the public CLI
+and replays fixed reference routing. It is neither an autorouter nor an AI trial.
+The older 30-part `controller` and three-part `smoke` cases remain available.
 
-Use Python 3.9+, the built `pcb`/`pcb-core`, PowerShell 7.3+, Godot 4.8, KiCad 9
-and an available renderer/display. Start in the repository root. Every evidence
-destination must be new. Keep raw model logs private until checked for secrets.
+Use Python 3.9+, built `pcb`/`pcb-core`, PowerShell 7.3+, Godot 4.8, KiCad 9,
+installed KiCad symbol/footprint libraries, and a renderer/display. Start at the
+repository root; every output destination must be new.
 
 ```sh
-# Deterministic three-part, four-layer smoke baseline, not an AI trial.
-python3 pcb/benchmarks/f6/benchmark.py reference --pcb pcb/out/pcb --output pcb/out/f6-reference
+# Stage tools, Skills, public task and synthetic catalogue for the current AI.
+python3 pcb/benchmarks/f6/benchmark.py prepare --case representative --pcb pcb/out/pcb --output pcb/out/f6-work
 
-# Actual clients, separately authenticated in their supported CLI environment.
-python3 pcb/benchmarks/f6/benchmark.py trial --agent codex --model MODEL_ID --pcb pcb/out/pcb --output pcb/out/f6-codex
-python3 pcb/benchmarks/f6/benchmark.py trial --agent claude --model MODEL_ID --pcb pcb/out/pcb --output pcb/out/f6-claude
+# Reproduce the scripted reference. Set the installed KiCad data root.
+python3 pcb/benchmarks/f6/benchmark.py reference --case representative --libraries /usr/share/kicad --pcb pcb/out/pcb --output pcb/out/f6-reference
 
-# Run independently against each submitted saved board; ignores candidate DBs.
-python3 pcb/benchmarks/f6/benchmark.py grade --pcb pcb/out/pcb --board BOARD --output pcb/out/f6-grade
+# Independently grade a saved candidate, using pinned offers rather than its DB.
+python3 pcb/benchmarks/f6/benchmark.py grade --case representative --pcb pcb/out/pcb --board BOARD --output pcb/out/f6-grade
 ```
 
-`trial` stages a separate native runtime, Skills, contracts, task and catalogue;
-it does not copy the oracle. It records the requested model, CLI version, exact
-prompt, input hashes, raw events, exit status and time limit. Tool permission or
-authentication failures remain failures; the runner never bypasses client
-permissions. The adapters need authenticated real-client validation. Review the
-trace to record the observed model, corrections, actual image reading and manual
-interventions; those are not inferred from the agent's final response. Do not
-count a preflight or scripted reference as a completed model design.
+For a nonstandard library location, set `PCB_FOOTPRINT_DIR` for prepare/grade.
+`prepare` copies native tools, Skills, contracts and public inputs, not the oracle
+or reference geometry. `input.json` records input hashes; `prepared.json` records
+that no login or model launch is required. The optional `trial --agent ...
+--model ...` adapters are retained for later client comparisons, which require
+separate authorization and an available client environment. Do not count a
+scripted reference as model design or invent observations/interventions.
 
-`grade` uses a fresh catalogue built from the pinned offers. It checks intent,
-ratings, part set, rectangular outline/stack, connector positions and track/via
-minimums, internal coverage, KiCad DRC/ERC, every schematic sheet and PCB/3D PNG
-UUID map and schematic text-overlap check, export hashes and revision stability. Findings or missing dependencies
-produce a non-pass report. `automatedPass` covers only these checks. Body/edge
-clearance, load/thermal/derating, exact solids and human approval remain untested;
-intentional unused pins do not silently suppress ERC findings. Reports never
-authorize manufacturing or claim full F6 acceptance.
+`grade` checks identities, endpoints, values, unused terminals, ratings, stack,
+outline, connector/hole placement, EP, physical multi-unit identity, filled GND
+plane, track/via minimums and unmodified default KiCad project rules. It checks
+all schematic sheets and PCB/3D PNG UUID maps, text overlap, KiCad DRC/ERC,
+BOM/CPL references/quantities, export hashes and revision stability. Preflight
+failures stop before rendering/export. Incomplete internal geometry coverage is
+retained verbatim: only clearance warnings at the geometry tolerance boundary
+can be cross-checked by clean, same-revision KiCad DRC. They are never relabeled
+as complete internal coverage. The export's existing-fill reminder is preserved
+and accounted for only with a filled plane and the matching clean rule digest.
+Other warnings fail grading.
 
-Compare the two controller reports only when their oracle/offer hashes match.
-Keep failures, unresolved checks and the actual interventions alongside the
-artifacts. Independent human review must cite the same board revision and output
-hashes, reviewer, scope and disposition. A pending review stays pending.
+Manufacturer document URLs/revisions/hashes are pinned in `sources.json`; PDFs
+and vendor CAD libraries are not redistributed. Offers and passive MPNs are
+synthetic offline test data, not JLCPCB inventory, pricing or qualification.
+`automatedPass` does not approve manufacture, thermal/load behavior, exact model
+solids, mechanical fit or electrical safety. Independent reviews must cite the
+same revision and output hashes; pending reviews stay pending.
 
-For the negative grading regression, set `PCB_CLI` to the built executable and
-`PCB_TEST_RENDER=1`, then run `python3 -m unittest discover -s pcb/benchmarks/f6`.
-The native handoff test is `tests/ai_handoff.gd`: pass a new path ending in
-`-handoff-test.kicad_pcb`, a saved board, and its recorded PCB render response.
-It resolves PNG UUIDs in the editor, edits the selected part and verifies Undo.
+Run smoke/negative integration tests with `PCB_CLI` and `PCB_TEST_RENDER=1`:
+`python3 -m unittest discover -s pcb/benchmarks/f6`. Set `PCB_F6_REPRESENTATIVE`
+to a saved passing representative board to also test same-package identity swaps,
+mechanical changes and isolated staging. `tests/ai_handoff.gd` takes a new path
+ending in `-handoff-test.kicad_pcb`, a saved board and its recorded PCB render
+response. It resolves PNG UUIDs in the editor, edits a part and verifies Undo.

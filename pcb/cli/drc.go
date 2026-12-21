@@ -206,6 +206,9 @@ func copyProject(dir, board, source string) (projectCopy, error) {
 			return projectCopy{}, err
 		}
 	}
+	if err := copyFootprintTable(dir, board); err != nil {
+		return projectCopy{}, err
+	}
 	return projectCopy{path, rules, fmt.Sprintf("%x", hash.Sum(nil))}, nil
 }
 

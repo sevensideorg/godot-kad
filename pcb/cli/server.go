@@ -39,7 +39,7 @@ func corePath() string {
 // Verify that a broker has accepted the connection before sending any operation.
 // On an incomplete handshake it is safe to reconnect: no command has been sent.
 // Authored part validation requires matching shared copper checks.
-const greeting = "PCB/23\n"
+const greeting = "PCB/24\n"
 
 var errBrokerVersion = errors.New("incompatible PCB Studio session. Close older clients and wait 15 minutes for the old broker to exit")
 
@@ -148,29 +148,45 @@ func serve() error {
 		go func(c net.Conn) {
 			defer clients.Done()
 			defer c.Close()
-			c.SetDeadline(time.Now().Add(time.Minute))
-			if _, err := io.WriteString(c, greeting); err != nil {
-				return
-			}
-			frame, err := bufio.NewReader(io.LimitReader(c, maxFrame)).ReadBytes('\n')
-			if err != nil {
-				return
-			}
-			timer.Reset(15 * time.Minute)
-			mu.Lock()
-			_, err = in.Write(frame)
-			var data []byte
-			if err == nil {
-				data, err = reader.ReadBytes('\n')
-			}
-			mu.Unlock()
-			if err != nil {
-				listener.Close()
-				return
-			}
-			c.Write(data)
+			serveClient(c, time.Minute, func(frame []byte) ([]byte, error) {
+				timer.Reset(15 * time.Minute)
+				mu.Lock()
+				_, err := in.Write(frame)
+				var data []byte
+				if err == nil {
+					data, err = reader.ReadBytes('\n')
+				}
+				mu.Unlock()
+				if err != nil {
+					listener.Close()
+				}
+				return data, err
+			})
 		}(c)
 	}
+}
+
+// Bound transport reads and writes separately from native processing. A large
+// plan may legitimately exceed the request-read window; the caller's context
+// still controls how long it waits for the response.
+func serveClient(c net.Conn, window time.Duration, exchange func([]byte) ([]byte, error)) error {
+	c.SetDeadline(time.Now().Add(window))
+	if _, err := io.WriteString(c, greeting); err != nil {
+		return err
+	}
+	frame, err := bufio.NewReader(io.LimitReader(c, maxFrame)).ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	data, err := exchange(frame)
+	if err != nil {
+		return err
+	}
+	if err = c.SetWriteDeadline(time.Now().Add(window)); err != nil {
+		return err
+	}
+	_, err = c.Write(data)
+	return err
 }
 
 func call(ctx context.Context, board string, request obj) (obj, error) {

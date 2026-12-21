@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -182,5 +184,87 @@ func TestVerifyRatings(t *testing.T) {
 	catalogueAfter, _ := os.ReadFile(db)
 	if !bytes.Equal(catalogueBefore, catalogueAfter) {
 		t.Fatal("verification wrote catalogue")
+	}
+}
+
+func TestPTHLandingEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name, drill, angle string
+		floating           bool
+	}{
+		{"round", "(drill 1)", "0", false},
+		{"circular-land", "(drill 1)", "0", false},
+		{"segmented-in-bore", "(drill 1)", "0", false},
+		{"slot-offset-rotated", "(drill oval 1.4 0.8 (offset 0.2 0.15))", "90", false},
+		{"floating-in-bore", "(drill 1)", "0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			end := "30.1"
+			if tc.name == "segmented-in-bore" {
+				end = "30.25"
+			}
+			if tc.floating {
+				end = "29.2"
+			}
+			extra := fmt.Sprintf(`(footprint "Fixture:Plated" (layer "F.Cu") (uuid "%s") (at 30 10 %s)
+    (property "Reference" "J2" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1))))
+    (pad "1" thru_hole rect (at 0 0) (size 2.4 2) %s (layers "*.Cu") (net 1 "A") (uuid "%s")))
+    (segment (start 20 10) (end %s 10) (width 0.2) (layer "F.Cu") (net 1) (uuid "%s"))`, f3id(101), tc.angle, tc.drill, f3id(102), end, f3id(103))
+			if tc.name == "circular-land" || tc.name == "segmented-in-bore" {
+				extra = strings.Replace(extra, "thru_hole rect (at 0 0) (size 2.4 2)", "thru_hole circle (at 0 0) (size 1.7 1.7)", 1)
+			}
+			if tc.name == "segmented-in-bore" {
+				extra += fmt.Sprintf(`(segment (start 30.25 10) (end 30.1 10) (width 0.2) (layer "F.Cu") (net 1) (uuid "%s"))`, f3id(104))
+			}
+			if tc.floating {
+				extra += fmt.Sprintf(`(segment (start 30 10) (end 30.1 10) (width 0.1) (layer "F.Cu") (net 1) (uuid "%s"))`, f3id(104))
+			}
+			_, _, run := f3board(t, f3source(t, extra))
+			counts := run(0, nil, "drc")["data"].(obj)["counts"].(obj)
+			if tc.floating {
+				if counts["dangling"] != 2.0 || counts["unconnected"] != 1.0 {
+					t.Fatal("floating copper passed", counts)
+				}
+			} else if counts["dangling"] != 0.0 || counts["unconnected"] != 0.0 {
+				t.Fatal("valid plated landing rejected", counts)
+			}
+		})
+	}
+}
+
+func TestStarterRefill(t *testing.T) {
+	if os.Getenv("PCB_TEST_REFILL") != "1" {
+		t.Skip("set PCB_TEST_REFILL=1 for KiCad pcbnew")
+	}
+	boardFixture(t)
+	dir := t.TempDir()
+	board := runFixtureCLI(t, "", 0, nil, "new", "--directory", dir, "--name", "StarterFill", "--width", "30mm", "--height", "20mm")["data"].(obj)["board"].(string)
+	original, e := os.ReadFile(board)
+	if e != nil {
+		t.Fatal(e)
+	}
+	run := func(input any, args ...string) obj { return runFixtureCLI(t, board, 0, input, args...) }
+	edit := func(ops ...obj) {
+		rev := run(nil, "inspect")["revision"]
+		plan := run(obj{"baseRevision": rev, "operations": ops}, "plan", "--input", "-")["data"].(obj)["plan"]
+		run(plan, "apply", "--input", "-")
+	}
+	edit(obj{"op": "addFootprint", "package": "Starter:R_0805", "model": "Resistor", "ref": "R1", "value": "Link", "position": []string{"10mm", "10mm"}})
+	edit(obj{"op": "addNet", "id": "1", "name": "GND"})
+	fp := run(nil, "inspect")["data"].(obj)["footprints"].([]any)[0].(obj)
+	var ops []obj
+	for _, p := range fp["pads"].([]any) {
+		ops = append(ops, obj{"op": "assignPadNet", "id": p.(obj)["id"], "net": "1"})
+	}
+	edit(ops...)
+	edit(obj{"op": "addZone", "layer": "F.Cu", "net": "1", "points": [][]string{{"1mm", "1mm"}, {"29mm", "1mm"}, {"29mm", "19mm"}, {"1mm", "19mm"}}})
+	run(nil, "refill", "--revision", "4")
+	filled := run(nil, "inspect")
+	if filled["revision"] != 5.0 || filled["data"].(obj)["zoneFillRequired"] != false {
+		t.Fatal("Starter project did not refill", filled)
+	}
+	after, e := os.ReadFile(board)
+	if e != nil || !bytes.Equal(original, after) {
+		t.Fatal("refill saved original board", e)
 	}
 }

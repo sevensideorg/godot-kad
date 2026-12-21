@@ -1,5 +1,5 @@
 #pragma once
-#include "placement.hpp"
+#include "mechanical.hpp"
 
 #include <cmath>
 #include <functional>
@@ -15,7 +15,7 @@ struct Store {
 	void read(const Expr &root) {
 		std::set<string> parts;
 		for (auto &e : root.children) {
-			if (e.at(0) == "footprint" && e.at(1) != "PCBStudio:NPTH") {
+			if (e.at(0) == "footprint" && !mechanical::hole_name(e.at(1))) {
 				parts.insert(e.value("uuid"));
 			}
 		}

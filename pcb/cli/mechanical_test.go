@@ -52,7 +52,7 @@ func TestMechanical(t *testing.T) {
 	}
 	run(0, nil, "save", "--revision", "1")
 	saved := read(board)
-	if bytes.Count(saved, []byte("(gr_arc")) != 8 || !bytes.Contains(saved, []byte("(drill 3.2)")) || !bytes.Contains(saved, []byte("np_thru_hole")) {
+	if bytes.Count(saved, []byte("(gr_arc")) != 8 || !bytes.Contains(saved, []byte("(drill 3.2)")) || !bytes.Contains(saved, []byte(`(footprint "PCBStudio_NPTH"`)) {
 		t.Fatal("missing arc or drill")
 	}
 	if run(0, nil, "doctor")["data"].(obj)["kicadCli"].(obj)["exports"].(obj)["drill"] == true {
@@ -64,7 +64,8 @@ func TestMechanical(t *testing.T) {
 		}
 	}
 	other, _, second := boardFixture(t)
-	if err := os.WriteFile(other, saved, 0600); err != nil {
+	legacy := bytes.ReplaceAll(saved, []byte("PCBStudio_NPTH"), []byte("PCBStudio:NPTH"))
+	if err := os.WriteFile(other, legacy, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if second(0, nil, "query", "--type", "mechanical")["data"].(obj)["total"] != 3.0 {
@@ -77,7 +78,7 @@ func TestMechanical(t *testing.T) {
 	second(0, p2, "apply", "--input", "-")
 	second(0, nil, "save", "--revision", "1")
 	updated := read(other)
-	if !bytes.Contains(updated, []byte("(at 6.000001 4)")) || !bytes.Contains(updated, []byte("(drill 2)")) || bytes.Contains(updated, []byte(c)) {
+	if !bytes.Contains(updated, []byte("(at 6.000001 4)")) || !bytes.Contains(updated, []byte("(drill 2)")) || bytes.Contains(updated, []byte(c)) || bytes.Contains(updated, []byte("PCBStudio:NPTH")) {
 		t.Fatal("lost edits after reopening")
 	}
 	run(0, nil, "undo", "--revision", "1", "--transaction", p["transaction"].(string))

@@ -100,7 +100,11 @@ func runRefill(ctx context.Context, board string, req obj) (obj, error) {
 		return nil, err
 	}
 	// External project rules can change independently of the board revision.
-	current, err := copyProject(dir, args["board"].(string), snap["source"].(string))
+	checkDir, err := os.MkdirTemp(dir, "current-")
+	if err != nil {
+		return nil, err
+	}
+	current, err := copyProject(checkDir, args["board"].(string), snap["source"].(string))
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,9 @@
 
 namespace pcb::mechanical {
 using V = zones::Vertex;
+inline bool hole_name(const string &name) {
+	return name == "PCBStudio_NPTH" || name == "PCBStudio:NPTH";
+}
 inline Nm number(const Json &v) {
 	return nm(v.get<string>() + "nm");
 }
@@ -169,7 +172,7 @@ inline string encode(const Json &item) {
 		return "  (gr_rect (start " + coord(p) + ") (end " + coord({ p.first + w, p.second + h }) + ") (fill no)" + edge_suffix(id);
 	}
 	const auto d = Copper::decimal(item.at("diameter"));
-	return "  (footprint \"PCBStudio:NPTH\" (layer \"F.Cu\") (uuid \"" + id + "\") (at " + coord(p) + ")\n"
+	return "  (footprint \"PCBStudio_NPTH\" (layer \"F.Cu\") (uuid \"" + id + "\") (at " + coord(p) + ")\n"
 																									  "    (attr board_only exclude_from_pos_files exclude_from_bom)\n"
 																									  "    (pad \"\" np_thru_hole circle (at 0 0) (size " +
 			d + " " + d + ") (drill " + d +
@@ -248,7 +251,7 @@ struct Store {
 				(!root.find("zone") || data.at("zonesEnabled") == true);
 		for (auto &e : root.children) {
 			auto id = e.value("uuid");
-			bool hole = e.at(0) == "footprint" && e.at(1) == "PCBStudio:NPTH";
+			bool hole = e.at(0) == "footprint" && hole_name(e.at(1));
 			if (!hole && e.value("layer") != "Edge.Cuts") {
 				continue;
 			}
@@ -412,6 +415,7 @@ struct Store {
 			if (items.contains(id) && item.at("kind") == "hole") {
 				// Preserve reference properties and other KiCad metadata.
 				const auto &fp = source.front(), &pad = fp.get("pad");
+				patches.set(fp.atoms.at(1), "\"PCBStudio_NPTH\"");
 				auto &hole = items.at(id);
 				for (int i = 0; i < 2; ++i) {
 					patches.set(fp.get("at").atoms.at(i + 1), Copper::decimal(hole.at("position")[i]));

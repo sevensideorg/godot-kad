@@ -1,9 +1,9 @@
 #pragma once
 #include "design.hpp"
-#include "preview.hpp"
-#include "silk.hpp"
 #include "geometry.hpp"
 #include "groups.hpp"
+#include "preview.hpp"
+#include "silk.hpp"
 
 #include <set>
 namespace pcb {
@@ -114,7 +114,9 @@ struct Board {
 			if (kind == "footprint") {
 				const auto &pos = e.get("at");
 				auto id = e.value("uuid");
-				if (data.at("mechanical").contains(id) && e.at(1) == "PCBStudio:NPTH") continue;
+				if (data.at("mechanical").contains(id) && mechanical::hole_name(e.at(1))) {
+					continue;
+				}
 				require(!id.empty() && !footprints.contains(id), "missing or duplicate footprint UUID");
 				auto center = xy(pos);
 				indices[id] = data["footprints"].size();
@@ -134,7 +136,9 @@ struct Board {
 				fp["lockable"] = !group_store.blocked(id);
 				fp["groups"] = Json::array();
 				if (group_store.owners.contains(id)) {
-					for (auto &group : group_store.owners.at(id)) fp["groups"].push_back(group);
+					for (auto &group : group_store.owners.at(id)) {
+						fp["groups"].push_back(group);
+					}
 				}
 				for (const auto &item : e.children) {
 					const auto &type = item.at(0);

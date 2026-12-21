@@ -1,0 +1,426 @@
+{
+  "size": [
+    80,
+    60
+  ],
+  "holes": [
+    [
+      4,
+      4,
+      3.2
+    ],
+    [
+      76,
+      4,
+      3.2
+    ],
+    [
+      4,
+      56,
+      3.2
+    ],
+    [
+      76,
+      56,
+      3.2
+    ]
+  ],
+  "parts": {
+    "U1": {
+      "position": [
+        40,
+        30
+      ],
+      "package": "Package_DFN_QFN:UFQFPN-32-1EP_5x5mm_P0.5mm_EP3.5x3.5mm",
+      "value": "STM32G031K8U6"
+    },
+    "U2": {
+      "position": [
+        52,
+        46
+      ],
+      "package": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+      "value": "TMP75AIDR"
+    },
+    "U3": {
+      "position": [
+        30,
+        10
+      ],
+      "package": "Package_TO_SOT_SMD:SOT-23-5",
+      "value": "AP2112K-3.3"
+    },
+    "U4": {
+      "position": [
+        28,
+        44
+      ],
+      "package": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+      "value": "LMV358IDR"
+    },
+    "J1": {
+      "position": [
+        12,
+        56.6
+      ],
+      "package": "Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal",
+      "value": "USB-C 5V ONLY"
+    },
+    "J2": {
+      "position": [
+        10,
+        37
+      ],
+      "package": "Starter:J_PinHeader_1x04",
+      "value": "SWD"
+    },
+    "J3": {
+      "position": [
+        42,
+        48
+      ],
+      "package": "Starter:J_PinHeader_1x04",
+      "value": "UART"
+    },
+    "J4": {
+      "position": [
+        65,
+        10
+      ],
+      "package": "Connector_PinHeader_2.54mm:PinHeader_1x12_P2.54mm_Vertical",
+      "value": "GPIO A"
+    },
+    "J5": {
+      "position": [
+        75,
+        10
+      ],
+      "package": "Connector_PinHeader_2.54mm:PinHeader_1x10_P2.54mm_Vertical",
+      "value": "GPIO B"
+    },
+    "C1": {
+      "position": [
+        22,
+        8
+      ],
+      "package": "Starter:C_0805",
+      "value": "10u"
+    },
+    "C2": {
+      "position": [
+        38,
+        10
+      ],
+      "package": "Starter:C_0805",
+      "value": "10u"
+    },
+    "C3": {
+      "position": [
+        31,
+        28
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C4": {
+      "position": [
+        32,
+        22
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C5": {
+      "position": [
+        43,
+        17
+      ],
+      "package": "Starter:C_0805",
+      "value": "4.7u"
+    },
+    "C6": {
+      "position": [
+        58,
+        42
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C7": {
+      "position": [
+        24,
+        33
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C8": {
+      "position": [
+        23,
+        14
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C9": {
+      "position": [
+        20,
+        44
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "C10": {
+      "position": [
+        31,
+        53
+      ],
+      "package": "Starter:C_0805",
+      "value": "1u"
+    },
+    "C11": {
+      "position": [
+        35,
+        38
+      ],
+      "package": "Starter:C_0805",
+      "value": "100n"
+    },
+    "R1": {
+      "position": [
+        54,
+        37
+      ],
+      "package": "Starter:R_0805",
+      "value": "4.7k"
+    },
+    "R2": {
+      "position": [
+        59,
+        34
+      ],
+      "package": "Starter:R_0805",
+      "value": "4.7k"
+    },
+    "R3": {
+      "position": [
+        24,
+        27
+      ],
+      "package": "Starter:R_0805",
+      "value": "10k"
+    },
+    "R4": {
+      "position": [
+        40,
+        20
+      ],
+      "package": "Starter:R_0805",
+      "value": "10k"
+    },
+    "R5": {
+      "position": [
+        44,
+        12
+      ],
+      "package": "Starter:R_0805",
+      "value": "1k"
+    },
+    "R6": {
+      "position": [
+        37,
+        43
+      ],
+      "package": "Starter:R_0805",
+      "value": "47"
+    },
+    "R7": {
+      "position": [
+        37,
+        50
+      ],
+      "package": "Starter:R_0805",
+      "value": "47",
+      "referenceLocal": [
+        -3,
+        -2
+      ]
+    },
+    "R8": {
+      "position": [
+        52,
+        40
+      ],
+      "package": "Starter:R_0805",
+      "value": "10k"
+    },
+    "R9": {
+      "position": [
+        18,
+        32
+      ],
+      "package": "Starter:R_0805",
+      "value": "100"
+    },
+    "R10": {
+      "position": [
+        6,
+        44
+      ],
+      "package": "Starter:R_0805",
+      "value": "5.1k"
+    },
+    "R11": {
+      "position": [
+        18,
+        39
+      ],
+      "package": "Starter:R_0805",
+      "value": "5.1k"
+    },
+    "R12": {
+      "position": [
+        26,
+        51
+      ],
+      "package": "Starter:R_0805",
+      "value": "100k"
+    },
+    "R13": {
+      "position": [
+        36,
+        54
+      ],
+      "package": "Starter:R_0805",
+      "value": "100k"
+    },
+    "R14": {
+      "position": [
+        28,
+        37
+      ],
+      "package": "Starter:R_0805",
+      "value": "1k"
+    },
+    "D1": {
+      "position": [
+        52,
+        12
+      ],
+      "package": "Starter:D_LED_0805",
+      "value": "Red LED"
+    },
+    "SW1": {
+      "position": [
+        10,
+        32
+      ],
+      "package": "Button_Switch_SMD:SW_SPST_TL3342",
+      "value": "RESET"
+    },
+    "TP1": {
+      "position": [
+        25,
+        5
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "VIN5"
+    },
+    "TP2": {
+      "position": [
+        35,
+        5
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "V3"
+    },
+    "TP3": {
+      "position": [
+        43,
+        5
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "GND"
+    },
+    "TP4": {
+      "position": [
+        61,
+        41
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "SCL"
+    },
+    "TP5": {
+      "position": [
+        61,
+        46
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "SDA"
+    },
+    "TP10": {
+      "position": [
+        37,
+        46
+      ],
+      "package": "TestPoint:TestPoint_Pad_D1.0mm",
+      "value": "BUF2"
+    }
+  },
+  "sheets": {
+    "Controller": [
+      "U1",
+      "C3",
+      "C4",
+      "C5",
+      "R4"
+    ],
+    "Sensor": [
+      "U2",
+      "C6",
+      "R1",
+      "R2",
+      "R8",
+      "TP4",
+      "TP5"
+    ],
+    "Analog": [
+      "U4",
+      "C9",
+      "C10",
+      "C11",
+      "R12",
+      "R13",
+      "R14",
+      "TP10"
+    ],
+    "Power": [
+      "J1",
+      "U3",
+      "C1",
+      "C2",
+      "C8",
+      "R10",
+      "R11",
+      "TP1",
+      "TP2",
+      "TP3"
+    ],
+    "Headers": [
+      "J2",
+      "J3",
+      "J4",
+      "J5",
+      "R6",
+      "R7"
+    ],
+    "Control": [
+      "SW1",
+      "R3",
+      "R9",
+      "C7",
+      "R5",
+      "D1"
+    ]
+  }
+}

@@ -1,0 +1,161 @@
+[
+  {
+    "sku": "QFN-MCU",
+    "manufacturer": "STMicroelectronics",
+    "mpn": "STM32G031K8U6",
+    "package": "Package_DFN_QFN:UFQFPN-32-1EP_5x5mm_P0.5mm_EP3.5x3.5mm",
+    "parameters": {
+      "supply_min": {
+        "value": 1.7,
+        "unit": "V"
+      },
+      "supply_max": {
+        "value": 3.6,
+        "unit": "V"
+      }
+    },
+    "source": "DS12992 Rev4, fig8 and table21; synthetic offer"
+  },
+  {
+    "sku": "BUFFER",
+    "manufacturer": "Texas Instruments",
+    "mpn": "LMV358IDR",
+    "package": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    "parameters": {
+      "supply_min": {
+        "value": 2.7,
+        "unit": "V"
+      },
+      "supply_max": {
+        "value": 5.5,
+        "unit": "V"
+      }
+    },
+    "source": "SLOS263Y Aug2023, table5-1 and section6.3; synthetic offer"
+  },
+  {
+    "sku": "R5100",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R5100",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 5100,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "R100000",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-R100000",
+    "package": "Starter:R_0805",
+    "parameters": {
+      "resistance": {
+        "value": 100000,
+        "unit": "ohm"
+      },
+      "power": {
+        "value": 125,
+        "unit": "mW"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "C1-10",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-C1-10",
+    "package": "Starter:C_0805",
+    "parameters": {
+      "capacitance": {
+        "value": 1,
+        "unit": "uF"
+      },
+      "voltage": {
+        "value": 10,
+        "unit": "V"
+      }
+    },
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "USB",
+    "manufacturer": "GCT",
+    "mpn": "USB4125-GF-A",
+    "package": "Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal",
+    "parameters": {
+      "voltage": {
+        "value": 48,
+        "unit": "V"
+      },
+      "current": {
+        "value": 3,
+        "unit": "A"
+      }
+    },
+    "source": "USB4125 drawing A6 20Nov2025, sheet1 pin table and PCB layout; synthetic offer, no live stock"
+  },
+  {
+    "sku": "HEADER4",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-HEADER4",
+    "package": "Starter:J_PinHeader_1x04",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "HEADER12",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-HEADER12",
+    "package": "Connector_PinHeader_2.54mm:PinHeader_1x12_P2.54mm_Vertical",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "HEADER10",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-HEADER10",
+    "package": "Connector_PinHeader_2.54mm:PinHeader_1x10_P2.54mm_Vertical",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "SWITCH",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-SWITCH",
+    "package": "Button_Switch_SMD:SW_SPST_TL3342",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "TP",
+    "manufacturer": "F6 Synthetic",
+    "mpn": "F6-TP",
+    "package": "TestPoint:TestPoint_Pad_D1.0mm",
+    "parameters": {},
+    "source": "Authored synthetic benchmark data; no supplier stock or qualification claim"
+  },
+  {
+    "sku": "SENSOR-SOIC",
+    "manufacturer": "Texas Instruments",
+    "mpn": "TMP75AIDR",
+    "package": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    "source": "SBOS288M Dec2020, p3 pin table and section6.3; synthetic offer",
+    "parameters": {
+      "supply_min": {
+        "value": 2.7,
+        "unit": "V"
+      },
+      "supply_max": {
+        "value": 5.5,
+        "unit": "V"
+      }
+    }
+  }
+]

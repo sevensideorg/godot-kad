@@ -28,7 +28,7 @@ inline string instantiate(const string &raw, const string &package, const string
 	require(valid_uuid(id), "Expected lowercase footprint UUID", 2);
 	check_ref(ref);
 	require(!raw.empty() && raw.size() <= 2 * 1024 * 1024, "Expected a footprint up to 2 MiB");
-	require(!package.empty() && package.size() <= 512 && package != "PCBStudio:NPTH", "Invalid footprint package");
+	require(!package.empty() && package.size() <= 512 && !mechanical::hole_name(package), "Invalid footprint package");
 	require(value.is_null() || (value.is_string() && value.get_ref<const string &>().size() <= 512), "Invalid footprint value", 2);
 	for (const auto &field : { package, value.is_null() ? string() : value.get<string>() }) {
 		require(std::none_of(field.begin(), field.end(), [](unsigned char c) { return c < 32; }), "Invalid footprint text");

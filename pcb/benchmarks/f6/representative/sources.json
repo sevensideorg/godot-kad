@@ -1,0 +1,30 @@
+[
+  {
+    "url": "https://www.st.com/resource/en/datasheet/stm32g031k8.pdf",
+    "revision": "DS12992 Rev4",
+    "sha256": "0e25cbbf2cd173845545b61b91a9a7011724b4e5bd7b00498176129d48684e99",
+    "checked": "fig8 p34, table14 PB6/PB7 AF6, table21 supply. EP mapped to pad33 by installed KiCad footprint. PA11/12 retain default mapping; pins19/21 unused.",
+    "review": "AI document check only; independent human review pending"
+  },
+  {
+    "url": "https://www.ti.com/lit/ds/symlink/lmv358.pdf",
+    "revision": "SLOS263Y Aug2023",
+    "sha256": "f8db3d387ace5fe62c43ff3dc0e375aab81661db2d4e525aa16d3431fcb1c26c",
+    "checked": "p3 SOIC8 top view, table5-1; recommended2.7-5.5V. Two unity buffers with1.65V input; electrical human review pending.",
+    "review": "AI document check only; independent human review pending"
+  },
+  {
+    "url": "https://www.ti.com/lit/ds/symlink/tmp75.pdf",
+    "revision": "SBOS288M Dec2020",
+    "sha256": "30ddeda575764440fc4354326dd4eb17459839ca37eaee3593a0e5fb5c0cbc06",
+    "checked": "p3 SOIC8 top view; SDA1 SCL2 ALERT3 GND4 address5/6/7 V+8; recommended supply2.7-5.5V. Chosen to preserve0.2mm clearance.",
+    "review": "AI document check only; independent human review pending"
+  },
+  {
+    "url": "https://gct.co/files/drawings/usb4125.pdf",
+    "revision": "A6 20Nov2025",
+    "sha256": "ea33e0b40545e545bf698cbac3bb1c0f5a3fc7ca6b5b7fda83a63134d4affaa7",
+    "checked": "sheet1 pin table and PCB layout. Power-only6P: A5CC1 B5CC2 A9/B9VBUS A12/B12GND shellGND. No USB data pins. Installed footprint PCB edge at localY3.4mm.",
+    "review": "AI document check only; independent human review pending"
+  }
+]

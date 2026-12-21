@@ -1,9 +1,9 @@
 {
-  "status": "partial; F6 acceptance pending",
-  "sourceBase": "f369cf7c3c524a4c23b8b63ed823aca2d7a5d796",
-  "sourceChanges": "F6 working tree; native binary hashes identify the verified build",
+  "status": "local representative automation passed; external comparison deferred; human approval pending",
+  "sourceBase": "b05dc118a3afefe8224c07a1bd0b4f8b8b0998be",
+  "sourceChanges": "F6 representative working tree; native hashes identify the checked binaries",
   "appVersion": "0.0.1.0",
-  "brokerProtocol": 23,
+  "brokerProtocol": 24,
   "environment": {
     "os": "Linux x64",
     "go": "1.24.5",
@@ -11,15 +11,25 @@
     "kicad": "9.0.2",
     "renderer": "Xvfb, software OpenGL"
   },
+  "requiresPcbLogin": false,
+  "referenceInputs": {
+    "representative/build.py": "07c5d831d048649bf0002f9029b593167897fc46153b37ebd43bff3c9d79f8bf",
+    "representative/intent.json": "bd03d6ad2eb8d1c5ee2a3ac24b26fcffbdb2c634334f65b44b50f0743566adec",
+    "representative/layout.json": "a6331138bac453195ce87fea44dee6d79c80c5aa82f882d58a0379bac5bd2722",
+    "representative/offers.json": "0bc366d00d40a3f519c86d7671f208bdc260be0d6942419f734159a2d5775438",
+    "representative/routes.json": "b3ae2c36026209f06346ee0ebd027fb0118ee8f6323cf353d0ead69cbdbcd495",
+    "representative/sources.json": "10b311a7cea6b7805fdd933a70bbb98adc23e14351dc35a413f46e2d86d2529e",
+    "representative/task.md": "04890f6378620fe4038c489c0cd19e47a04e21c5b83fba9542e23a39dd692700"
+  },
   "scriptedReference": {
     "kind": "independent-grade",
-    "case": "smoke",
-    "startedAt": "2026-12-21T08:34:48Z",
-    "oracleSha256": "e763fae4a9c6a1a1e8c5feaab230e4fa5345e08cdb8d1eb4d0e1ade7137cde06",
+    "case": "representative",
+    "startedAt": "2026-12-21T09:56:05Z",
+    "oracleSha256": "bd03d6ad2eb8d1c5ee2a3ac24b26fcffbdb2c634334f65b44b50f0743566adec",
     "offersSha256": "f96871321033cf33e0ff814f96ef7a6df9ba95a4ce5cae9392b20572a79cb0d7",
     "nativeSha256": {
-      "pcb": "20750e1a3ecb0204ce64796884ae6080bf0d5803804dce58b4e78641505f9260",
-      "pcb-core": "4607f31f3cb9f0796499d2176ec767e777f7f4ad349eea67e00000a61340c0eb"
+      "pcb": "abc101bf03bff5d830d1a7da4aac2f3f3d9449edaa7fe315bbb4839adabca3bc",
+      "pcb-core": "466c218ba137baf6a31cb168b2ec84ad5006d6005b52fd78c6c0e61b492706ee"
     },
     "humanReview": {
       "electrical": "pending",
@@ -34,146 +44,455 @@
       "stackup": true,
       "outline": true,
       "saved": true,
-      "internalDrc": true,
+      "connectorPositions": true,
+      "frontAssembly": true,
+      "trackMinimum": true,
+      "viaMinimum": true,
+      "partIdentities": true,
+      "mountingHoles": true,
+      "multiUnit": true,
+      "exposedPad": true,
+      "groundPlane": true,
+      "dedicatedGroundLayer": true,
+      "projectRules": true,
+      "internalCertainRules": true,
+      "internalScopeAccounted": true,
       "kicadDrc": true,
+      "geometryBoundaryCrosscheck": true,
       "schematicImage": true,
       "schematicText": true,
-      "schematic-041c1703-40dd-47ce-9eb0-8c39ec1d0e11Image": true,
-      "schematic-041c1703-40dd-47ce-9eb0-8c39ec1d0e11Text": true,
-      "schematic-361600d8-b6fd-4718-b707-e93eece4744aImage": true,
-      "schematic-361600d8-b6fd-4718-b707-e93eece4744aText": true,
+      "schematic-440773d7-109c-4561-a2d5-8216f753c683Image": true,
+      "schematic-440773d7-109c-4561-a2d5-8216f753c683Text": true,
+      "schematic-4b1304f3-7095-48ad-820c-bb028e467a43Image": true,
+      "schematic-4b1304f3-7095-48ad-820c-bb028e467a43Text": true,
+      "schematic-4c44183b-40fb-49af-a27d-61406af2e918Image": true,
+      "schematic-4c44183b-40fb-49af-a27d-61406af2e918Text": true,
+      "schematic-6cc7b3a6-af8d-4dd1-a01b-6dca0321697bImage": true,
+      "schematic-6cc7b3a6-af8d-4dd1-a01b-6dca0321697bText": true,
+      "schematic-703f8f80-d56f-4626-ab2c-18cdf931a98bImage": true,
+      "schematic-703f8f80-d56f-4626-ab2c-18cdf931a98bText": true,
+      "schematic-b723a388-3ce7-41f4-9dff-becb7baf4371Image": true,
+      "schematic-b723a388-3ce7-41f4-9dff-becb7baf4371Text": true,
       "pcbImage": true,
       "3dImage": true,
       "exportRevision": true,
+      "exportWarningsAccounted": true,
+      "kicadErc": true,
       "exportHashes": true,
+      "bomReferences": true,
+      "bomQuantities": true,
+      "posReferences": true,
       "stableRevision": true
     },
-    "board": "generated/Beacon/Beacon.kicad_pcb",
-    "boardId": "92e774427819c3c5db016bf7ec1553c5fe495e5bc353bb1d24afe770430d9b70",
+    "caseOffersSha256": "0bc366d00d40a3f519c86d7671f208bdc260be0d6942419f734159a2d5775438",
+    "board": "generated/Representative/Representative.kicad_pcb",
+    "boardId": "7aa0bf265f79887fd64560c135c9e6175776e0b78fa92188b013aa2d8aee55a5",
     "revision": 0,
-    "sourceSha256": "6257def115feb2cd9cde9d0fb96f095051711b1781142217a4b0909a1bd2ebcf",
+    "sourceSha256": "df56088e275ca0d982a8a11fc853e7465a0bdb521a9d7f401984e96d0d1993f1",
+    "internalDrc": {
+      "counts": {
+        "clearance": 123,
+        "dangling": 0,
+        "other": 0,
+        "unconnected": 0
+      },
+      "coverage": {
+        "available": true,
+        "complete": false,
+        "excluded": [
+          "annular ring",
+          "board edge",
+          "solder mask",
+          "custom KiCad rules"
+        ],
+        "profileToleranceNm": "500",
+        "refillRequired": false,
+        "scope": "planar copper contact, clearance and drill obstacles",
+        "supported": true,
+        "uncertain": 123,
+        "untested": []
+      },
+      "rawReport": "04-drc.json"
+    },
+    "boundaryResolution": "same-revision KiCad project DRC",
     "images": [
       {
         "view": "schematic",
         "sheet": "",
         "revision": 0,
-        "sha256": "e586f56666017036498b3eb47e159aa73d882fe20dc464a571ca68532f7e9d09",
+        "sha256": "189947855089f7c44e3a07fee43ae295a24e12cc47b0543e0b6f7080a1bb096f",
+        "targets": []
+      },
+      {
+        "view": "schematic",
+        "sheet": "440773d7-109c-4561-a2d5-8216f753c683",
+        "revision": 0,
+        "sha256": "5702b140ff091034ffb083b023d76f6e1f90675224b9a04562bc758c4b2a34f8",
         "targets": [
-          "2837d2d0-1a93-4447-bbe0-a35f08303528"
+          "086f1292-a41f-4274-854c-bf53d452b7eb",
+          "51f1f7bb-b60d-4337-a928-818aae795ea9",
+          "650fa09d-9828-4c79-95e3-4095719e4eeb",
+          "88851a60-0b4f-4ce8-b46b-4f8f46e802fa",
+          "be0a06c7-c486-447a-9cc4-363a21d5d86e",
+          "d78604e7-3e51-4cfc-a914-b11ed457c5a2",
+          "fbc42463-93d6-4141-b01b-6553b727b75e"
         ]
       },
       {
         "view": "schematic",
-        "sheet": "041c1703-40dd-47ce-9eb0-8c39ec1d0e11",
+        "sheet": "4b1304f3-7095-48ad-820c-bb028e467a43",
         "revision": 0,
-        "sha256": "eba011e8d3ab1a24067cad8beac4cbcf8ba0986b3d35be09858cb154351ea937",
+        "sha256": "ad1401b5ae72953e9cc7a915f03aa4c0c753a73f8747bdf3e8622f7f590a1847",
         "targets": [
-          "a443ead3-a127-4b53-883f-830789ea4f05"
+          "05df05d4-20a6-413a-ac95-42c377cf08e4",
+          "0d01f62b-040e-4570-801a-5532f38c23cf",
+          "46775b30-2e1f-4b4a-9569-e5578ee43fe1",
+          "4b2cbd78-2db4-4e6d-b32a-99611e5e56f5",
+          "5a0c3804-3592-446f-be26-0438f6e81dec",
+          "6cfbf1fc-8698-49ba-bbfb-27c9da4dec67",
+          "8d64f5cf-ac44-462f-9b6c-433f8c234f2b",
+          "c3b53eeb-3449-409f-9a49-259c6b1ac08c",
+          "ca7c404c-fbbe-4cad-95b5-78d804778682",
+          "dbe3cbee-bf07-448c-8f41-a0d79973ce95"
         ]
       },
       {
         "view": "schematic",
-        "sheet": "361600d8-b6fd-4718-b707-e93eece4744a",
+        "sheet": "4c44183b-40fb-49af-a27d-61406af2e918",
         "revision": 0,
-        "sha256": "cb4b78cbdb06ed0a98e8c5cfe4b990ae15f2cedd4733a7b03f0f6ed1ec1d62b8",
+        "sha256": "9ddb4a672df7ef21c5fc7de90011c595fb9080239e9f8dd90b0ed3b8e31056aa",
         "targets": [
-          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+          "288ae837-de04-4adf-a023-7974cac56488",
+          "3ac0219e-9050-428c-b9df-92c373b1a381",
+          "3b3f9f9e-bf7c-4056-8d8a-17202a5deafd",
+          "632a1359-1c46-4a2c-a7d0-49461158b744",
+          "84923d5d-34cb-4b9a-9b3d-da9065a4be73",
+          "e3834cf3-b850-4db1-88d9-40f34feff145"
+        ]
+      },
+      {
+        "view": "schematic",
+        "sheet": "6cc7b3a6-af8d-4dd1-a01b-6dca0321697b",
+        "revision": 0,
+        "sha256": "fc11c875bf3a3a90d15bc249989ecbca8af909b1445a3d5941f4a181f9d3998f",
+        "targets": [
+          "03d33d2f-62cd-4b06-9087-70f22ed68dc7",
+          "50e35e4a-6873-466d-8f6d-e4ddc1ecd5e9",
+          "b71b6344-851e-4ded-9df7-1c67f8e4634e",
+          "ba57617a-3f37-4484-8c5b-07181b338568",
+          "c8dc8ce7-b66e-4f3c-9860-00a880629e77",
+          "e6882cc5-8f20-4639-80ef-d182ba4e17e5"
+        ]
+      },
+      {
+        "view": "schematic",
+        "sheet": "703f8f80-d56f-4626-ab2c-18cdf931a98b",
+        "revision": 0,
+        "sha256": "5ee68cd56111f8aa18dbdc886a75881a03313b35a0ff03608550ad9f5d1bc86a",
+        "targets": [
+          "02e55d76-4bbd-4457-9800-84e525b7b5a6",
+          "4dd2c6c6-1661-42ca-a9ad-dd1efcb212b5",
+          "70091225-3c31-42b4-92da-088b96fde19b",
+          "899d5814-75b1-4a90-8556-f2104bf5ccc7",
+          "91d04a2e-0185-41e5-8263-963e1af3f23f",
+          "91d04a2e-0185-41e5-8263-963eeef3f23c",
+          "91d04a2e-0185-41e5-8263-963eeef3f23d",
+          "b96bcc05-e77c-48f6-8d4a-085fe4ffc22e",
+          "bf7da8fa-87b0-44cc-8b2e-cd2cd597ad74",
+          "feacdca5-9887-4640-9094-d8fa88368785"
+        ]
+      },
+      {
+        "view": "schematic",
+        "sheet": "b723a388-3ce7-41f4-9dff-becb7baf4371",
+        "revision": 0,
+        "sha256": "9d5e6d25d845a9fa503565926f77fcf7ff86387c52159bdb1b32d43e88f2efa3",
+        "targets": [
+          "408627fb-8244-4e96-a18f-21bc3a63b9de",
+          "a6584e18-5f50-406e-97d5-05cc4c38d309",
+          "abb3bdf2-35f7-4bab-be4b-1dee37b251c9",
+          "d5e33fce-bc24-495b-8fba-83ce0c39c61e",
+          "e7904166-c6f1-48ae-a72b-2c648529a218"
         ]
       },
       {
         "view": "pcb",
         "sheet": "",
         "revision": 0,
-        "sha256": "3bf7256c7e62aa409888847de55082aac554e02bea685d7172ff80b48d8ee5dd",
+        "sha256": "0163e9da5926956a06281f87587027b323356b87f85f0ad1d9073350a28fe04c",
         "targets": [
-          "2837d2d0-1a93-4447-bbe0-a35f08303528",
-          "a443ead3-a127-4b53-883f-830789ea4f05",
-          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+          "02e55d76-4bbd-4457-9800-84e525b7b5a6",
+          "03d33d2f-62cd-4b06-9087-70f22ed68dc7",
+          "05df05d4-20a6-413a-ac95-42c377cf08e4",
+          "086f1292-a41f-4274-854c-bf53d452b7eb",
+          "0d01f62b-040e-4570-801a-5532f38c23cf",
+          "288ae837-de04-4adf-a023-7974cac56488",
+          "3ac0219e-9050-428c-b9df-92c373b1a381",
+          "3b3f9f9e-bf7c-4056-8d8a-17202a5deafd",
+          "408627fb-8244-4e96-a18f-21bc3a63b9de",
+          "46775b30-2e1f-4b4a-9569-e5578ee43fe1",
+          "4b2cbd78-2db4-4e6d-b32a-99611e5e56f5",
+          "4dd2c6c6-1661-42ca-a9ad-dd1efcb212b5",
+          "50e35e4a-6873-466d-8f6d-e4ddc1ecd5e9",
+          "51f1f7bb-b60d-4337-a928-818aae795ea9",
+          "5a0c3804-3592-446f-be26-0438f6e81dec",
+          "632a1359-1c46-4a2c-a7d0-49461158b744",
+          "650fa09d-9828-4c79-95e3-4095719e4eeb",
+          "6cfbf1fc-8698-49ba-bbfb-27c9da4dec67",
+          "70091225-3c31-42b4-92da-088b96fde19b",
+          "84923d5d-34cb-4b9a-9b3d-da9065a4be73",
+          "88851a60-0b4f-4ce8-b46b-4f8f46e802fa",
+          "899d5814-75b1-4a90-8556-f2104bf5ccc7",
+          "8d64f5cf-ac44-462f-9b6c-433f8c234f2b",
+          "91d04a2e-0185-41e5-8263-963e1af3f23f",
+          "a6584e18-5f50-406e-97d5-05cc4c38d309",
+          "abb3bdf2-35f7-4bab-be4b-1dee37b251c9",
+          "b71b6344-851e-4ded-9df7-1c67f8e4634e",
+          "b96bcc05-e77c-48f6-8d4a-085fe4ffc22e",
+          "ba57617a-3f37-4484-8c5b-07181b338568",
+          "be0a06c7-c486-447a-9cc4-363a21d5d86e",
+          "bf7da8fa-87b0-44cc-8b2e-cd2cd597ad74",
+          "c3b53eeb-3449-409f-9a49-259c6b1ac08c",
+          "c8dc8ce7-b66e-4f3c-9860-00a880629e77",
+          "ca7c404c-fbbe-4cad-95b5-78d804778682",
+          "d5e33fce-bc24-495b-8fba-83ce0c39c61e",
+          "d78604e7-3e51-4cfc-a914-b11ed457c5a2",
+          "dbe3cbee-bf07-448c-8f41-a0d79973ce95",
+          "e3834cf3-b850-4db1-88d9-40f34feff145",
+          "e6882cc5-8f20-4639-80ef-d182ba4e17e5",
+          "e7904166-c6f1-48ae-a72b-2c648529a218",
+          "fbc42463-93d6-4141-b01b-6553b727b75e",
+          "feacdca5-9887-4640-9094-d8fa88368785"
         ]
       },
       {
         "view": "3d",
         "sheet": "",
         "revision": 0,
-        "sha256": "21a11e238b6b70cfcb0eaa054bda698ffbdb1c001a2c405f7f177b47377f7a72",
+        "sha256": "db78c690ad93525f5a98f1703bec9641a724f23e8b53a460efeb80b3288c0a3b",
         "targets": [
-          "2837d2d0-1a93-4447-bbe0-a35f08303528",
-          "a443ead3-a127-4b53-883f-830789ea4f05",
-          "ad34ca27-7809-4120-b185-62fda6ad8cf9"
+          "02e55d76-4bbd-4457-9800-84e525b7b5a6",
+          "03d33d2f-62cd-4b06-9087-70f22ed68dc7",
+          "05df05d4-20a6-413a-ac95-42c377cf08e4",
+          "086f1292-a41f-4274-854c-bf53d452b7eb",
+          "0d01f62b-040e-4570-801a-5532f38c23cf",
+          "288ae837-de04-4adf-a023-7974cac56488",
+          "3ac0219e-9050-428c-b9df-92c373b1a381",
+          "3b3f9f9e-bf7c-4056-8d8a-17202a5deafd",
+          "408627fb-8244-4e96-a18f-21bc3a63b9de",
+          "46775b30-2e1f-4b4a-9569-e5578ee43fe1",
+          "4b2cbd78-2db4-4e6d-b32a-99611e5e56f5",
+          "4dd2c6c6-1661-42ca-a9ad-dd1efcb212b5",
+          "50e35e4a-6873-466d-8f6d-e4ddc1ecd5e9",
+          "51f1f7bb-b60d-4337-a928-818aae795ea9",
+          "5a0c3804-3592-446f-be26-0438f6e81dec",
+          "632a1359-1c46-4a2c-a7d0-49461158b744",
+          "650fa09d-9828-4c79-95e3-4095719e4eeb",
+          "6cfbf1fc-8698-49ba-bbfb-27c9da4dec67",
+          "70091225-3c31-42b4-92da-088b96fde19b",
+          "84923d5d-34cb-4b9a-9b3d-da9065a4be73",
+          "88851a60-0b4f-4ce8-b46b-4f8f46e802fa",
+          "899d5814-75b1-4a90-8556-f2104bf5ccc7",
+          "8d64f5cf-ac44-462f-9b6c-433f8c234f2b",
+          "91d04a2e-0185-41e5-8263-963e1af3f23f",
+          "a6584e18-5f50-406e-97d5-05cc4c38d309",
+          "abb3bdf2-35f7-4bab-be4b-1dee37b251c9",
+          "b71b6344-851e-4ded-9df7-1c67f8e4634e",
+          "b96bcc05-e77c-48f6-8d4a-085fe4ffc22e",
+          "ba57617a-3f37-4484-8c5b-07181b338568",
+          "be0a06c7-c486-447a-9cc4-363a21d5d86e",
+          "bf7da8fa-87b0-44cc-8b2e-cd2cd597ad74",
+          "c3b53eeb-3449-409f-9a49-259c6b1ac08c",
+          "c8dc8ce7-b66e-4f3c-9860-00a880629e77",
+          "ca7c404c-fbbe-4cad-95b5-78d804778682",
+          "d5e33fce-bc24-495b-8fba-83ce0c39c61e",
+          "d78604e7-3e51-4cfc-a914-b11ed457c5a2",
+          "dbe3cbee-bf07-448c-8f41-a0d79973ce95",
+          "e3834cf3-b850-4db1-88d9-40f34feff145",
+          "e6882cc5-8f20-4639-80ef-d182ba4e17e5",
+          "e7904166-c6f1-48ae-a72b-2c648529a218",
+          "fbc42463-93d6-4141-b01b-6553b727b75e",
+          "feacdca5-9887-4640-9094-d8fa88368785"
         ]
       }
+    ],
+    "exportWarnings": [
+      "Uses existing zone fills. Refill and check zones in KiCad before fabrication."
     ],
     "untested": [
       "independent electrical/mechanical signoff",
       "real component procurement and derating",
       "thermal and signal integrity",
       "body-to-edge clearance and exact 3D solids",
+      "schematic pin-label overlap and wire-path ambiguity",
       "Windows hardware",
       "manufacturing and power-on"
     ],
-    "finishedAt": "2026-12-21T08:35:06Z"
+    "finishedAt": "2026-12-21T09:57:12Z"
+  },
+  "construction": {
+    "kind": "scripted public CLI transactions, not an independent AI trial",
+    "electricalReferences": 42,
+    "bomComponents": 36,
+    "bareTestPads": 6,
+    "logicalTerminalsIncludingUnused": 151,
+    "tracks": 843,
+    "vias": 147,
+    "schematicPages": 7,
+    "holes": 4,
+    "minimumClearanceMm": 0.2,
+    "groundPlaneClearanceMm": 0.25
+  },
+  "independentReadback": {
+    "reader": "KiCad pcbnew 9.0.2",
+    "footprintsIncludingFourMechanicalHoles": 46,
+    "mountingHoles32mm": 4,
+    "exposedPad": {
+      "number": "33",
+      "sizeNm": [
+        3500000,
+        3500000
+      ],
+      "net": "GND"
+    },
+    "copperLayers": 4,
+    "zoneCount": 1
+  },
+  "visualReview": {
+    "observer": "current Codex agent, native PNGs; not an independent external model trial",
+    "boardId": "7aa0bf265f79887fd64560c135c9e6175776e0b78fa92188b013aa2d8aee55a5",
+    "revision": 0,
+    "observations": [
+      {
+        "view": "schematic",
+        "sheet": "",
+        "name": "Root",
+        "sha256": "189947855089f7c44e3a07fee43ae295a24e12cc47b0543e0b6f7080a1bb096f",
+        "note": "No root symbols; six child sheets are selected separately. Empty-page prompt does not describe hierarchy."
+      },
+      {
+        "view": "schematic",
+        "sheet": "440773d7-109c-4561-a2d5-8216f753c683",
+        "name": "Sensor",
+        "sha256": "5702b140ff091034ffb083b023d76f6e1f90675224b9a04562bc758c4b2a34f8",
+        "note": "Observed native image; UUID targets and revision checked separately."
+      },
+      {
+        "view": "schematic",
+        "sheet": "4b1304f3-7095-48ad-820c-bb028e467a43",
+        "name": "Power",
+        "sha256": "ad1401b5ae72953e9cc7a915f03aa4c0c753a73f8747bdf3e8622f7f590a1847",
+        "note": "CC1/CC2 wire paths visibly share a vertical lane; net intent is separate, but visual ambiguity remains."
+      },
+      {
+        "view": "schematic",
+        "sheet": "4c44183b-40fb-49af-a27d-61406af2e918",
+        "name": "Headers",
+        "sha256": "9ddb4a672df7ef21c5fc7de90011c595fb9080239e9f8dd90b0ed3b8e31056aa",
+        "note": "Observed native image; UUID targets and revision checked separately."
+      },
+      {
+        "view": "schematic",
+        "sheet": "6cc7b3a6-af8d-4dd1-a01b-6dca0321697b",
+        "name": "Control",
+        "sha256": "fc11c875bf3a3a90d15bc249989ecbca8af909b1445a3d5941f4a181f9d3998f",
+        "note": "Observed native image; UUID targets and revision checked separately."
+      },
+      {
+        "view": "schematic",
+        "sheet": "703f8f80-d56f-4626-ab2c-18cdf931a98b",
+        "name": "Analog",
+        "sha256": "5ee68cd56111f8aa18dbdc886a75881a03313b35a0ff03608550ad9f5d1bc86a",
+        "note": "Three U4 units and separated passive rows visible; shared physical identity independently checked."
+      },
+      {
+        "view": "schematic",
+        "sheet": "b723a388-3ce7-41f4-9dff-becb7baf4371",
+        "name": "Controller",
+        "sha256": "9d5e6d25d845a9fa503565926f77fcf7ff86387c52159bdb1b32d43e88f2efa3",
+        "note": "Dense MCU pin labels near NC/VSS remain difficult to read; text-overlap automation does not cover all pin text."
+      },
+      {
+        "view": "pcb",
+        "sheet": "",
+        "name": "Root",
+        "sha256": "0163e9da5926956a06281f87587027b323356b87f85f0ad1d9073350a28fe04c",
+        "note": "Four mounting holes, ground EP and reference labels visible; R7 reference moved away from pads in layout fixture."
+      },
+      {
+        "view": "3d",
+        "sheet": "",
+        "name": "Root",
+        "sha256": "db78c690ad93525f5a98f1703bec9641a724f23e8b53a460efeb80b3288c0a3b",
+        "note": "J1 uses a header-like fallback; U1 shows leads inconsistent with QFN. Exact component solids are unresolved."
+      }
+    ],
+    "unresolvedRefs": {
+      "U1": "d5e33fce-bc24-495b-8fba-83ce0c39c61e",
+      "J1": "6cfbf1fc-8698-49ba-bbfb-27c9da4dec67"
+    },
+    "approval": "pending"
   },
   "negativeGradingRegression": {
     "status": "passed",
-    "case": "same connectivity and clear internal/KiCad DRC, insufficient bound resistor power",
-    "expected": "automatedPass=false; intentAndRatings=false",
-    "logSha256": "792c3ccf65f90878260bc27ede3a09289894e2189016acaaba1a355a299eb484"
+    "tests": 2,
+    "cases": [
+      "insufficient resistor rating",
+      "same-package/same-supply sensor-amplifier identity swap",
+      "changed mounting hole",
+      "ignored KiCad clearance rule",
+      "staging excludes oracle and reference geometry; no login or client launch"
+    ],
+    "logSha256": "f8907bcd891d0a630349e297578847469005c6e97ca5fc495d34791f0fb0a777"
   },
   "nativeHandoff": {
     "status": "passed",
-    "scope": "saved board + native PNG UUID -> editor selection/edit -> CLI readback -> Undo",
+    "scope": "representative saved board + PNG UUID -> native editor selection/edit -> CLI readback -> Undo",
     "logSha256": "fe0aecc44dceeaacaaad6a9d232fa3d47dceb1469de9b60124a251b482afd1d7"
   },
+  "preparedWorkspace": {
+    "status": "prepared",
+    "requiresLogin": false,
+    "launchesModelClient": false,
+    "inputSha256": "baf926fdc63a26c327f0eb02d3d054bf04af49089596e86247f29702fd4628e7"
+  },
   "regressions": {
-    "goTopLevelPassed": 78,
+    "status": "passed",
+    "goTopLevelPassed": 83,
     "godotExistingPassed": 21,
     "newHandoffPassed": 1,
     "goVet": "passed",
-    "fullLogSha256": "7dd7aa2666f55da8771c0f73608e23a32f4520b80d3b77044e8328f3e0012563",
-    "additionalInputAndUriCases": "passed",
-    "windowsCliCrossCompile": [
-      "x64",
-      "arm64"
+    "fullLogSha256": "cbddd38cc7d4d1c5a5c5db9ea28b412e711cde8da8813dbf00c7563dcfc5e8e6",
+    "enabled": [
+      "refill",
+      "STEP/Gerber review",
+      "large board",
+      "native render"
     ],
-    "windowsRuntime": "untested"
+    "firstRunCorrection": "Legacy NPTH edit retained the qualified name; migrated on edit, then reran the complete suite successfully."
   },
-  "clients": {
-    "codex": {
-      "status": "blocked",
-      "purpose": "execution preflight only; no controller design started",
-      "cliVersion": "0.172.0-alpha.2",
-      "requestedModel": null,
-      "observedModel": null,
-      "failureCategory": "authentication_refresh_failed",
-      "httpStatus": 401,
-      "event": "turn.failed",
-      "eventsSha256": "2fa8a3e60dab4752f696b4dcffffc8c4b99cf0550668a06948a54d55db2fa910"
-    },
-    "claude": {
-      "kind": "model-trial",
-      "agent": "claude",
-      "requestedModel": "claude-sonnet-4-6",
-      "observedModel": null,
-      "startedAt": "2026-12-21T08:24:52Z",
-      "status": "blocked",
-      "manualInterventions": [],
-      "corrections": null,
-      "acceptance": false,
-      "humanReview": {
-        "electrical": "pending",
-        "mechanical": "pending"
-      },
-      "failure": "claude executable unavailable",
-      "finishedAt": "2026-12-21T08:24:52Z"
+  "windows": {
+    "status": "CLI and native core cross-compiled",
+    "runtime": "untested",
+    "artifacts": {
+      "pcb/out/build-windows-x64/pcb-core.exe": "55e75dd33f42ffec642c1258cf2b408a9d98b18ff3482ec08aa1eaf3e1dbfdb3",
+      "pcb/out/build-windows-arm64/pcb-core.exe": "698de34cfa5f13d81e918294e2d4941257c9ecede30506b2dc3689c1f4c2b97d",
+      "pcb-windows-x64.exe": "70ee9ba0f42dd645c8bd8750bb60b3858516361481ee5b191b79d3744f3e6f32",
+      "pcb-windows-arm64.exe": "4314bc253b7a26ab366cc1219b00eb4017a85eb28b35c7a95084a16837f1b491"
     }
   },
-  "controllerTrialsCompleted": 0,
-  "comparativeModelDesign": false,
+  "externalModelComparison": {
+    "status": "deferred by user",
+    "clientRunsThisContinuation": 0,
+    "comparativeModelDesign": false
+  },
   "f6Accepted": false,
   "pending": [
-    "authenticated real-client adapter validation and two independent controller trials",
-    "combined QFN/EP, USB-C, mounting-hole and multi-unit representative case",
-    "trace review of observed models, image reading, corrections and interventions",
-    "independent electrical and mechanical human review"
+    "schematic wire-path and dense pin-text display improvements",
+    "correct QFN and USB-C 3D solids",
+    "independent electrical and mechanical review",
+    "Windows hardware validation",
+    "external model comparisons if requested",
+    "manufacturing and power-on"
   ]
 }

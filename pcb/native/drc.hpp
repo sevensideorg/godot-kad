@@ -24,6 +24,7 @@ struct Shape {
 	double outerRadius = 0;
 	std::shared_ptr<Shape> inner;
 	regions::Loops contours;
+	regions::Loops plated_bores;
 	double clearance = 0;
 	struct Node {
 		Point lo, hi;
@@ -178,12 +179,8 @@ inline Gap gap(const Shape &s, const Shape &t) {
 	return { g.distance - s.radius - t.radius, g.a + unit.scaled(s.radius), g.b - unit.scaled(t.radius) };
 }
 
-inline bool outer_contains(const Shape &s, Point point) {
-	if (!s.polygon || s.contours.empty()) {
-		return false;
-	}
+inline bool loop_contains(const regions::Loop &loop, Point point) {
 	bool odd = false;
-	auto &loop = s.contours.front();
 	for (size_t i = 0; i < loop.size(); ++i) {
 		auto a = loop[i], b = loop[(i + 1) % loop.size()];
 		if ((a.y > point.y) != (b.y > point.y) && point.x < a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
@@ -191,6 +188,10 @@ inline bool outer_contains(const Shape &s, Point point) {
 		}
 	}
 	return odd;
+}
+
+inline bool outer_contains(const Shape &s, Point point) {
+	return s.polygon && !s.contours.empty() && loop_contains(s.contours.front(), point);
 }
 
 inline double safe_distance(const Shape &a, const Shape &b, const Gap &g) {
@@ -217,7 +218,8 @@ inline bool endpoint_contact(const Shape &source, const Shape &other, Point p) {
 	probe.radius = source.radius;
 	probe.layers = source.layers;
 	probe.bounds();
-	return contact(probe, other, gap(probe, other)) || (outer_contains(other, p) && contact(source, other, gap(source, other)));
+	bool landing = outer_contains(other, p) || std::any_of(other.plated_bores.begin(), other.plated_bores.end(), [&](const auto &loop) { return loop_contains(loop, p); });
+	return contact(probe, other, gap(probe, other)) || (landing && contact(source, other, gap(source, other)));
 }
 
 inline void polygon(Shape &s, const regions::Loops &contours, bool inner = false) {
@@ -381,6 +383,18 @@ inline std::vector<Shape> shapes(const Json &data, bool include_pours = false) {
 				base.label = p.ref;
 				base.layers = p.layers;
 				if (pad.at("kind") == "thru_hole") {
+					// Endpoints may lie inside a plated bore. Still require the
+					// actual track body to touch the annulus; copper floating in
+					// an empty hole is not a connection.
+					for (auto &hole : data.at("geometryProfiles").at(pad.at("geometryRef").get<string>()).at("holes")) {
+						regions::Loop loop;
+						for (auto &v : hole.at("points")) {
+							Point local{ double(nm(v[0].get<string>() + "nm")), double(nm(v[1].get<string>() + "nm")) };
+							auto q = Point{ local.x, pad.value("geometryMirrored", false) ? -local.y : local.y }.rotated(p.rotation) + p.center;
+							loop.push_back({ q.x, q.y });
+						}
+						base.plated_bores.push_back(std::move(loop));
+					}
 					profiles(base, pad, p.center, p.rotation);
 				} else {
 					for (size_t layer = 0; layer < layers.size(); ++layer) {
@@ -621,6 +635,28 @@ inline void check(const Board &board, const Json &state, const Json &changes) {
 } // namespace pcb::routing
 namespace pcb::drc {
 
+struct ContactGroups {
+	std::vector<size_t> parents;
+	ContactGroups(size_t size) :
+			parents(size) { std::iota(parents.begin(), parents.end(), 0); }
+	size_t root(size_t i) {
+		while (parents[i] != i) {
+			parents[i] = parents[parents[i]];
+			i = parents[i];
+		}
+		return i;
+	}
+	bool join(size_t a, size_t b) {
+		a = root(a);
+		b = root(b);
+		if (a == b) {
+			return false;
+		}
+		parents[a] = b;
+		return true;
+	}
+};
+
 struct Components {
 	size_t count;
 	bool complete = true;
@@ -629,9 +665,7 @@ struct Components {
 // between every pair as the ratsnest's spanning tree does.
 inline Components components(const std::vector<Shape> &all, std::vector<size_t> ids, size_t &work) {
 	std::stable_sort(ids.begin(), ids.end(), [&](size_t a, size_t b) { return all[a].low.x < all[b].low.x; });
-	std::vector<size_t> parents(ids.size());
-	std::iota(parents.begin(), parents.end(), 0);
-	auto root = [&](size_t i) {while(parents[i]!=i){parents[i]=parents[parents[i]];i=parents[i];}return i; };
+	ContactGroups groups(ids.size());
 	Components result{ ids.size() };
 	double error = 0;
 	for (auto i : ids) {
@@ -650,9 +684,7 @@ inline Components components(const std::vector<Shape> &all, std::vector<size_t> 
 			}
 			auto g = gap(a, b);
 			if (contact(a, b, g)) {
-				auto p = root(i), q = root(j);
-				if (p != q) {
-					parents[p] = q;
+				if (groups.join(i, j)) {
 					--result.count;
 				}
 			} else if (margin > 0 && g.distance <= margin) {
@@ -721,6 +753,7 @@ inline Json check(const Board &board, Nm clearance) {
 	};
 	std::map<string, std::vector<size_t>> nets;
 	std::vector<int> contact(all.size());
+	ContactGroups groups(all.size());
 	auto mark = [&](size_t i, const Shape &other) {
 		auto &s = all[i];
 		if (s.via) {
@@ -765,6 +798,7 @@ inline Json check(const Board &board, Nm clearance) {
 			}
 			if (!a.net.empty() && a.net == b.net) {
 				if (certain_contact) {
+					groups.join(i, j);
 					mark(i, b);
 					mark(j, a);
 				}
@@ -799,7 +833,17 @@ inline Json check(const Board &board, Nm clearance) {
 		if (s.track) {
 			for (int bit : { 1, 2 }) {
 				if (!(contact[i] & bit)) {
-					emit("dangling", "Open track end", { s.item(bit == 1 ? s.start : s.finish) }, "warning");
+					Point endpoint = bit == 1 ? s.start : s.finish;
+					bool landed = false;
+					for (size_t j = 0; j < all.size() && !landed; ++j) {
+						auto &pad = all[j];
+						if ((pad.layers & s.layers) && groups.root(i) == groups.root(j)) {
+							landed = std::any_of(pad.plated_bores.begin(), pad.plated_bores.end(), [&](const auto &loop) { return loop_contains(loop, endpoint); });
+						}
+					}
+					if (!landed) {
+						emit("dangling", "Open track end", { s.item(endpoint) }, "warning");
+					}
 				}
 			}
 		}

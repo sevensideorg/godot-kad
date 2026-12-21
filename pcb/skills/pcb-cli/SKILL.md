@@ -12,7 +12,7 @@ Cloud sessions need only matching `pcb` and `pcb-core` binaries for design, inte
 - [Author](../pcb-part-edit/SKILL.md) or revise symbols and land patterns from known dimensions.
 - [Resolve](../pcb-part-resolve/SKILL.md) existing models or [build](../pcb-part-model/SKILL.md) missing ones.
 - [Placement](../pcb-place/SKILL.md) precedes [routing](../pcb-route/SKILL.md).
-- [Verify](../pcb-verify/SKILL.md) before and after edits. [Render](../pcb-render/SKILL.md) for visual questions. Recheck affected items after corrections.
+- [Verify](../pcb-verify/SKILL.md) before and after edits. [Render](../pcb-render/SKILL.md) with `pcb shot BOARD` for visual questions. Recheck affected items after corrections.
 - [Export](../pcb-export/SKILL.md) when requested.
 
 Pass the board path, revision, affected UUIDs, artifact paths and unresolved constraints. Stop at diff for proposals. On conflict, inspect and replan. Check history before retrying an uncertain edit. See [session commands](references/commands.md) as needed.
